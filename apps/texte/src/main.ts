@@ -712,9 +712,25 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
   toast(`Enregistré : ${res.name}`);
   return true;
 }
+/** Pont vers l'application Android (MainActivity.kt) ; absent ailleurs. */
+const android = (window as unknown as { TexteAndroid?: { takeFile(): string; print(title: string): void } }).TexteAndroid;
 function print(): void {
   toast('Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.', 5000);
-  setTimeout(() => window.print(), 300);
+  if (!android) { setTimeout(() => window.print(), 300); return; }
+  // La vue web d'Android n'a pas window.print() : on passe par son service d'impression,
+  // en affichant les pages à taille réelle le temps de l'impression (comme pour l'export d'images).
+  const prevMode = state.mode, prevZoom = state.zoom;
+  state.mode = 'page';
+  state.zoom = 1;
+  paginator.run();
+  setZoom(1);
+  (window as unknown as { __textePrintDone?: () => void }).__textePrintDone = () => {
+    state.mode = prevMode;
+    state.zoom = prevZoom;
+    paginator.run();
+    setZoom(prevZoom);
+  };
+  setTimeout(() => android.print(state.name), 300);
 }
 async function exportImages(format: 'png' | 'jpeg'): Promise<void> {
   toast('Création des images…');
@@ -795,7 +811,7 @@ function backstage(): void {
       formatBtn('PDF', 'Choisissez « Enregistrer au format PDF » comme imprimante', I.FileType, print),
       formatBtn('Images PNG', 'Une image par page (archive .zip s’il y a plusieurs pages)', I.Image, () => exportImages('png')),
       formatBtn('Images JPEG', 'Plus légères, idéales pour partager sur les réseaux', I.Image, () => exportImages('jpeg'))) },
-    { label: 'Imprimer', icon: I.Printer, action: () => window.print() },
+    { label: 'Imprimer', icon: I.Printer, action: print },
     { label: 'Fermer', icon: I.X, action: () => void closeDoc() },
     { label: 'Options', icon: I.Settings, panel: () => h('div', { class: 'bs-list' },
       ...([['auto', 'Automatique (comme le système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const).map(([v, l]) =>
@@ -885,6 +901,30 @@ ribbon.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).close
   const file = await fh.getFile();
   await openData(file.name, await file.arrayBuffer(), fh);
 });
+// Application Android : document reçu de l'app Fichiers, d'une pièce jointe ou d'un partage.
+const EXT_OF_MIME: Record<string, string> = {
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.oasis.opendocument.text': 'odt', 'application/rtf': 'rtf', 'text/rtf': 'rtf',
+  'text/plain': 'txt', 'text/html': 'html',
+};
+async function receiveAndroidFile(): Promise<void> {
+  if (!android) return;
+  const raw = android.takeFile();
+  if (!raw) return;
+  const f = JSON.parse(raw) as { name?: string; mime?: string; data?: string; error?: string };
+  if (f.error || !f.data) {
+    openDialog('Impossible d’ouvrir le fichier', h('p', {}, 'Le document reçu n’a pas pu être lu. Enregistrez-le d’abord dans Fichiers, puis ouvrez-le depuis Fichier › Ouvrir.'));
+    return;
+  }
+  let name = f.name || 'Document';
+  const ext = EXT_OF_MIME[f.mime ?? ''];
+  if (ext && !/\.(docx|odt|rtf|txt|html?|md)$/i.test(name)) name += `.${ext}`;
+  const bin = atob(f.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  await openData(name, bytes.buffer);
+}
+Object.assign(window as object, { __texteIncoming: () => void receiveAndroidFile() });
 
 // ---------- Démarrage ----------
 (async () => {
@@ -907,6 +947,8 @@ ribbon.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).close
   if (state.mode === 'page' && innerWidth < 900) fit(); else setZoom(1);
   await document.fonts.ready;
   paginator.run();
+  // Application Android lancée par « Ouvrir avec Texte » ou « Partager ».
+  await receiveAndroidFile();
 })();
 
 // Pour les tests automatisés et le débogage.

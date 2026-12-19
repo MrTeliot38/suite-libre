@@ -82,6 +82,6 @@
 - [x] Sans accès Internet (permission retirée), APK 0.2.1 publiée sur GitHub
 - [x] Google Play : fiche, déclarations, test fermé « Alpha » 0.2.1 envoyé pour examen le 19/12/2026
 - [ ] Test fermé : 12 testeurs inscrits pendant 14 jours, puis demande de passage en production
-- [ ] « Ouvrir avec Texte » depuis l'app Fichiers ou une pièce jointe
-- [ ] Imprimer / PDF dans l'application Android (la vue web Android n'imprime pas)
+- [x] « Ouvrir avec Texte » depuis l'app Fichiers, une pièce jointe ou « Partager » (0.2.2)
+- [x] Imprimer / Enregistrer en PDF par le service d'impression d'Android (0.2.2)
 - [ ] Essai sur un vrai téléphone et une tablette Android
