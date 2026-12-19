@@ -1,5 +1,5 @@
 // Accès aux fichiers et au stockage local, indépendant de la plateforme.
-// Implémentation navigateur/PWA ; l'implémentation Tauri viendra au lot 1b.
+// Navigateur et PWA ; application Tauri sur ordinateur (mêmes API web) et sur Android (fenêtres du système).
 // SPDX-License-Identifier: MPL-2.0
 
 export interface FileType { description: string; mime: string; extensions: string[] }
@@ -41,6 +41,20 @@ export async function openFile(types: FileType[]): Promise<OpenedFile | null> {
 
 /** iPad et iPhone (l'iPad se présente comme un Mac dans Safari : on le reconnaît à son écran tactile). */
 export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+export const isAndroid = () => /Android/.test(navigator.userAgent);
+/** Application Tauri sur Android ou iOS : la vue web n'a ni « Enregistrer sous » ni partage de fichiers. */
+const nativeMobile = () => '__TAURI_INTERNALS__' in window && (isAndroid() || isIOS());
+
+/** Application Tauri mobile : fenêtre « Enregistrer sous » du système, puis écriture du fichier choisi. */
+async function saveNative(name: string, blob: Blob, type: FileType): Promise<SavedFile | null> {
+  const { save } = await import('@tauri-apps/plugin-dialog');
+  const path = await save({ defaultPath: name, filters: [{ name: type.description, extensions: type.extensions.map((e) => e.replace(/^\./, '')) }] });
+  if (!path) return null;
+  const { writeFile } = await import('@tauri-apps/plugin-fs');
+  await writeFile(path, new Uint8Array(await blob.arrayBuffer()));
+  return { name };
+}
+
 /** Application installée sur l'écran d'accueil (ou fenêtre d'application sur ordinateur). */
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
 
@@ -85,6 +99,7 @@ export async function saveFile(name: string, blob: Blob, type: FileType, handle?
   } catch (e) {
     if ((e as DOMException).name === 'AbortError') return null;
   }
+  if (nativeMobile()) return saveNative(name, blob, type).catch((e) => { console.error(e); return null; });
   if (isIOS()) {
     const r = await shareToFiles(name, blob, type);
     if (r !== undefined) return r;

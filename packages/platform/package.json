@@ -1,1 +1,1 @@
-{ "name": "@suite/platform", "version": "0.1.0", "private": true, "license": "MPL-2.0", "type": "module", "main": "src/index.ts" }
+{"name": "@suite/platform", "version": "0.1.0", "private": true, "license": "MPL-2.0", "type": "module", "main": "src/index.ts", "dependencies": {"@tauri-apps/plugin-dialog": "^2", "@tauri-apps/plugin-fs": "^2"}}

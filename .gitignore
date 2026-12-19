@@ -6,7 +6,9 @@ _site/
 .env*
 # Construction de l'application de bureau (Rust/Tauri)
 apps/*/src-tauri/target/
-apps/*/src-tauri/gen/
+apps/*/src-tauri/gen/*
+# Le projet Android est gardé (réglages de signature, manifeste) ; ses fichiers construits sont exclus par son propre .gitignore.
+!apps/*/src-tauri/gen/android/
 # Installateurs : publiés comme « Release » GitHub, pas dans le code
 installateurs/
 # Réglages locaux de l'éditeur et de Claude

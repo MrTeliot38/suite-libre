@@ -20,6 +20,8 @@
     "@suite/ink": "*",
     "@suite/platform": "*",
     "@suite/ui": "*",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-fs": "^2.8.0",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-highlight": "^3.35.3",
     "@tiptap/extension-image": "^3.35.3",

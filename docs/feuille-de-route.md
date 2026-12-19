@@ -73,7 +73,12 @@
 - Retraits gauche, droite, de 1re ligne et suspendu ; taquets gauche, centré, droit, décimal, avec points de suite.
 - Boîtes « Paragraphe » et « Tabulations », taille de papier personnalisée (5 à 300 cm).
 - Retraits et taquets conservés en docx, odt et rtf.
-- Côte à côte : deux pages par rangée, défilement vertical (Chrome, Edge, Android ; une seule rangée sous Safari pour l'instant).
+- Côte à côte : deux pages par rangée, défilement vertical, partout (Safari compris).
+- Onglets de documents tout en haut, Fichier › Fermer (Ctrl+W), Ctrl+Tab pour passer d'un document à l'autre ; les documents non enregistrés reviennent tous après une fermeture inattendue.
 
-## Lot 1e — Android (à faire)
-- [ ] PWA installable (bouton « Installer » déjà prêt) puis APK Tauri
+## Lot 1e — Android (en cours)
+- [x] PWA installable depuis Chrome (même adresse que pour l'iPad)
+- [x] Application Android (APK Tauri) : ouverture par le sélecteur de fichiers, « Enregistrer sous » du système, copie gardée dans l'application
+- [ ] « Ouvrir avec Texte » depuis l'app Fichiers ou une pièce jointe
+- [ ] Imprimer / PDF dans l'application Android (la vue web Android n'imprime pas)
+- [ ] Essai sur un vrai téléphone et une tablette Android

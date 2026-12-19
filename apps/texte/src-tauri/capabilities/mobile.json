@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/mobile-schema.json",
+  "identifier": "mobile",
+  "description": "Android et iOS : choisir où enregistrer, puis écrire ce seul fichier. Aucun accès réseau.",
+  "platforms": ["android", "iOS"],
+  "windows": ["main"],
+  "permissions": ["dialog:allow-save", "fs:allow-write-file"]
+}
