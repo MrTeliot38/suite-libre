@@ -1,0 +1,14 @@
+// Bibliothèque d'interface partagée : Texte, Tableur, Diapo.
+// SPDX-License-Identifier: MPL-2.0
+import './theme.css';
+import './shell.css';
+
+export * from './dom';
+export * from './icons';
+export * from './ribbon';
+export * from './command-search';
+export * from './shell';
+export * from './dialog';
+export * from './backstage';
+export * from './theme';
+export { offerInstall } from './install';

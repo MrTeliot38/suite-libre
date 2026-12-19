@@ -1,0 +1,47 @@
+# Publie la suite sur GitHub Pages à chaque envoi sur la branche main.
+# Le site n'est qu'un dépôt de fichiers statiques : l'application s'exécute entièrement sur l'appareil.
+name: Publier sur GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  construire:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build:texte
+      - name: Assembler le site
+        run: |
+          mkdir -p _site
+          cp site/index.html site/icon.svg _site/
+          cp -r apps/texte/dist _site/texte
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  publier:
+    needs: construire
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploiement.outputs.page_url }}
+    steps:
+      - id: deploiement
+        uses: actions/deploy-pages@v4

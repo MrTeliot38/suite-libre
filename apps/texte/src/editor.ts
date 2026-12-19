@@ -1,0 +1,189 @@
+// Moteur d'édition de Texte (Tiptap / ProseMirror).
+// SPDX-License-Identifier: MPL-2.0
+import { Editor, Extension, Node, mergeAttributes, type AnyExtension } from '@tiptap/core';
+import StarterKit from '@tiptap/starter-kit';
+import { TextStyle, Color, FontFamily, FontSize } from '@tiptap/extension-text-style';
+import TextAlign from '@tiptap/extension-text-align';
+import Highlight from '@tiptap/extension-highlight';
+import { TableKit } from '@tiptap/extension-table';
+import Image from '@tiptap/extension-image';
+import Subscript from '@tiptap/extension-subscript';
+import Superscript from '@tiptap/extension-superscript';
+import { CharacterCount, Placeholder } from '@tiptap/extensions';
+import { Footnote, Ink, Shape } from './objects';
+import { PaginationExtension } from './pagination';
+
+declare module '@tiptap/core' {
+  interface Commands<ReturnType> {
+    pageBreak: { setPageBreak: () => ReturnType };
+    tableOfContents: { insertTableOfContents: () => ReturnType };
+    paragraphFormat: {
+      setLineSpacing: (value: string | null) => ReturnType;
+      changeIndent: (delta: 1 | -1) => ReturnType;
+    };
+  }
+}
+
+/** Interligne et retrait au niveau du paragraphe, comme dans Word. */
+export const ParagraphFormat = Extension.create({
+  name: 'paragraphFormat',
+  addGlobalAttributes() {
+    return [{
+      types: ['paragraph', 'heading'],
+      attributes: {
+        lineSpacing: {
+          default: null,
+          parseHTML: (el) => el.style.lineHeight || null,
+          renderHTML: (a) => (a.lineSpacing ? { style: `line-height:${a.lineSpacing}` } : {}),
+        },
+        indent: {
+          default: 0,
+          parseHTML: (el) => Math.round(parseFloat(el.style.marginLeft || '0') / 1.25) || 0,
+          renderHTML: (a) => (a.indent ? { style: `margin-left:${a.indent * 1.25}cm` } : {}),
+        },
+      },
+    }];
+  },
+  addCommands() {
+    const forEachBlock = (fn: (attrs: Record<string, unknown>) => Record<string, unknown>) =>
+      ({ tr, state, dispatch }: { tr: import('@tiptap/pm/state').Transaction; state: import('@tiptap/pm/state').EditorState; dispatch?: unknown }) => {
+        const { from, to } = state.selection;
+        state.doc.nodesBetween(from, to, (node, pos) => {
+          if (node.type.name === 'paragraph' || node.type.name === 'heading') tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...fn(node.attrs) });
+        });
+        if (dispatch) return true;
+        return true;
+      };
+    return {
+      setLineSpacing: (value) => forEachBlock(() => ({ lineSpacing: value })),
+      changeIndent: (delta) => ({ editor, ...props }) => {
+        // Dans une liste, on change le niveau de la liste ; sinon le retrait du paragraphe.
+        if (editor.isActive('listItem'))
+          return delta > 0 ? editor.commands.sinkListItem('listItem') : editor.commands.liftListItem('listItem');
+        return forEachBlock((a) => ({ indent: Math.max(0, Math.min(8, (a.indent as number) + delta)) }))(props);
+      },
+    };
+  },
+});
+
+/** Saut de page : visible à l'écran, réel à l'impression et dans le .docx. */
+export const PageBreak = Node.create({
+  name: 'pageBreak',
+  group: 'block',
+  atom: true,
+  parseHTML: () => [{ tag: 'div[data-page-break]' }, { tag: 'br[style*="page-break"]' }],
+  renderHTML: ({ HTMLAttributes }) => ['div', mergeAttributes(HTMLAttributes, { 'data-page-break': '', class: 'page-break' })],
+  addCommands() {
+    return { setPageBreak: () => ({ commands }) => commands.insertContent({ type: this.name }) };
+  },
+  addKeyboardShortcuts() {
+    return { 'Mod-Enter': () => this.editor.commands.setPageBreak() };
+  },
+});
+
+export interface TocEntry { level: number; text: string; pos: number }
+export function headings(editor: Editor): TocEntry[] {
+  const out: TocEntry[] = [];
+  editor.state.doc.descendants((node, pos) => {
+    if (node.type.name === 'heading' && node.textContent.trim()) out.push({ level: node.attrs.level, text: node.textContent, pos });
+  });
+  return out;
+}
+
+/** Table des matières vivante : se met à jour à chaque modification des titres. */
+export const TableOfContents = Node.create({
+  name: 'tableOfContents',
+  group: 'block',
+  atom: true,
+  parseHTML: () => [{ tag: 'nav[data-toc]' }],
+  renderHTML: ({ HTMLAttributes }) => ['nav', mergeAttributes(HTMLAttributes, { 'data-toc': '', class: 'toc' })],
+  addCommands() {
+    return { insertTableOfContents: () => ({ commands }) => commands.insertContent({ type: this.name }) };
+  },
+  addNodeView() {
+    return ({ editor }) => {
+      const dom = document.createElement('nav');
+      dom.className = 'toc';
+      dom.contentEditable = 'false';
+      let last = '';
+      const render = () => {
+        const list = headings(editor);
+        const key = JSON.stringify(list.map((h) => [h.level, h.text]));
+        if (key === last) return;
+        last = key;
+        dom.replaceChildren();
+        const title = document.createElement('div');
+        title.className = 'toc-title';
+        title.textContent = 'Table des matières';
+        dom.append(title);
+        if (!list.length) {
+          const p = document.createElement('div');
+          p.className = 'toc-empty';
+          p.textContent = 'Appliquez les styles « Titre 1 », « Titre 2 »… pour remplir la table des matières.';
+          dom.append(p);
+        }
+        for (const h of list) {
+          const a = document.createElement('a');
+          a.className = `toc-entry toc-${h.level}`;
+          a.textContent = h.text;
+          a.onclick = () => {
+            const target = headings(editor).find((x) => x.text === h.text && x.level === h.level);
+            if (!target) return;
+            editor.chain().focus().setTextSelection(target.pos + 1).run();
+            (editor.view.nodeDOM(target.pos) as HTMLElement | null)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          };
+          dom.append(a);
+        }
+      };
+      render();
+      editor.on('update', render);
+      return { dom, destroy: () => editor.off('update', render) };
+    };
+  },
+});
+
+export function createEditor(mount: HTMLElement, extra: AnyExtension[] = []): Editor {
+  return new Editor({
+    element: mount,
+    extensions: [
+      StarterKit.configure({ link: { openOnClick: false, autolink: true }, heading: { levels: [1, 2, 3] } }),
+      TextStyle, Color, FontFamily, FontSize, ParagraphFormat,
+      TextAlign.configure({ types: ['heading', 'paragraph'] }),
+      Highlight.configure({ multicolor: true }),
+      TableKit.configure({ table: { resizable: true } }),
+      Image.configure({ allowBase64: true, resize: { enabled: true, alwaysPreserveAspectRatio: true, minWidth: 30, minHeight: 20 } }),
+      Subscript, Superscript, CharacterCount,
+      Placeholder.configure({ placeholder: 'Commencez à écrire…' }),
+      PageBreak, TableOfContents, Footnote, Shape, Ink, PaginationExtension, ...extra,
+    ],
+    editorProps: { attributes: { class: 'doc-content', spellcheck: 'false', lang: 'fr' } },
+  });
+}
+
+// ---------- Reproduire la mise en forme (pinceau) ----------
+type Painted = { marks: { type: string; attrs: Record<string, unknown> }[] };
+let painted: Painted | null = null;
+let brushing = false;
+export const formatPainter = {
+  /** Pinceau actif : la prochaine sélection reçoit la mise en forme. */
+  get armed() { return brushing; },
+  /** `brush` : pinceau (un clic) ; sinon Ctrl+Maj+C, qui mémorise sans armer le pinceau. */
+  copy(editor: Editor, brush = true) {
+    const { from, $from } = editor.state.selection;
+    const marks = (editor.state.storedMarks ?? editor.state.doc.resolve(from).marks() ?? $from.marks())
+      .map((m) => ({ type: m.type.name, attrs: m.attrs }));
+    painted = { marks };
+    brushing = brush;
+    if (brush) document.body.classList.add('painter');
+  },
+  /** Applique la mise en forme copiée à la sélection, puis se désarme (comme un simple clic sur le pinceau). */
+  apply(editor: Editor) {
+    if (!painted || editor.state.selection.empty) return false;
+    let chain = editor.chain().focus().unsetAllMarks();
+    for (const m of painted.marks) chain = chain.setMark(m.type, m.attrs);
+    chain.run();
+    // Le pinceau se désarme ; Ctrl+Maj+V peut, lui, être répété.
+    if (brushing) { painted = null; brushing = false; document.body.classList.remove('painter'); }
+    return true;
+  },
+};

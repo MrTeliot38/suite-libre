@@ -1,0 +1,139 @@
+// Accès aux fichiers et au stockage local, indépendant de la plateforme.
+// Implémentation navigateur/PWA ; l'implémentation Tauri viendra au lot 1b.
+// SPDX-License-Identifier: MPL-2.0
+
+export interface FileType { description: string; mime: string; extensions: string[] }
+export interface OpenedFile { name: string; data: ArrayBuffer; handle?: unknown }
+export interface SavedFile { name: string; handle?: unknown }
+
+type Picker = Window & {
+  showOpenFilePicker?: (o: unknown) => Promise<FileSystemFileHandle[]>;
+  showSaveFilePicker?: (o: unknown) => Promise<FileSystemFileHandle>;
+};
+const w = window as Picker;
+const toPickerTypes = (types: FileType[]) =>
+  types.map((t) => ({ description: t.description, accept: { [t.mime]: t.extensions } }));
+
+/** Ouvre un fichier local. Renvoie `null` si l'utilisateur annule. */
+export async function openFile(types: FileType[]): Promise<OpenedFile | null> {
+  if (w.showOpenFilePicker) {
+    try {
+      const [handle] = await w.showOpenFilePicker({ types: toPickerTypes(types), multiple: false });
+      const file = await handle.getFile();
+      return { name: file.name, data: await file.arrayBuffer(), handle };
+    } catch (e) {
+      if ((e as DOMException).name === 'AbortError') return null;
+    }
+  }
+  // Repli universel (iOS, Android, Firefox) : sélecteur de fichiers classique.
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = types.flatMap((t) => t.extensions).join(',');
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      resolve(file ? { name: file.name, data: await file.arrayBuffer() } : null);
+    };
+    input.oncancel = () => resolve(null);
+    input.click();
+  });
+}
+
+/** iPad et iPhone (l'iPad se présente comme un Mac dans Safari : on le reconnaît à son écran tactile). */
+export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** Application installée sur l'écran d'accueil (ou fenêtre d'application sur ordinateur). */
+export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
+
+/**
+ * Safari n'autorise la feuille de partage que juste après un geste de l'utilisateur. Si la création du fichier
+ * a pris trop de temps, l'application affiche un bouton qui relance le partage (voir `setGestureFallback`).
+ */
+let gestureFallback: ((name: string, run: () => Promise<void>) => Promise<boolean>) | undefined;
+export function setGestureFallback(fn: typeof gestureFallback): void { gestureFallback = fn; }
+
+/** iOS : « Enregistrer dans Fichiers » via la feuille de partage. Renvoie null si annulé, undefined si impossible. */
+async function shareToFiles(name: string, blob: Blob, type: FileType): Promise<SavedFile | null | undefined> {
+  const file = new File([blob], name, { type: type.mime || blob.type });
+  const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+  if (!nav.share || !nav.canShare?.({ files: [file] })) return undefined;
+  const run = () => nav.share({ files: [file] });
+  try {
+    await run();
+    return { name };
+  } catch (e) {
+    const n = (e as DOMException).name;
+    if (n === 'AbortError') return null;
+    if (n === 'NotAllowedError' && gestureFallback) return (await gestureFallback(name, run)) ? { name } : null;
+    return undefined;
+  }
+}
+
+/**
+ * Enregistre un fichier. Avec un `handle` existant, écrase le fichier sans demander (Enregistrer).
+ * Sans sélecteur natif, le fichier est téléchargé (dossier Téléchargements ou app Fichiers sur iOS).
+ */
+export async function saveFile(name: string, blob: Blob, type: FileType, handle?: unknown): Promise<SavedFile | null> {
+  try {
+    let h = handle as FileSystemFileHandle | undefined;
+    if (!h && w.showSaveFilePicker) h = await w.showSaveFilePicker({ suggestedName: name, types: toPickerTypes([type]) });
+    if (h) {
+      const writable = await (h as FileSystemFileHandle & { createWritable(): Promise<FileSystemWritableFileStream> }).createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return { name: h.name, handle: h };
+    }
+  } catch (e) {
+    if ((e as DOMException).name === 'AbortError') return null;
+  }
+  if (isIOS()) {
+    const r = await shareToFiles(name, blob, type);
+    if (r !== undefined) return r;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  return { name };
+}
+
+export const canSaveInPlace = () => !!w.showSaveFilePicker;
+
+/** Demande au navigateur de ne jamais effacer les données de l'application (documents de l'appareil, brouillons). */
+export function persistStorage(): void {
+  void navigator.storage?.persist?.().catch(() => undefined);
+}
+
+// ---------- Stockage local (IndexedDB), pour les brouillons, signatures et préférences ----------
+let dbPromise: Promise<IDBDatabase> | undefined;
+function db(): Promise<IDBDatabase> {
+  return (dbPromise ??= new Promise((resolve, reject) => {
+    const req = indexedDB.open('suite-libre', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  }));
+}
+async function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const r = fn(d.transaction('kv', mode).objectStore('kv'));
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+export const store = {
+  get: <T>(key: string) => tx<T | undefined>('readonly', (s) => s.get(key)),
+  set: (key: string, value: unknown) => tx('readwrite', (s) => s.put(value, key)).then(() => undefined),
+  remove: (key: string) => tx('readwrite', (s) => s.delete(key)).then(() => undefined),
+};
+
+/** Lit un fichier binaire en URL de données (images). */
+export function toDataUrl(data: ArrayBuffer, mime: string): Promise<string> {
+  return new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result as string);
+    r.readAsDataURL(new Blob([data], { type: mime }));
+  });
+}

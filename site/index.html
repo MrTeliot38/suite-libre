@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'; img-src 'self'">
+  <title>Suite libre — Texte, Tableur, Diapo</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <style>
+    body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1d2433; background: #f4f6fb; }
+    main { max-width: 760px; margin: 0 auto; padding: 48px 20px; }
+    h1 { font-size: 30px; margin: 0 0 8px; }
+    .lead { color: #4a5368; margin: 0 0 32px; }
+    .apps { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+    .app { display: block; background: #fff; border: 1px solid #dde2ec; border-top: 5px solid var(--c); border-radius: 10px; padding: 18px; color: inherit; text-decoration: none; }
+    a.app:hover { box-shadow: 0 6px 20px rgba(20, 30, 60, .1); }
+    .app b { font-size: 20px; color: var(--c); }
+    .app span { display: block; color: #4a5368; font-size: 14px; margin-top: 4px; }
+    .soon { opacity: .6; }
+    h2 { font-size: 18px; margin: 40px 0 8px; }
+    li { margin: 4px 0; }
+    footer { color: #6b7385; font-size: 13px; margin-top: 40px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Suite libre</h1>
+  <p class="lead">Traitement de texte, tableur et présentations, gratuits et libres. Tout fonctionne sur votre appareil, même sans connexion : aucun compte, aucune publicité, aucune télémétrie.</p>
+  <div class="apps">
+    <a class="app" href="./texte/" style="--c:#4361EE"><b>Texte</b><span>Traitement de texte : ouvre et enregistre les documents Word (.docx), OpenDocument, RTF.</span></a>
+    <div class="app soon" style="--c:#0F9D7A"><b>Tableur</b><span>Bientôt.</span></div>
+    <div class="app soon" style="--c:#F08C00"><b>Diapo</b><span>Bientôt.</span></div>
+  </div>
+  <h2>Installer sur iPad ou iPhone</h2>
+  <ol>
+    <li>Ouvrez <b>Texte</b> dans <b>Safari</b>.</li>
+    <li>Touchez <b>Partager</b>, puis <b>Sur l’écran d’accueil</b>.</li>
+    <li>Ouvrez Texte depuis son icône : il fonctionne ensuite sans connexion.</li>
+  </ol>
+  <h2>Installer sur Android ou sur ordinateur</h2>
+  <p>Ouvrez Texte dans Chrome ou Edge, puis choisissez <b>Installer</b> (bouton proposé par l’application ou menu du navigateur).</p>
+  <footer>Logiciel libre sous licence MPL-2.0. Vos documents ne quittent jamais votre appareil.</footer>
+</main>
+</body>
+</html>

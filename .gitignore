@@ -1,0 +1,14 @@
+node_modules/
+dist/
+_site/
+*.log
+*.tsbuildinfo
+.env*
+# Construction de l'application de bureau (Rust/Tauri)
+apps/*/src-tauri/target/
+apps/*/src-tauri/gen/
+# Installateurs : publiés comme « Release » GitHub, pas dans le code
+installateurs/
+# Réglages locaux de l'éditeur et de Claude
+.claude/
+.vscode/

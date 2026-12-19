@@ -1,0 +1,129 @@
+// Mise en page : format, orientation, marges, colonnes, thème, en-têtes et pieds de page.
+// SPDX-License-Identifier: MPL-2.0
+
+export const PAPER = {
+  A4: { label: 'A4 (21 × 29,7 cm)', w: 210, h: 297 },
+  A5: { label: 'A5 (14,8 × 21 cm)', w: 148, h: 210 },
+  A3: { label: 'A3 (29,7 × 42 cm)', w: 297, h: 420 },
+  Letter: { label: 'Lettre US (21,59 × 27,94 cm)', w: 215.9, h: 279.4 },
+  Legal: { label: 'Légal US (21,59 × 35,56 cm)', w: 215.9, h: 355.6 },
+} as const;
+export type PaperKey = keyof typeof PAPER;
+
+/** Marges prédéfinies, en millimètres (les marges d'un fichier ouvert sont conservées telles quelles). */
+export const MARGIN_PRESETS = [
+  { label: 'Normales (2,5 cm)', mm: 25 },
+  { label: 'Étroites (1,27 cm)', mm: 12.7 },
+  { label: 'Modérées (1,9 cm)', mm: 19 },
+  { label: 'Larges (3,8 cm)', mm: 38 },
+] as const;
+
+export const DOC_THEMES = {
+  standard: { label: 'Standard', body: 'Calibri', heading: 'Calibri Light', color: '#2F4AA8' },
+  classique: { label: 'Classique', body: 'Cambria', heading: 'Cambria', color: '#7A2E2E' },
+  moderne: { label: 'Moderne', body: 'Arial', heading: 'Arial', color: '#0F7C6B' },
+  sobre: { label: 'Sobre', body: 'Times New Roman', heading: 'Arial', color: '#222222' },
+} as const;
+export type ThemeKey = keyof typeof DOC_THEMES;
+
+/** Zone d'en-tête ou de pied de page en trois parties. Champs : {PAGE}, {PAGES}, {DATE}, {TITRE}. */
+export interface HeaderFooter { left: string; center: string; right: string }
+export const emptyHF = (): HeaderFooter => ({ left: '', center: '', right: '' });
+export const hfIsEmpty = (h: HeaderFooter) => !h.left && !h.center && !h.right;
+
+export interface Margins { top: number; right: number; bottom: number; left: number }
+export interface PageSettings {
+  paper: PaperKey;
+  /** Dimensions exactes en mm (un fichier ouvert peut avoir un format hors liste). */
+  width: number;
+  height: number;
+  landscape: boolean;
+  margins: Margins;
+  columns: 1 | 2 | 3;
+  theme: ThemeKey;
+  header: HeaderFooter;
+  footer: HeaderFooter;
+  differentFirst: boolean;
+}
+export const uniformMargins = (mm: number): Margins => ({ top: mm, right: mm, bottom: mm, left: mm });
+export const defaultPage = (): PageSettings => ({
+  paper: 'A4', width: 210, height: 297, landscape: false, margins: uniformMargins(25), columns: 1, theme: 'standard',
+  header: emptyHF(), footer: emptyHF(), differentFirst: false,
+});
+/** Complète des réglages anciens ou partiels (brouillons, fichiers). */
+export function normalizePage(p: Partial<PageSettings> & { margins?: unknown } = {}): PageSettings {
+  const d = defaultPage();
+  const out = { ...d, ...p } as PageSettings;
+  if (typeof p.margins === 'number') out.margins = uniformMargins(p.margins);
+  else if (!p.margins || typeof p.margins !== 'object') out.margins = d.margins;
+  if (!PAPER[out.paper]) out.paper = 'A4';
+  if (!p.width || !p.height) { out.width = PAPER[out.paper].w; out.height = PAPER[out.paper].h; }
+  if (!DOC_THEMES[out.theme]) out.theme = 'standard';
+  out.header = { ...emptyHF(), ...(p.header ?? {}) };
+  out.footer = { ...emptyHF(), ...(p.footer ?? {}) };
+  return out;
+}
+/** Format le plus proche (pour l'affichage dans le menu Taille). */
+export function nearestPaper(wMm: number, hMm: number): PaperKey {
+  const [a, b] = wMm < hMm ? [wMm, hMm] : [hMm, wMm];
+  let best: PaperKey = 'A4', dist = Infinity;
+  for (const [k, v] of Object.entries(PAPER) as [PaperKey, (typeof PAPER)[PaperKey]][]) {
+    const d = Math.abs(v.w - a) + Math.abs(v.h - b);
+    if (d < dist) { dist = d; best = k; }
+  }
+  return best;
+}
+
+/** Polices courantes, avec leurs équivalents libres embarqués (mêmes dimensions de caractères). */
+export const FONT_STACKS: Record<string, string> = {
+  'Calibri': 'Calibri, Carlito, sans-serif',
+  'Calibri Light': '"Calibri Light", Carlito, sans-serif',
+  'Cambria': 'Cambria, Caladea, serif',
+  'Arial': 'Arial, Arimo, sans-serif',
+  'Helvetica': 'Helvetica, Arial, Arimo, sans-serif',
+  'Times New Roman': '"Times New Roman", Tinos, serif',
+  'Courier New': '"Courier New", Cousine, monospace',
+  'Georgia': 'Georgia, Tinos, serif',
+  'Verdana': 'Verdana, Arimo, sans-serif',
+  'Segoe UI': '"Segoe UI", Arimo, sans-serif',
+  'Comic Sans MS': '"Comic Sans MS", cursive',
+};
+export const fontStack = (name: string) => FONT_STACKS[name] ?? `"${name}", Carlito, sans-serif`;
+export const firstFont = (cssStack: string) => cssStack.split(',')[0].trim().replace(/^["']|["']$/g, '');
+
+export const MM_PX = 96 / 25.4;
+
+export interface PageGeometry {
+  pageW: number; pageH: number; mTop: number; mRight: number; mBottom: number; mLeft: number;
+  textW: number; contentH: number; gap: number; columns: number;
+}
+export function geometry(s: PageSettings, gap: number): PageGeometry {
+  const [w, h] = s.landscape ? [s.height, s.width] : [s.width, s.height];
+  const g = {
+    pageW: w * MM_PX, pageH: h * MM_PX,
+    mTop: s.margins.top * MM_PX, mRight: s.margins.right * MM_PX, mBottom: s.margins.bottom * MM_PX, mLeft: s.margins.left * MM_PX,
+    textW: 0, contentH: 0, gap, columns: s.columns,
+  };
+  g.textW = g.pageW - g.mLeft - g.mRight;
+  g.contentH = g.pageH - g.mTop - g.mBottom;
+  return g;
+}
+
+/** Variables CSS du document (polices et couleurs du thème) et règle d'impression. */
+export function applyTheme(page: HTMLElement, s: PageSettings): void {
+  const t = DOC_THEMES[s.theme];
+  page.style.setProperty('--doc-font', fontStack(t.body));
+  page.style.setProperty('--doc-heading-font', fontStack(t.heading));
+  page.style.setProperty('--doc-heading-color', t.color);
+  const [w, h] = s.landscape ? [s.height, s.width] : [s.width, s.height];
+  let style = document.getElementById('page-rule') as HTMLStyleElement | null;
+  if (!style) { style = document.createElement('style'); style.id = 'page-rule'; document.head.append(style); }
+  // À l'impression, chaque feuille affichée devient une page : marges d'impression nulles.
+  style.textContent = `@page { size: ${w}mm ${h}mm; margin: 0; }`;
+}
+
+/** Remplace les champs d'un en-tête ou pied de page. */
+export function fillFields(text: string, page: number, pages: number, title: string): string {
+  return text.replace(/\{PAGE\}/g, String(page)).replace(/\{PAGES\}/g, String(pages))
+    .replace(/\{DATE\}/g, new Date().toLocaleDateString('fr-FR')).replace(/\{TITRE\}/g, title);
+}

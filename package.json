@@ -1,0 +1,10 @@
+{
+  "name": "suite-libre",
+  "private": true,
+  "license": "MPL-2.0",
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev:texte": "npm run dev -w apps/texte",
+    "build:texte": "npm run build -w apps/texte"
+  }
+}

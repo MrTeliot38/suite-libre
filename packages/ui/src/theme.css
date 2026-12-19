@@ -1,0 +1,39 @@
+/* Jetons de design partagés. --accent est défini par chaque application. */
+:root {
+  --accent: #4361EE;
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-strong: color-mix(in srgb, var(--accent) 80%, black);
+  --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, "Roboto", sans-serif;
+  --radius: 6px;
+  --touch: 32px;
+  color-scheme: light;
+  --bg-app: #e9eaee;
+  --bg-chrome: #f7f7f9;
+  --bg-ribbon: #ffffff;
+  --bg-hover: #eef0f4;
+  --bg-input: #ffffff;
+  --border: #d6d8de;
+  --text: #1f2329;
+  --text-muted: #5d6470;
+  --page: #ffffff;
+  --page-text: #111111;
+  --shadow: 0 1px 3px rgba(0, 0, 0, .12), 0 4px 16px rgba(0, 0, 0, .06);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: #1b1c1f;
+  --bg-chrome: #26282c;
+  --bg-ribbon: #2d2f34;
+  --bg-hover: #3a3d43;
+  --bg-input: #1f2124;
+  --border: #44474e;
+  --text: #e8eaed;
+  --text-muted: #a3a8b1;
+  /* La page reste blanche, comme dans Office : on voit le rendu imprimé. */
+  --page: #ffffff;
+  --page-text: #111111;
+  --shadow: 0 1px 3px rgba(0, 0, 0, .5), 0 4px 16px rgba(0, 0, 0, .3);
+}
+@media (pointer: coarse) {
+  :root { --touch: 40px; }
+}

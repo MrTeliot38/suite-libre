@@ -1,0 +1,458 @@
+// Format OpenDocument Texte (.odt) : lecture et écriture (LibreOffice, Collabora, OnlyOffice…).
+// SPDX-License-Identifier: MPL-2.0
+import JSZip from 'jszip';
+import type { JSONContent } from '@tiptap/core';
+import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
+import type { TocEntry } from './editor';
+import { dataUrlBytes, imageSize, toRaster } from './docx-export';
+import { inkToPng, shapeToPng, type ShapeAttrs } from './objects';
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ' +
+  'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
+  'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" ' +
+  'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" ' +
+  'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3"';
+
+// =====================================================================================
+// Écriture
+// =====================================================================================
+export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry[], title: string): Promise<Blob> {
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/vnd.oasis.opendocument.text', { compression: 'STORE' });
+  const theme = DOC_THEMES[page.theme];
+  const fonts = new Set<string>([theme.body, theme.heading]);
+  const pStyles = new Map<string, string>(); // clé de propriétés → nom
+  const tStyles = new Map<string, string>();
+  const pictures: string[] = [];
+  let noteN = 0;
+  const textW = ((page.landscape ? page.height : page.width) - page.margins.left - page.margins.right) * 96 / 25.4;
+
+  const pStyle = (props: string, parent = 'Standard') => {
+    const k = `${parent}|${props}`;
+    if (!pStyles.has(k)) pStyles.set(k, `P${pStyles.size + 1}`);
+    return pStyles.get(k)!;
+  };
+  const tStyle = (props: string) => {
+    if (!tStyles.has(props)) tStyles.set(props, `T${tStyles.size + 1}`);
+    return tStyles.get(props)!;
+  };
+  const paraProps = (a: Record<string, unknown> = {}) => {
+    let s = '';
+    if (a.textAlign) s += ` fo:text-align="${a.textAlign === 'left' ? 'start' : a.textAlign === 'right' ? 'end' : a.textAlign}"`;
+    if (a.lineSpacing) s += ` fo:line-height="${Math.round(parseFloat(a.lineSpacing as string) * 100)}%"`;
+    if (a.indent) s += ` fo:margin-left="${(a.indent as number) * 1.25}cm"`;
+    return s;
+  };
+  const text = (t: string) => esc(t).replace(/\t/g, '<text:tab/>').replace(/ {2,}/g, (m) => ` <text:s text:c="${m.length - 1}"/>`);
+  const frame = async (src: string, w: number, h: number, desc = '') => {
+    const raster = dataUrlBytes(await toRaster(src));
+    if (!raster) return '';
+    const name = `Pictures/img${pictures.length + 1}.${raster.type === 'jpg' ? 'jpg' : raster.type}`;
+    pictures.push(name);
+    zip.file(name, raster.data);
+    return `<draw:frame draw:name="img${pictures.length}" text:anchor-type="as-char" svg:width="${(w * 0.02646).toFixed(2)}cm" svg:height="${(h * 0.02646).toFixed(2)}cm">` +
+      `<draw:image xlink:href="${name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${desc ? `<svg:desc>${esc(desc)}</svg:desc>` : ''}</draw:frame>`;
+  };
+
+  const inline = async (nodes: JSONContent[] = []): Promise<string> => {
+    let out = '';
+    for (const n of nodes) {
+      if (n.type === 'hardBreak') { out += '<text:line-break/>'; continue; }
+      if (n.type === 'footnote') {
+        noteN++;
+        out += `<text:note text:id="ftn${noteN}" text:note-class="footnote"><text:note-citation>${noteN}</text:note-citation>` +
+          `<text:note-body><text:p text:style-name="Footnote">${text(n.attrs?.text ?? '')}</text:p></text:note-body></text:note>`;
+        continue;
+      }
+      if (n.type === 'shape') {
+        const a = n.attrs as ShapeAttrs;
+        out += await frame(await shapeToPng(a), a.width, a.height, `texte-shape:${JSON.stringify(a)}`);
+        continue;
+      }
+      if (n.type !== 'text' || !n.text) continue;
+      const marks = Object.fromEntries((n.marks ?? []).map((m) => [m.type, m.attrs ?? {}]));
+      const ts = marks.textStyle ?? {};
+      let props = '';
+      if ('bold' in marks) props += ' fo:font-weight="bold"';
+      if ('italic' in marks) props += ' fo:font-style="italic"';
+      if ('underline' in marks || 'link' in marks) props += ' style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"';
+      if ('strike' in marks) props += ' style:text-line-through-style="solid"';
+      if ('superscript' in marks) props += ' style:text-position="super 58%"';
+      if ('subscript' in marks) props += ' style:text-position="sub 58%"';
+      if (ts.color) props += ` fo:color="${ts.color}"`;
+      if (ts.fontSize) props += ` fo:font-size="${parseFloat(ts.fontSize)}pt"`;
+      if (ts.fontFamily) { const f = firstFont(ts.fontFamily); fonts.add(f); props += ` style:font-name="${esc(f)}"`; }
+      if (marks.highlight) props += ` fo:background-color="${marks.highlight.color ?? '#FFFF00'}"`;
+      let t = text(n.text);
+      if (props) t = `<text:span text:style-name="${tStyle(props)}">${t}</text:span>`;
+      if (marks.link?.href) t = `<text:a xlink:type="simple" xlink:href="${esc(marks.link.href)}">${t}</text:a>`;
+      out += t;
+    }
+    return out;
+  };
+
+  const block = async (nodes: JSONContent[] = [], parent = 'Standard'): Promise<string> => {
+    let out = '';
+    for (const n of nodes) {
+      switch (n.type) {
+        case 'paragraph': out += `<text:p text:style-name="${pStyle(paraProps(n.attrs), parent)}">${await inline(n.content)}</text:p>`; break;
+        case 'heading': {
+          const l = n.attrs?.level ?? 1;
+          out += `<text:h text:style-name="${pStyle(paraProps(n.attrs), `Heading_20_${l}`)}" text:outline-level="${l}">${await inline(n.content)}</text:h>`;
+          break;
+        }
+        case 'blockquote': out += await block(n.content, 'Quotations'); break;
+        case 'codeBlock': for (const line of (n.content?.[0]?.text ?? '').split('\n')) out += `<text:p text:style-name="Preformatted_20_Text">${text(line)}</text:p>`; break;
+        case 'bulletList': case 'orderedList': {
+          out += `<text:list text:style-name="${n.type === 'bulletList' ? 'LBullet' : 'LNumber'}">`;
+          for (const item of n.content ?? []) out += `<text:list-item>${await block(item.content, parent)}</text:list-item>`;
+          out += '</text:list>';
+          break;
+        }
+        case 'table': {
+          const rows = n.content ?? [];
+          let cols = 0;
+          for (const c of rows[0]?.content ?? []) cols += c.attrs?.colspan ?? 1;
+          const covered = new Set<string>();
+          out += `<table:table table:name="Tableau${Math.random().toString(36).slice(2, 6)}" table:style-name="Tbl"><table:table-column table:number-columns-repeated="${cols}"/>`;
+          for (let r = 0; r < rows.length; r++) {
+            const head = rows[r].content?.every((c) => c.type === 'tableHeader') ?? false;
+            const prevHead = r > 0 && (rows[r - 1].content?.every((c) => c.type === 'tableHeader') ?? false);
+            if (head && !prevHead) out += '<table:table-header-rows>';
+            out += '<table:table-row>';
+            let col = 0;
+            for (const c of rows[r].content ?? []) {
+              while (covered.has(`${r},${col}`)) { out += '<table:covered-table-cell/>'; col++; }
+              const cs = c.attrs?.colspan ?? 1, rs = c.attrs?.rowspan ?? 1;
+              for (let i = 0; i < rs; i++) for (let j = 0; j < cs; j++) if (i || j) covered.add(`${r + i},${col + j}`);
+              out += `<table:table-cell table:style-name="${c.type === 'tableHeader' ? 'CellHead' : 'Cell'}" office:value-type="string"` +
+                `${cs > 1 ? ` table:number-columns-spanned="${cs}"` : ''}${rs > 1 ? ` table:number-rows-spanned="${rs}"` : ''}>` +
+                `${await block(c.content, c.type === 'tableHeader' ? 'Table_20_Heading' : 'Table_20_Contents')}</table:table-cell>`;
+              for (let j = 1; j < cs; j++) out += '<table:covered-table-cell/>';
+              col += cs;
+            }
+            while (col < cols && covered.has(`${r},${col}`)) { out += '<table:covered-table-cell/>'; col++; }
+            out += '</table:table-row>';
+            const nextHead = rows[r + 1]?.content?.every((c) => c.type === 'tableHeader') ?? false;
+            if (head && !nextHead) out += '</table:table-header-rows>';
+          }
+          out += '</table:table>';
+          break;
+        }
+        case 'image': {
+          const nat = await imageSize(n.attrs?.src);
+          const w = Math.min(n.attrs?.width ?? nat.w, textW);
+          out += `<text:p text:style-name="Standard">${await frame(n.attrs?.src, w, (w * nat.h) / nat.w)}</text:p>`;
+          break;
+        }
+        case 'ink': {
+          const h = n.attrs?.height ?? 220;
+          out += `<text:p text:style-name="Standard">${await frame(await inkToPng(n.attrs?.strokes ?? '[]', textW, h), textW, h, `texte-ink:${JSON.stringify(n.attrs)}`)}</text:p>`;
+          break;
+        }
+        case 'pageBreak': out += '<text:p text:style-name="PageBreak"/>'; break;
+        case 'horizontalRule': out += '<text:p text:style-name="Horizontal_20_Line"/>'; break;
+        case 'tableOfContents':
+          out += '<text:p text:style-name="Contents_20_Heading">Table des matières</text:p>';
+          for (const e of toc) out += `<text:p text:style-name="Contents_20_${e.level}">${text(e.text)}</text:p>`;
+          break;
+      }
+    }
+    return out;
+  };
+  const body = await block(json.content);
+
+  const fontDecls = [...fonts].map((f) => `<style:font-face style:name="${esc(f)}" svg:font-family="'${esc(f)}'"/>`).join('');
+  const autoP = [...pStyles].map(([k, name]) => { const [parent, props] = k.split('|'); return `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties${props}/></style:style>`; }).join('');
+  const autoT = [...tStyles].map(([props, name]) => `<style:style style:name="${name}" style:family="text"><style:text-properties${props}/></style:style>`).join('');
+  const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls>` +
+    `<office:automatic-styles>${autoP}${autoT}` +
+    '<style:style style:name="PageBreak" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:break-after="page"/></style:style>' +
+    '<style:style style:name="Tbl" style:family="table"><style:table-properties style:width="100%" table:align="margins"/></style:style>' +
+    '<style:style style:name="Cell" style:family="table-cell"><style:table-cell-properties fo:padding="0.1cm" fo:border="0.5pt solid #9aa0aa"/></style:style>' +
+    '<style:style style:name="CellHead" style:family="table-cell"><style:table-cell-properties fo:padding="0.1cm" fo:border="0.5pt solid #9aa0aa" fo:background-color="#E8ECF8"/></style:style>' +
+    `</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
+
+  const [w, h] = page.landscape ? [page.height, page.width] : [page.width, page.height];
+  const m = page.margins;
+  const hf = (tag: 'header' | 'footer', d: HeaderFooter) => {
+    if (!d.left && !d.center && !d.right) return '';
+    const f = (s: string) => esc(s).replace(/\{PAGE\}/g, '<text:page-number text:select-page="current"/>').replace(/\{PAGES\}/g, '<text:page-count/>')
+      .replace(/\{DATE\}/g, '<text:date/>').replace(/\{TITRE\}/g, '<text:title/>');
+    return `<style:${tag}><text:p text:style-name="${tag === 'header' ? 'Header' : 'Footer'}">${f(d.left)}<text:tab/>${f(d.center)}<text:tab/>${f(d.right)}</text:p></style:${tag}>` +
+      (page.differentFirst ? `<style:${tag}-first><text:p/></style:${tag}-first>` : '');
+  };
+  const hfProps = '<style:header-footer-properties fo:min-height="0.6cm" fo:margin-bottom="0.3cm" fo:margin-top="0.3cm"/>';
+  const textWcm = (w - m.left - m.right) / 10;
+  const heading = (l: number, size: number) => `<style:style style:name="Heading_20_${l}" style:display-name="Heading ${l}" style:family="paragraph" style:parent-style-name="Heading" style:next-style-name="Standard" style:default-outline-level="${l}" style:class="text">` +
+    `<style:paragraph-properties fo:margin-top="${l === 1 ? 0.63 : 0.42}cm" fo:margin-bottom="0.15cm"/><style:text-properties style:font-name="${esc(theme.heading)}" fo:font-size="${size}pt" fo:color="${theme.color}"/></style:style>`;
+  const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls><office:styles>` +
+    `<style:default-style style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.28cm" fo:line-height="115%"/><style:text-properties style:font-name="${esc(theme.body)}" fo:font-size="11pt" fo:language="fr" fo:country="FR"/></style:default-style>` +
+    '<style:style style:name="Standard" style:family="paragraph" style:class="text"/>' +
+    '<style:style style:name="Heading" style:family="paragraph" style:parent-style-name="Standard" style:class="text"><style:paragraph-properties fo:keep-with-next="always"/></style:style>' +
+    heading(1, 16) + heading(2, 13) + heading(3, 12) +
+    `<style:style style:name="Quotations" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-left="1.25cm" fo:margin-right="1.25cm" fo:border-left="1.5pt solid ${theme.color}" fo:padding-left="0.25cm"/><style:text-properties fo:font-style="italic" fo:color="#555555"/></style:style>` +
+    '<style:style style:name="Preformatted_20_Text" style:display-name="Preformatted Text" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:font-name="Courier New" fo:font-size="10pt"/></style:style>' +
+    '<style:style style:name="Table_20_Contents" style:display-name="Table Contents" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-bottom="0cm"/></style:style>' +
+    '<style:style style:name="Table_20_Heading" style:display-name="Table Heading" style:family="paragraph" style:parent-style-name="Table_20_Contents"><style:text-properties fo:font-weight="bold"/></style:style>' +
+    '<style:style style:name="Footnote" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties fo:font-size="9pt"/></style:style>' +
+    `<style:style style:name="Header" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties><style:tab-stops><style:tab-stop style:position="${(textWcm / 2).toFixed(2)}cm" style:type="center"/><style:tab-stop style:position="${textWcm.toFixed(2)}cm" style:type="right"/></style:tab-stops></style:paragraph-properties><style:text-properties fo:font-size="9pt" fo:color="#555555"/></style:style>` +
+    '<style:style style:name="Footer" style:family="paragraph" style:parent-style-name="Header"/>' +
+    `<style:style style:name="Contents_20_Heading" style:display-name="Contents Heading" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties fo:font-size="14pt" fo:color="${theme.color}"/></style:style>` +
+    '<style:style style:name="Contents_20_1" style:display-name="Contents 1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties fo:font-weight="bold"/></style:style>' +
+    '<style:style style:name="Contents_20_2" style:display-name="Contents 2" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-left="0.5cm"/></style:style>' +
+    '<style:style style:name="Contents_20_3" style:display-name="Contents 3" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-left="1cm"/></style:style>' +
+    '<style:style style:name="Horizontal_20_Line" style:display-name="Horizontal Line" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:border-bottom="0.5pt solid #aaaaaa"/></style:style>' +
+    '<text:list-style style:name="LBullet">' + [...Array(9)].map((_, i) => `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${'•◦▪'[i % 3]}"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" fo:text-indent="-0.635cm" fo:margin-left="${(1.27 * (i + 1)).toFixed(2)}cm"/></style:list-level-properties></text:list-level-style-bullet>`).join('') + '</text:list-style>' +
+    '<text:list-style style:name="LNumber">' + [...Array(9)].map((_, i) => `<text:list-level-style-number text:level="${i + 1}" style:num-suffix="." style:num-format="1"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" fo:text-indent="-0.635cm" fo:margin-left="${(1.27 * (i + 1)).toFixed(2)}cm"/></style:list-level-properties></text:list-level-style-number>`).join('') + '</text:list-style>' +
+    '</office:styles><office:automatic-styles>' +
+    `<style:page-layout style:name="PL"><style:page-layout-properties fo:page-width="${w}mm" fo:page-height="${h}mm" style:print-orientation="${page.landscape ? 'landscape' : 'portrait'}" ` +
+    `fo:margin-top="${m.top}mm" fo:margin-bottom="${m.bottom}mm" fo:margin-left="${m.left}mm" fo:margin-right="${m.right}mm">` +
+    `${page.columns > 1 ? `<style:columns fo:column-count="${page.columns}" fo:column-gap="1.25cm"/>` : ''}</style:page-layout-properties>` +
+    `<style:header-style>${hfProps}</style:header-style><style:footer-style>${hfProps}</style:footer-style></style:page-layout>` +
+    `</office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="PL">${hf('header', page.header)}${hf('footer', page.footer)}</style:master-page></office:master-styles></office:document-styles>`;
+  zip.file('content.xml', content);
+  zip.file('styles.xml', styles);
+  zip.file('meta.xml', `<?xml version="1.0" encoding="UTF-8"?><office:document-meta ${NS}><office:meta><dc:title>${esc(title)}</dc:title><meta:generator>Texte</meta:generator></office:meta></office:document-meta>`);
+  zip.file('META-INF/manifest.xml', '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">' +
+    '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>' +
+    ['content.xml', 'styles.xml', 'meta.xml'].map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="text/xml"/>`).join('') +
+    pictures.map((p) => `<manifest:file-entry manifest:full-path="${p}" manifest:media-type="image/${p.endsWith('jpg') ? 'jpeg' : p.split('.').pop()}"/>`).join('') +
+    '</manifest:manifest>');
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.oasis.opendocument.text' });
+}
+
+// =====================================================================================
+// Lecture
+// =====================================================================================
+type El = Element;
+const kids = (el: El | null | undefined) => (el ? Array.from(el.children) : []);
+const a = (el: El | null | undefined, name: string) => el?.getAttribute(name) ?? null;
+
+interface StyleInfo { parent?: string; display?: string; text: Record<string, string>; para: Record<string, string>; listBullet?: boolean }
+
+export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; page: PageSettings; warnings: string[] }> {
+  const zip = await JSZip.loadAsync(data);
+  const read = async (p: string) => (await zip.file(p)?.async('string')) ?? null;
+  const contentXml = await read('content.xml');
+  if (!contentXml) throw new Error('content.xml introuvable');
+  const parse = (s: string) => new DOMParser().parseFromString(s, 'application/xml');
+  const content = parse(contentXml);
+  const stylesDoc = parse((await read('styles.xml')) ?? '<x/>');
+  const warnings = new Set<string>();
+
+  const styles = new Map<string, StyleInfo>();
+  const listStyles = new Map<string, boolean>(); // nom → puces ?
+  const collect = (root: Document) => {
+    for (const st of Array.from(root.getElementsByTagName('style:style'))) {
+      const info: StyleInfo = { parent: a(st, 'style:parent-style-name') ?? undefined, display: a(st, 'style:display-name') ?? a(st, 'style:name') ?? '', text: {}, para: {} };
+      for (const c of kids(st)) {
+        const target = c.localName === 'text-properties' ? info.text : c.localName === 'paragraph-properties' ? info.para : null;
+        if (target) for (const at of Array.from(c.attributes)) target[at.name] = at.value;
+      }
+      styles.set(a(st, 'style:name')!, info);
+    }
+    for (const ls of Array.from(root.getElementsByTagName('text:list-style')))
+      listStyles.set(a(ls, 'style:name')!, kids(ls)[0]?.localName === 'list-level-style-bullet');
+  };
+  collect(stylesDoc);
+  collect(content);
+  const chain = (name: string | null) => {
+    const out: StyleInfo[] = [];
+    for (let s = name ? styles.get(name) : undefined, g = 0; s && g < 20; s = s.parent ? styles.get(s.parent) : undefined, g++) out.unshift(s);
+    return out;
+  };
+  const props = (name: string | null, kind: 'text' | 'para') => Object.assign({}, ...chain(name).map((s) => s[kind])) as Record<string, string>;
+  const fontFaces = new Map<string, string>();
+  for (const ff of Array.from(content.getElementsByTagName('style:font-face')).concat(Array.from(stylesDoc.getElementsByTagName('style:font-face'))))
+    fontFaces.set(a(ff, 'style:name')!, (a(ff, 'svg:font-family') ?? a(ff, 'style:name')!).replace(/['"]/g, ''));
+  const defaultText: Record<string, string> = {};
+  for (const ds of Array.from(stylesDoc.getElementsByTagName('style:default-style')))
+    if (a(ds, 'style:family') === 'paragraph') for (const c of kids(ds)) if (c.localName === 'text-properties') for (const at of Array.from(c.attributes)) defaultText[at.name] = at.value;
+  const baseFont = fontFaces.get(defaultText['style:font-name']) ?? defaultText['style:font-name'] ?? 'Calibri';
+  const theme = (Object.keys(DOC_THEMES) as ThemeKey[]).find((k) => DOC_THEMES[k].body === baseFont);
+
+  const marksOf = (tp: Record<string, string>, link?: string) => {
+    const marks: JSONContent['marks'] = [];
+    if (/bold|[6-9]00/.test(tp['fo:font-weight'] ?? '')) marks.push({ type: 'bold' });
+    if (tp['fo:font-style'] === 'italic') marks.push({ type: 'italic' });
+    if (tp['style:text-underline-style'] && tp['style:text-underline-style'] !== 'none' && !link) marks.push({ type: 'underline' });
+    if (tp['style:text-line-through-style'] && tp['style:text-line-through-style'] !== 'none') marks.push({ type: 'strike' });
+    const pos = tp['style:text-position'] ?? '';
+    if (pos.startsWith('super') || /^\d/.test(pos) && parseFloat(pos) > 0) marks.push({ type: 'superscript' });
+    if (pos.startsWith('sub') || pos.startsWith('-')) marks.push({ type: 'subscript' });
+    const bg = tp['fo:background-color'];
+    if (bg && bg !== 'transparent' && bg.toLowerCase() !== '#ffffff') marks.push({ type: 'highlight', attrs: { color: bg } });
+    if (link) marks.push({ type: 'link', attrs: { href: link } });
+    const ts: Record<string, string> = {};
+    if (tp['fo:color'] && tp['fo:color'] !== '#000000') ts.color = tp['fo:color'];
+    if (tp['fo:font-size'] && tp['fo:font-size'].endsWith('pt') && parseFloat(tp['fo:font-size']) !== 11) ts.fontSize = `${parseFloat(tp['fo:font-size'])}pt`;
+    const fn = tp['style:font-name'] ? fontFaces.get(tp['style:font-name']) ?? tp['style:font-name'] : null;
+    if (fn && (fn !== baseFont || !theme)) ts.fontFamily = fontStack(fn);
+    if (Object.keys(ts).length) marks.push({ type: 'textStyle', attrs: ts });
+    return marks.length ? marks : undefined;
+  };
+
+  const inline = async (el: El, tp: Record<string, string>, out: JSONContent[], blocksOut: JSONContent[], link?: string) => {
+    for (const node of Array.from(el.childNodes)) {
+      if (node.nodeType === 3) { const t = (node.textContent ?? '').replace(/\s+/g, ' '); if (t) out.push({ type: 'text', text: t, marks: marksOf(tp, link) }); continue; }
+      if (node.nodeType !== 1) continue;
+      const c = node as El;
+      switch (c.localName) {
+        case 'span': await inline(c, { ...tp, ...props(a(c, 'text:style-name'), 'text') }, out, blocksOut, link); break;
+        case 'a': await inline(c, tp, out, blocksOut, a(c, 'xlink:href') ?? undefined); break;
+        case 's': out.push({ type: 'text', text: ' '.repeat(Number(a(c, 'text:c') ?? 1)), marks: marksOf(tp, link) }); break;
+        case 'tab': out.push({ type: 'text', text: '\t', marks: marksOf(tp, link) }); break;
+        case 'line-break': out.push({ type: 'hardBreak' }); break;
+        case 'note': out.push({ type: 'footnote', attrs: { text: (c.getElementsByTagName('text:note-body')[0]?.textContent ?? '').trim() } }); break;
+        case 'frame': {
+          const desc = c.getElementsByTagName('svg:desc')[0]?.textContent ?? '';
+          if (desc.startsWith('texte-shape:')) { try { out.push({ type: 'shape', attrs: JSON.parse(desc.slice(12)) }); break; } catch { /* image */ } }
+          if (desc.startsWith('texte-ink:')) { try { blocksOut.push({ type: 'ink', attrs: JSON.parse(desc.slice(10)) }); break; } catch { /* image */ } }
+          const img = c.getElementsByTagName('draw:image')[0];
+          const href = a(img, 'xlink:href');
+          const file = href ? zip.file(href) : null;
+          if (!file) { warnings.add('Certains objets dessinés ont été ignorés'); break; }
+          const ext = href!.split('.').pop()!.toLowerCase();
+          const mime = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml', webp: 'image/webp' } as Record<string, string>)[ext];
+          if (!mime) { warnings.add(`Image au format ${ext.toUpperCase()} non prise en charge`); break; }
+          const cm = (v: string | null) => { if (!v) return undefined; const n = parseFloat(v); return Math.round(v.endsWith('cm') ? n * 37.8 : v.endsWith('mm') ? n * 3.78 : v.endsWith('in') ? n * 96 : n); };
+          blocksOut.push({ type: 'image', attrs: { src: `data:${mime};base64,${await file.async('base64')}`, width: cm(a(c, 'svg:width')), height: cm(a(c, 'svg:height')) } });
+          break;
+        }
+        case 'soft-page-break': case 'bookmark': case 'bookmark-start': case 'bookmark-end': break;
+        default: await inline(c, tp, out, blocksOut, link);
+      }
+    }
+  };
+
+  const paragraph = async (p: El, out: JSONContent[]) => {
+    const name = a(p, 'text:style-name');
+    const pp = props(name, 'para');
+    const names = chain(name).map((s) => (s.display ?? '').toLowerCase());
+    if (names.some((n) => /^contents( |_20_)/.test(n) || n.startsWith('contents heading'))) return 'toc';
+    const attrs: Record<string, unknown> = {};
+    const al = pp['fo:text-align'];
+    if (al) attrs.textAlign = al === 'start' || al === 'left' ? 'left' : al === 'end' || al === 'right' ? 'right' : al === 'center' ? 'center' : al === 'justify' ? 'justify' : undefined;
+    if (pp['fo:line-height']?.endsWith('%') && pp['fo:line-height'] !== '115%') attrs.lineSpacing = String(parseFloat(pp['fo:line-height']) / 100);
+    const ml = pp['fo:margin-left'];
+    if (ml && parseFloat(ml) > 0) attrs.indent = Math.min(8, Math.round(parseFloat(ml) / (ml.endsWith('in') ? 0.49 : ml.endsWith('mm') ? 12.5 : 1.25)));
+    const level = p.localName === 'h' ? Math.min(3, Number(a(p, 'text:outline-level') ?? 1)) : 0;
+    const inl: JSONContent[] = [];
+    const extra: JSONContent[] = [];
+    await inline(p, props(name, 'text'), inl, extra);
+    if (pp['fo:break-before'] === 'page') out.push({ type: 'pageBreak' });
+    const node: JSONContent = level ? { type: 'heading', attrs: { ...attrs, level }, content: inl } : { type: 'paragraph', attrs, content: inl };
+    if (!inl.length) delete node.content;
+    if (inl.length || !extra.length) out.push(node);
+    out.push(...extra);
+    if (pp['fo:break-after'] === 'page') out.push({ type: 'pageBreak' });
+    return names.some((n) => /quotation|citation/.test(n)) ? 'quote' : 'p';
+  };
+
+  const blocks = async (parent: El): Promise<JSONContent[]> => {
+    const out: JSONContent[] = [];
+    let toc = false;
+    let quote: JSONContent | null = null;
+    for (const c of kids(parent)) {
+      if (c.localName === 'p' || c.localName === 'h') {
+        const tmp: JSONContent[] = [];
+        const kind = await paragraph(c, tmp);
+        if (kind === 'toc') { if (!toc) out.push({ type: 'tableOfContents' }); toc = true; continue; }
+        toc = false;
+        if (kind === 'quote') { if (!quote) { quote = { type: 'blockquote', content: [] }; out.push(quote); } quote.content!.push(...tmp.filter((b) => b.type === 'paragraph')); continue; }
+        quote = null;
+        out.push(...tmp);
+      } else if (c.localName === 'list') {
+        toc = false; quote = null;
+        out.push(await list(c, true));
+      } else if (c.localName === 'table') {
+        toc = false; quote = null;
+        const rows: JSONContent[] = [];
+        // Lignes directes du tableau (et non celles des tableaux imbriqués).
+        const rowEls = kids(c).flatMap((k) => (k.localName === 'table-row' ? [k] : /^table-(header-)?rows$|^table-row-group$/.test(k.localName) ? kids(k).filter((r) => r.localName === 'table-row') : []));
+        for (const r of rowEls) {
+          const header = r.parentElement?.localName === 'table-header-rows';
+          const cells: JSONContent[] = [];
+          for (const cell of kids(r)) {
+            if (cell.localName !== 'table-cell') continue;
+            const inner = await blocks(cell);
+            cells.push({ type: header ? 'tableHeader' : 'tableCell', attrs: { colspan: Number(a(cell, 'table:number-columns-spanned') ?? 1), rowspan: Number(a(cell, 'table:number-rows-spanned') ?? 1) },
+              content: inner.length ? inner : [{ type: 'paragraph' }] });
+          }
+          if (cells.length) rows.push({ type: 'tableRow', content: cells });
+        }
+        if (rows.length) out.push({ type: 'table', content: rows });
+      } else if (c.localName === 'table-of-content') {
+        out.push({ type: 'tableOfContents' });
+      } else if (c.localName === 'section') {
+        out.push(...await blocks(c));
+      }
+    }
+    return out;
+  };
+  const list = async (el: El, bulletDefault: boolean, inherited?: string): Promise<JSONContent> => {
+    const styleName = a(el, 'text:style-name') ?? inherited;
+    const bullet = styleName && listStyles.has(styleName) ? listStyles.get(styleName)! : bulletDefault;
+    const items: JSONContent[] = [];
+    for (const li of kids(el)) {
+      if (li.localName !== 'list-item' && li.localName !== 'list-header') continue;
+      const content: JSONContent[] = [];
+      for (const c of kids(li)) {
+        if (c.localName === 'list') content.push(await list(c, bullet, styleName ?? undefined));
+        else if (c.localName === 'p' || c.localName === 'h') { const tmp: JSONContent[] = []; await paragraph(c, tmp); content.push(...tmp.map((b) => (b.type === 'heading' ? { ...b, type: 'paragraph', attrs: {} } : b)).filter((b) => b.type === 'paragraph')); }
+      }
+      if (!content.length || content[0].type !== 'paragraph') content.unshift({ type: 'paragraph' });
+      items.push({ type: 'listItem', content });
+    }
+    return { type: bullet ? 'bulletList' : 'orderedList', content: items.length ? items : [{ type: 'listItem', content: [{ type: 'paragraph' }] }] };
+  };
+
+  const officeText = content.getElementsByTagName('office:text')[0];
+  const doc: JSONContent = { type: 'doc', content: officeText ? await blocks(officeText) : [] };
+  if (!doc.content!.length) doc.content!.push({ type: 'paragraph' });
+
+  // Mise en page et en-têtes (page maîtresse « Standard » ou la première).
+  const page = defaultPage();
+  if (theme) page.theme = theme;
+  const master = Array.from(stylesDoc.getElementsByTagName('style:master-page'));
+  const mp = master.find((m) => a(m, 'style:name') === 'Standard') ?? master[0];
+  const layout = Array.from(stylesDoc.getElementsByTagName('style:page-layout')).find((l) => a(l, 'style:name') === a(mp, 'style:page-layout-name'));
+  const lp = layout?.getElementsByTagName('style:page-layout-properties')[0];
+  const mmOf = (v: string | null, d: number) => { if (!v) return d; const n = parseFloat(v); return Math.round((v.endsWith('cm') ? n * 10 : v.endsWith('in') ? n * 25.4 : v.endsWith('pt') ? n * 0.3528 : n) * 10) / 10; };
+  if (lp) {
+    let w = mmOf(a(lp, 'fo:page-width'), 210), h = mmOf(a(lp, 'fo:page-height'), 297);
+    const landscape = a(lp, 'style:print-orientation') === 'landscape' || w > h;
+    if (w > h) [w, h] = [h, w];
+    Object.assign(page, { width: w, height: h, landscape, paper: nearestPaper(w, h) });
+    page.margins = { top: mmOf(a(lp, 'fo:margin-top'), 20), right: mmOf(a(lp, 'fo:margin-right'), 20), bottom: mmOf(a(lp, 'fo:margin-bottom'), 20), left: mmOf(a(lp, 'fo:margin-left'), 20) };
+    const cc = Number(a(lp.getElementsByTagName('style:columns')[0], 'fo:column-count') ?? 1);
+    page.columns = Math.min(3, Math.max(1, cc)) as 1 | 2 | 3;
+  }
+  const hf = (tag: string): HeaderFooter => {
+    const el = mp?.getElementsByTagName(tag)[0];
+    const p = el?.getElementsByTagName('text:p')[0];
+    if (!p) return emptyHF();
+    let s = '';
+    const walk = (n: Node) => {
+      for (const c of Array.from(n.childNodes)) {
+        if (c.nodeType === 3) s += c.textContent;
+        else if (c.nodeType === 1) {
+          const ln = (c as El).localName;
+          if (ln === 'page-number') s += '{PAGE}'; else if (ln === 'page-count') s += '{PAGES}'; else if (ln === 'date') s += '{DATE}'; else if (ln === 'title') s += '{TITRE}';
+          else if (ln === 'tab') s += '\t'; else walk(c);
+        }
+      }
+    };
+    walk(p);
+    const parts = s.split('\t');
+    if (parts.length >= 2) return { left: parts[0].trim(), center: parts[1].trim(), right: parts.slice(2).join(' ').trim() };
+    const al = props(a(p, 'text:style-name'), 'para')['fo:text-align'];
+    return al === 'center' ? { left: '', center: s.trim(), right: '' } : al === 'end' || al === 'right' ? { left: '', center: '', right: s.trim() } : { left: s.trim(), center: '', right: '' };
+  };
+  page.header = hf('style:header');
+  page.footer = hf('style:footer');
+  page.differentFirst = !!mp?.getElementsByTagName('style:header-first')[0];
+  return { doc, page, warnings: [...warnings] };
+}
