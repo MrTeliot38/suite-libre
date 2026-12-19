@@ -58,7 +58,7 @@
 - [x] Champ « Rechercher » de la barre de titre (Alt+Q) : commandes et texte
 - [x] Raccourcis clavier de Word (FR) + aide F1 ; ⌘ sur iPad
 
-## Lot 1d — iPad (fait, reste la mise en ligne)
+## Lot 1d — iPad (fait, en ligne sur GitHub Pages)
 - [x] Enregistrer dans Fichiers (feuille de partage), documents gardés « Sur cet appareil », ⌘S sans question
 - [x] Apple Pencil (dessin sans défilement, rejet de la paume), pincer pour zoomer
 - [x] Clavier virtuel : l'application se cale sur la partie visible, le curseur reste en vue
@@ -66,6 +66,14 @@
 - [x] Mini-barre après un appui long, invitation à installer sur l'écran d'accueil
 - [ ] Mise en ligne https (choix de l'hébergement) — voir docs/installer-sur-ipad.md
 - [ ] Essai sur un vrai iPad
+
+## Lot 1c bis — Règles et mise en page (fait)
+
+- Règles horizontale et verticale (Affichage › Règle), marges réglables à la souris.
+- Retraits gauche, droite, de 1re ligne et suspendu ; taquets gauche, centré, droit, décimal, avec points de suite.
+- Boîtes « Paragraphe » et « Tabulations », taille de papier personnalisée (5 à 300 cm).
+- Retraits et taquets conservés en docx, odt et rtf.
+- Côte à côte : deux pages par rangée, défilement vertical (Chrome, Edge, Android ; une seule rangée sous Safari pour l'instant).
 
 ## Lot 1e — Android (à faire)
 - [ ] PWA installable (bouton « Installer » déjà prêt) puis APK Tauri

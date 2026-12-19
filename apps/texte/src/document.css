@@ -199,3 +199,56 @@ body.painter .doc-content { cursor: copy; }
 .kb-help td { padding: 4px 0; border-bottom: 1px solid var(--border); }
 .kb-help td:last-child { text-align: right; white-space: nowrap; padding-left: 12px; }
 .kb-help kbd { font: 12px var(--font-ui); border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 4px; padding: 1px 6px; background: var(--bg-input); }
+
+/* ---------- Tabulations alignées sur les taquets ---------- */
+.tab-ch { display: inline-block; white-space: pre; tab-size: 1; text-indent: 0; }
+.tab-ch.leader-dot { background: radial-gradient(circle, currentColor 0.7px, transparent 0.9px) 0 calc(100% - 0.22em) / 4px 3px repeat-x; }
+.tab-ch.leader-hyphen { background: linear-gradient(to right, currentColor 3px, transparent 3px) 0 calc(100% - 0.3em) / 6px 1px repeat-x; }
+.tab-ch.leader-underscore { box-shadow: inset 0 -1px 0 currentColor; }
+
+/* ---------- Règles ---------- */
+:root { --ruler-mark: #5b6475; }
+:root[data-theme="dark"] { --ruler-mark: #c8cdd8; }
+.shell.rulers-on > .workspace { margin: 22px 0 0 22px; }
+.ruler, .ruler-corner { position: fixed; z-index: 30; background: var(--bg-chrome); user-select: none; -webkit-user-select: none; touch-action: none; }
+.ruler[hidden], .ruler-corner[hidden] { display: none; }
+.ruler canvas { display: block; }
+.ruler-h { border-bottom: 1px solid var(--border); overflow: hidden; }
+.ruler-v { border-right: 1px solid var(--border); overflow: hidden; }
+.ruler-corner { border: 0; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 0; display: grid; place-items: center;
+  color: var(--text); cursor: pointer; }
+.ruler-corner:hover { background: var(--bg-hover); }
+.ruler-marks { position: absolute; inset: 0; }
+.rm { position: absolute; transform: translateX(-50%); display: grid; place-items: center; cursor: ew-resize; color: var(--ruler-mark); }
+.rm svg { display: block; }
+.rm-first { top: 0; height: 9px; }
+.rm-hanging { top: 8px; height: 8px; }
+.rm-left { top: 15px; height: 7px; }
+.rm-right { top: 12px; height: 10px; }
+.rm-tab { top: 5px; height: 14px; width: 14px; color: var(--text); }
+.rm.dragging { z-index: 2; }
+.rm.removing { opacity: .3; }
+/* Au doigt (iPad) : des marqueurs plus faciles à attraper. */
+@media (pointer: coarse) {
+  .rm { min-width: 22px; }
+  .rm-tab { width: 22px; }
+}
+.ruler-guide { position: fixed; z-index: 29; pointer-events: none; }
+.ruler-guide.v { border-left: 1px dashed var(--text); }
+.ruler-guide.h { border-top: 1px dashed var(--text); }
+.ruler-guide[hidden], .ruler-tip[hidden] { display: none; }
+.ruler-tip { position: fixed; z-index: 90; pointer-events: none; background: var(--text); color: var(--bg-app); font-size: 12px; padding: 3px 8px; border-radius: 4px; white-space: nowrap; }
+@media print { .ruler, .ruler-corner, .ruler-guide, .ruler-tip { display: none !important; } .shell.rulers-on > .workspace { margin: 0; } }
+
+/* ---------- Boîtes Paragraphe et Tabulations ---------- */
+.para-dlg h3 { font-size: 13px; margin: 12px 0 4px; color: var(--accent-strong); }
+:root[data-theme="dark"] .para-dlg h3 { color: var(--text); }
+.with-unit { display: flex; align-items: center; gap: 6px; }
+.with-unit .num { width: 90px; }
+.tabs-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.tab-list { border: 1px solid var(--border); border-radius: 4px; height: 150px; overflow: auto; margin-top: 6px; display: flex; flex-direction: column; }
+.tab-item { text-align: left; border: 0; background: transparent; padding: 6px 8px; cursor: pointer; color: var(--text); min-height: 32px; }
+.tab-item.active { background: var(--accent-soft); }
+.tab-item small { color: var(--text-muted); }
+.tabs-btns { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+@media (max-width: 520px) { .tabs-cols { grid-template-columns: 1fr; } }

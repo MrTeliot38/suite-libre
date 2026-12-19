@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, type HeaderFooter, type PageSettings } from './page';
-import type { TocEntry } from './editor';
+import { parseTabs, type TabStop, type TocEntry } from './editor';
+const twip = (mm: number) => Math.round(mm * 1440 / 25.4);
+const mmOf = (tw: number) => Math.round(tw * 2540 / 1440 / 5) * 5 / 100; // au 0,05 mm près
 import { dataUrlBytes, imageSize, toRaster } from './docx-export';
 import { inkToPng, shapeToPng, type ShapeAttrs } from './objects';
 
@@ -66,7 +68,14 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
     let p = '\\pard\\plain\\sa160';
     p += ({ center: '\\qc', right: '\\qr', justify: '\\qj' } as Record<string, string>)[a.textAlign as string] ?? '\\ql';
     p += `\\sl${Math.round(240 * (parseFloat(a.lineSpacing as string) || 1.15))}\\slmult1`;
-    if (a.indent) p += `\\li${709 * (a.indent as number)}`;
+    if (Number(a.indentLeft)) p += `\\li${twip(Number(a.indentLeft))}`;
+    if (Number(a.indentRight)) p += `\\ri${twip(Number(a.indentRight))}`;
+    if (Number(a.indentFirst)) p += `\\fi${twip(Number(a.indentFirst))}`;
+    for (const t of parseTabs(a.tabs)) {
+      p += ({ center: '\\tqc', right: '\\tqr', decimal: '\\tqdec', left: '' } as Record<string, string>)[t.align];
+      p += ({ dot: '\\tldot', hyphen: '\\tlhyph', underscore: '\\tlul', none: '' } as Record<string, string>)[t.leader ?? 'none'];
+      p += `\\tx${twip(t.pos)}`;
+    }
     return `${p}\\f0\\fs22 `;
   };
   const block = async (nodes: JSONContent[] = [], listLevel = -1, cell = false): Promise<string> => {
@@ -161,7 +170,7 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
 // Lecture
 // =====================================================================================
 interface CharState { b: boolean; i: boolean; u: boolean; strike: boolean; sup: boolean; sub: boolean; fs: number; f: number; cf: number; hl: number; uc: number }
-interface ParaState { align?: string; sl?: number; li: number; intbl: boolean; outline: number; style: number }
+interface ParaState { align?: string; sl?: number; li: number; ri?: number; fi?: number; tabs?: TabStop[]; nextTab?: Partial<TabStop>; intbl: boolean; outline: number; style: number }
 interface Group { dest: string | null; ch: CharState; skip: boolean }
 
 const CP1252: Record<number, string> = { 0x80: '€', 0x82: '‚', 0x83: 'ƒ', 0x84: '„', 0x85: '…', 0x86: '†', 0x87: '‡', 0x88: 'ˆ', 0x89: '‰', 0x8a: 'Š', 0x8b: '‹', 0x8c: 'Œ', 0x8e: 'Ž',
@@ -233,7 +242,10 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
     const attrs: Record<string, unknown> = {};
     if (pa.align) attrs.textAlign = pa.align;
     if (pa.sl && pa.sl > 0 && Math.abs(pa.sl / 240 - 1.15) > 0.02) attrs.lineSpacing = String(Math.round((pa.sl / 240) * 100) / 100);
-    if (pa.li > 0 && !pa.intbl) attrs.indent = Math.min(8, Math.round(pa.li / 709));
+    if (pa.li && !pa.intbl) attrs.indentLeft = mmOf(pa.li);
+    if (pa.ri && !pa.intbl) attrs.indentRight = mmOf(pa.ri);
+    if (pa.fi && !pa.intbl) attrs.indentFirst = mmOf(pa.fi);
+    if (pa.tabs?.length) attrs.tabs = [...pa.tabs].sort((x, y) => x.pos - y.pos);
     // Les puces écrites en texte (« • ») deviennent de vraies listes.
     let content = inline;
     let listType: string | null = null;
@@ -247,7 +259,7 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
     const target = pa.intbl ? cellBlocks : out;
     if (listType && !level) {
       const prev = target.at(-1);
-      delete node.attrs!.indent;
+      for (const k of ['indentLeft', 'indentFirst', 'indentRight', 'tabs']) delete node.attrs![k];
       if (prev?.type === listType) prev.content!.push({ type: 'listItem', content: [node] });
       else target.push({ type: listType, content: [{ type: 'listItem', content: [node] }] });
     } else target.push(node);
@@ -376,6 +388,20 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
         case 'ql': pa.align = undefined; break;
         case 'sl': pa.sl = param ?? 0; break;
         case 'li': pa.li = param ?? 0; break;
+        case 'ri': pa.ri = param ?? 0; break;
+        case 'fi': pa.fi = param ?? 0; break;
+        // Taquets : type et points de suite précèdent la position (\tx).
+        case 'tqc': (pa.nextTab ??= {}).align = 'center'; break;
+        case 'tqr': (pa.nextTab ??= {}).align = 'right'; break;
+        case 'tqdec': (pa.nextTab ??= {}).align = 'decimal'; break;
+        case 'tldot': case 'tlmdot': (pa.nextTab ??= {}).leader = 'dot'; break;
+        case 'tlhyph': (pa.nextTab ??= {}).leader = 'hyphen'; break;
+        case 'tlul': case 'tlth': case 'tleq': (pa.nextTab ??= {}).leader = 'underscore'; break;
+        case 'tx': {
+          if (param && param > 0) (pa.tabs ??= []).push({ pos: mmOf(param), align: pa.nextTab?.align ?? 'left', leader: pa.nextTab?.leader ?? 'none' });
+          pa.nextTab = undefined;
+          break;
+        }
         case 'outlinelevel': pa.outline = param ?? -1; break;
         case 'intbl': pa.intbl = true; break;
         case 'cell': {

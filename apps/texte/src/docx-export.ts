@@ -4,10 +4,11 @@ import {
   AlignmentType, Document, ExternalHyperlink, FootnoteReferenceRun, Footer, Header, HeadingLevel, ImageRun, LevelFormat,
   Packer, PageBreak, PageNumber, PageOrientation, Paragraph, ShadingType, Table, TableCell, TableRow, TabStopType, TextRun, WidthType,
   type IParagraphOptions, type ParagraphChild,
+  Tab,
 } from 'docx';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, firstFont, hfIsEmpty, type HeaderFooter, type PageSettings } from './page';
-import type { TocEntry } from './editor';
+import { parseTabs, type TocEntry } from './editor';
 import { inkToPng, shapeToPng, type ShapeAttrs } from './objects';
 
 const MM = 56.6929; // twips par millimètre
@@ -82,7 +83,8 @@ async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild
     const ts = marks.textStyle ?? {};
     const size = typeof ts.fontSize === 'string' ? parseFloat(ts.fontSize) : undefined;
     const run = new TextRun({
-      text: n.text,
+      // Les tabulations deviennent de vraies tabulations Word (<w:tab/>).
+      ...(n.text.includes('\t') ? { children: n.text.split('\t').flatMap((t, k) => (k ? [new Tab(), ...(t ? [t] : [])] : t ? [t] : [])) } : { text: n.text }),
       bold: 'bold' in marks || undefined,
       italics: 'italic' in marks || undefined,
       underline: 'underline' in marks ? {} : undefined,
@@ -100,6 +102,14 @@ async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild
   return out;
 }
 
+const twip = (mm: number) => Math.round(mm * 1440 / 25.4);
+/** Retraits du paragraphe (mm → twips) ; la 1re ligne est positive (« firstLine ») ou négative (« hanging »). */
+function indentOf(a: Record<string, unknown> | undefined): IParagraphOptions['indent'] {
+  const l = Number(a?.indentLeft) || 0, r = Number(a?.indentRight) || 0, f = Number(a?.indentFirst) || 0;
+  if (!l && !r && !f) return undefined;
+  return { left: twip(l), right: r ? twip(r) : undefined, firstLine: f > 0 ? twip(f) : undefined, hanging: f < 0 ? twip(-f) : undefined };
+}
+
 async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParagraphOptions> = {}, listLevel = -1): Promise<(Paragraph | Table)[]> {
   const out: (Paragraph | Table)[] = [];
   for (const n of nodes) {
@@ -108,7 +118,8 @@ async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParag
     const para: Partial<IParagraphOptions> = {
       alignment: align,
       spacing: ls ? { line: Math.round(240 * ls) } : undefined,
-      indent: n.attrs?.indent ? { left: 709 * n.attrs.indent } : undefined,
+      indent: indentOf(n.attrs),
+      tabStops: parseTabs(n.attrs?.tabs).map((t) => ({ type: t.align, position: twip(t.pos), leader: t.leader && t.leader !== 'none' ? t.leader : undefined })),
     };
     switch (n.type) {
       case 'paragraph':
@@ -191,7 +202,7 @@ function hfParagraph(hf: HeaderFooter, title: string, widthTw: number): Paragrap
         : new TextRun({ text: t === '{DATE}' ? new Date().toLocaleDateString('fr-FR') : t === '{TITRE}' ? title : t, size: 18 }));
   return new Paragraph({
     tabStops: [{ type: TabStopType.CENTER, position: Math.round(widthTw / 2) }, { type: TabStopType.RIGHT, position: Math.round(widthTw) }],
-    children: [...parts(hf.left), new TextRun({ text: '\t', size: 18 }), ...parts(hf.center), new TextRun({ text: '\t', size: 18 }), ...parts(hf.right)],
+    children: [...parts(hf.left), new TextRun({ children: [new Tab()], size: 18 }), ...parts(hf.center), new TextRun({ children: [new Tab()], size: 18 }), ...parts(hf.right)],
   });
 }
 

@@ -3,7 +3,7 @@
 import JSZip from 'jszip';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
-import type { TocEntry } from './editor';
+import { cssToMm, parseTabs, type TabStop, type TocEntry } from './editor';
 import { dataUrlBytes, imageSize, toRaster } from './docx-export';
 import { inkToPng, shapeToPng, type ShapeAttrs } from './objects';
 
@@ -41,7 +41,16 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
     let s = '';
     if (a.textAlign) s += ` fo:text-align="${a.textAlign === 'left' ? 'start' : a.textAlign === 'right' ? 'end' : a.textAlign}"`;
     if (a.lineSpacing) s += ` fo:line-height="${Math.round(parseFloat(a.lineSpacing as string) * 100)}%"`;
-    if (a.indent) s += ` fo:margin-left="${(a.indent as number) * 1.25}cm"`;
+    const mm = (k: string) => Number(a[k]) || 0;
+    if (mm('indentLeft')) s += ` fo:margin-left="${(mm('indentLeft') / 10).toFixed(3)}cm"`;
+    if (mm('indentRight')) s += ` fo:margin-right="${(mm('indentRight') / 10).toFixed(3)}cm"`;
+    if (mm('indentFirst')) s += ` fo:text-indent="${(mm('indentFirst') / 10).toFixed(3)}cm"`;
+    // Taquets : en OpenDocument (LibreOffice), leur position se compte depuis le retrait gauche.
+    const tabs = parseTabs(a.tabs);
+    if (tabs.length) {
+      const leader = (l?: string) => (l === 'dot' ? ' style:leader-style="dotted" style:leader-text="."' : l === 'hyphen' ? ' style:leader-style="dash" style:leader-text="-"' : l === 'underscore' ? ' style:leader-style="solid" style:leader-text="_"' : '');
+      s += '¤<style:tab-stops>' + tabs.map((t) => `<style:tab-stop style:position="${((t.pos - mm('indentLeft')) / 10).toFixed(3)}cm"${t.align === 'left' ? '' : ` style:type="${t.align === 'decimal' ? 'char' : t.align}"`}${t.align === 'decimal' ? ' style:char=","' : ''}${leader(t.leader)}/>`).join('') + '</style:tab-stops>';
+    }
     return s;
   };
   const text = (t: string) => esc(t).replace(/\t/g, '<text:tab/>').replace(/ {2,}/g, (m) => ` <text:s text:c="${m.length - 1}"/>`);
@@ -164,7 +173,11 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
   const body = await block(json.content);
 
   const fontDecls = [...fonts].map((f) => `<style:font-face style:name="${esc(f)}" svg:font-family="'${esc(f)}'"/>`).join('');
-  const autoP = [...pStyles].map(([k, name]) => { const [parent, props] = k.split('|'); return `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties${props}/></style:style>`; }).join('');
+  const autoP = [...pStyles].map(([k, name]) => {
+    const [parent, rest] = k.split('|');
+    const [props, tabs] = rest.split('¤');
+    return `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties${props}${tabs ? `>${tabs}</style:paragraph-properties>` : '/>'}</style:style>`;
+  }).join('');
   const autoT = [...tStyles].map(([props, name]) => `<style:style style:name="${name}" style:family="text"><style:text-properties${props}/></style:style>`).join('');
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls>` +
     `<office:automatic-styles>${autoP}${autoT}` +
@@ -250,6 +263,12 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
       for (const c of kids(st)) {
         const target = c.localName === 'text-properties' ? info.text : c.localName === 'paragraph-properties' ? info.para : null;
         if (target) for (const at of Array.from(c.attributes)) target[at.name] = at.value;
+        // Taquets de tabulation, gardés sous une clé à part.
+        const ts = c.localName === 'paragraph-properties' ? kids(c).find((x) => x.localName === 'tab-stops') : undefined;
+        if (ts) info.para['§tabs'] = JSON.stringify(kids(ts).filter((x) => x.localName === 'tab-stop').map((t) => ({
+          pos: a(t, 'style:position'), type: a(t, 'style:type') ?? 'left',
+          leader: a(t, 'style:leader-style') ?? (a(t, 'style:leader-text') ? 'dotted' : 'none'), text: a(t, 'style:leader-text'),
+        })));
       }
       styles.set(a(st, 'style:name')!, info);
     }
@@ -336,8 +355,22 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
     const al = pp['fo:text-align'];
     if (al) attrs.textAlign = al === 'start' || al === 'left' ? 'left' : al === 'end' || al === 'right' ? 'right' : al === 'center' ? 'center' : al === 'justify' ? 'justify' : undefined;
     if (pp['fo:line-height']?.endsWith('%') && pp['fo:line-height'] !== '115%') attrs.lineSpacing = String(parseFloat(pp['fo:line-height']) / 100);
-    const ml = pp['fo:margin-left'];
-    if (ml && parseFloat(ml) > 0) attrs.indent = Math.min(8, Math.round(parseFloat(ml) / (ml.endsWith('in') ? 0.49 : ml.endsWith('mm') ? 12.5 : 1.25)));
+    // Retraits (sauf pour les citations, dont le retrait vient du style).
+    const quote = names.some((n) => /quotation|citation/.test(n));
+    const left = quote ? 0 : cssToMm(pp['fo:margin-left']);
+    if (left) attrs.indentLeft = left;
+    if (!quote && cssToMm(pp['fo:margin-right'])) attrs.indentRight = cssToMm(pp['fo:margin-right']);
+    if (cssToMm(pp['fo:text-indent'])) attrs.indentFirst = cssToMm(pp['fo:text-indent']);
+    if (pp['§tabs']) {
+      const raw = JSON.parse(pp['§tabs']) as { pos: string; type: string; leader: string; text: string | null }[];
+      const tabs: TabStop[] = raw.map((t) => ({
+        pos: Math.round((cssToMm(t.pos) + left) * 100) / 100,
+        align: t.type === 'center' ? 'center' : t.type === 'right' ? 'right' : t.type === 'char' ? 'decimal' : 'left',
+        leader: t.leader === 'none' && !t.text ? 'none' : t.text === '-' || t.leader === 'dash' ? 'hyphen' : t.text === '_' || t.leader === 'solid' ? 'underscore' : t.leader === 'none' ? 'none' : 'dot',
+      }));
+      const ok = tabs.filter((t) => t.pos > 0);
+      if (ok.length) attrs.tabs = ok;
+    }
     const level = p.localName === 'h' ? Math.min(3, Number(a(p, 'text:outline-level') ?? 1)) : 0;
     const inl: JSONContent[] = [];
     const extra: JSONContent[] = [];

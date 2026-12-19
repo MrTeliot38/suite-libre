@@ -20,11 +20,44 @@ declare module '@tiptap/core' {
     paragraphFormat: {
       setLineSpacing: (value: string | null) => ReturnType;
       changeIndent: (delta: 1 | -1) => ReturnType;
+      /** Retrait négatif (Ctrl+T) : la première ligne reste, les suivantes se décalent. */
+      changeHanging: (delta: 1 | -1) => ReturnType;
+      setIndents: (v: Partial<Indents>) => ReturnType;
+      setTabStops: (tabs: TabStop[]) => ReturnType;
+      resetParagraph: () => ReturnType;
     };
   }
 }
 
-/** Interligne et retrait au niveau du paragraphe, comme dans Word. */
+// ---------- Retraits et taquets de tabulation (en millimètres, comme la mise en page) ----------
+export type TabAlign = 'left' | 'center' | 'right' | 'decimal';
+export type TabLeader = 'none' | 'dot' | 'hyphen' | 'underscore';
+/** Taquet de tabulation : position depuis la marge de gauche (ou le bord de la cellule), en mm. */
+export interface TabStop { pos: number; align: TabAlign; leader?: TabLeader }
+/** Retraits : gauche et droite depuis les marges ; `first` est le décalage de la 1re ligne (négatif = suspendu). */
+export interface Indents { left: number; right: number; first: number }
+/** Taquets par défaut de Word : tous les 1,25 cm. */
+export const DEFAULT_TAB_MM = 12.5;
+const round2 = (n: number) => Math.round(n * 100) / 100;
+/** Convertit une longueur CSS en mm. */
+export function cssToMm(v: string | null | undefined): number {
+  if (!v) return 0;
+  const n = parseFloat(v);
+  if (!Number.isFinite(n)) return 0;
+  const unit = v.trim().replace(/^[-\d.]+/, '');
+  const mm = unit === 'cm' ? n * 10 : unit === 'mm' ? n : unit === 'in' ? n * 25.4 : unit === 'pt' ? n * 25.4 / 72 : unit === 'em' ? n * 4.2 : n * 25.4 / 96;
+  return round2(mm);
+}
+export function parseTabs(v: unknown): TabStop[] {
+  if (!v) return [];
+  try {
+    const arr = (typeof v === 'string' ? JSON.parse(v) : v) as TabStop[];
+    return Array.isArray(arr) ? arr.filter((t) => Number.isFinite(t.pos)).map((t) => ({ pos: round2(t.pos), align: t.align ?? 'left', leader: t.leader ?? 'none' })).sort((a, b) => a.pos - b.pos) : [];
+  } catch { return []; }
+}
+export const indentsOf = (a: Record<string, unknown>): Indents => ({ left: Number(a.indentLeft) || 0, right: Number(a.indentRight) || 0, first: Number(a.indentFirst) || 0 });
+
+/** Interligne, retraits et taquets au niveau du paragraphe, comme dans Word. */
 export const ParagraphFormat = Extension.create({
   name: 'paragraphFormat',
   addGlobalAttributes() {
@@ -36,32 +69,69 @@ export const ParagraphFormat = Extension.create({
           parseHTML: (el) => el.style.lineHeight || null,
           renderHTML: (a) => (a.lineSpacing ? { style: `line-height:${a.lineSpacing}` } : {}),
         },
-        indent: {
+        indentLeft: {
           default: 0,
-          parseHTML: (el) => Math.round(parseFloat(el.style.marginLeft || '0') / 1.25) || 0,
-          renderHTML: (a) => (a.indent ? { style: `margin-left:${a.indent * 1.25}cm` } : {}),
+          parseHTML: (el) => cssToMm(el.style.marginLeft),
+          renderHTML: (a) => (a.indentLeft ? { style: `margin-left:${a.indentLeft}mm` } : {}),
+        },
+        indentRight: {
+          default: 0,
+          parseHTML: (el) => cssToMm(el.style.marginRight),
+          renderHTML: (a) => (a.indentRight ? { style: `margin-right:${a.indentRight}mm` } : {}),
+        },
+        indentFirst: {
+          default: 0,
+          parseHTML: (el) => cssToMm(el.style.textIndent),
+          renderHTML: (a) => (a.indentFirst ? { style: `text-indent:${a.indentFirst}mm` } : {}),
+        },
+        tabs: {
+          default: null,
+          parseHTML: (el) => { const t = parseTabs(el.getAttribute('data-tabs')); return t.length ? t : null; },
+          renderHTML: (a) => ((a.tabs as TabStop[] | null)?.length ? { 'data-tabs': JSON.stringify(a.tabs) } : {}),
         },
       },
     }];
   },
   addCommands() {
     const forEachBlock = (fn: (attrs: Record<string, unknown>) => Record<string, unknown>) =>
-      ({ tr, state, dispatch }: { tr: import('@tiptap/pm/state').Transaction; state: import('@tiptap/pm/state').EditorState; dispatch?: unknown }) => {
+      ({ tr, state }: { tr: import('@tiptap/pm/state').Transaction; state: import('@tiptap/pm/state').EditorState }) => {
         const { from, to } = state.selection;
         state.doc.nodesBetween(from, to, (node, pos) => {
           if (node.type.name === 'paragraph' || node.type.name === 'heading') tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...fn(node.attrs) });
         });
-        if (dispatch) return true;
         return true;
       };
+    const step = (v: number, d: 1 | -1) => Math.max(0, d > 0 ? (Math.floor(v / DEFAULT_TAB_MM + 1e-6) + 1) * DEFAULT_TAB_MM : (Math.ceil(v / DEFAULT_TAB_MM - 1e-6) - 1) * DEFAULT_TAB_MM);
     return {
       setLineSpacing: (value) => forEachBlock(() => ({ lineSpacing: value })),
       changeIndent: (delta) => ({ editor, ...props }) => {
-        // Dans une liste, on change le niveau de la liste ; sinon le retrait du paragraphe.
+        // Dans une liste, on change le niveau de la liste ; sinon le retrait jusqu'au taquet suivant (1,25 cm).
         if (editor.isActive('listItem'))
           return delta > 0 ? editor.commands.sinkListItem('listItem') : editor.commands.liftListItem('listItem');
-        return forEachBlock((a) => ({ indent: Math.max(0, Math.min(8, (a.indent as number) + delta)) }))(props);
+        return forEachBlock((a) => ({ indentLeft: Math.min(200, step(Number(a.indentLeft) || 0, delta)) }))(props);
       },
+      changeHanging: (delta) => (props) => forEachBlock((a) => {
+        // La 1re ligne reste en place ; les lignes suivantes vont au taquet suivant (ou précédent).
+        const i = indentsOf(a);
+        const firstAbs = i.left + i.first;
+        const left = Math.min(200, step(i.left, delta));
+        return { indentLeft: left, indentFirst: round2(Math.min(0, firstAbs - left)) };
+      })(props),
+      setIndents: (v) => (props) => forEachBlock(() => ({
+        ...(v.left !== undefined ? { indentLeft: round2(v.left) } : {}),
+        ...(v.right !== undefined ? { indentRight: round2(v.right) } : {}),
+        ...(v.first !== undefined ? { indentFirst: round2(v.first) } : {}),
+      }))(props),
+      setTabStops: (tabs) => (props) => forEachBlock(() => ({ tabs: tabs.length ? parseTabs(tabs) : null }))(props),
+      resetParagraph: () => (props) => forEachBlock(() => ({ indentLeft: 0, indentRight: 0, indentFirst: 0, tabs: null, lineSpacing: null, textAlign: null }))(props),
+    };
+  },
+  addKeyboardShortcuts() {
+    // Tab insère une tabulation, comme dans Word (dans une liste ou un tableau, l'extension concernée garde la main).
+    const inOwn = () => this.editor.isActive('listItem') || this.editor.isActive('table') || this.editor.isActive('codeBlock');
+    return {
+      Tab: () => (inOwn() ? false : this.editor.commands.insertContent('\t')),
+      'Shift-Tab': () => !inOwn(),
     };
   },
 });

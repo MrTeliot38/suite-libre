@@ -32,6 +32,9 @@ import { CASE_MODES, changeCase } from './textcase';
 import { createMiniBar } from './minibar';
 import { NavPane, SearchHighlight } from './navpane';
 import { installShortcuts, shortcutsDialog } from './keyboard';
+import { TabLayout, relayoutTabs } from './tabs';
+import { Rulers } from './ruler';
+import { paragraphDialog, tabsDialog, paperSizeDialog } from './paragraph-dialogs';
 
 // ---------- Formats ----------
 type SaveFormat = 'docx' | 'odt' | 'rtf' | 'html' | 'txt';
@@ -70,20 +73,32 @@ const pageEl = h('div', { class: 'page' });
 const scroller = h('div', { class: 'page-scroller' }, pageEl);
 shell.workspace.append(scroller);
 const spell = new SpellChecker();
-const editor = createEditor(pageEl, [spell.extension, SearchHighlight]);
+const editor = createEditor(pageEl, [spell.extension, SearchHighlight, TabLayout.configure({ onLayout: () => paginator.schedule() })]);
 const run = () => editor.chain().focus();
 const paginator = new Paginator(editor, pageEl, {
   settings: () => state.page,
   title: () => state.name,
   mode: () => state.mode,
   zoom: () => state.zoom,
-  onLayout: (pages) => { state.pages = pages; updateStatus(); },
+  onLayout: (pages) => { state.pages = pages; updateStatus(); rulers?.schedule(); },
   editHeaderFooter: (which) => editHF(which),
   editFootnote: (pos) => editFootnote(pos),
 });
 setFootnoteHandler((pos) => editFootnote(pos));
 spell.attach(editor);
 const miniBar = createMiniBar(editor, shell.workspace);
+const openParagraph = () => paragraphDialog(editor, () => tabsDialog(editor));
+const openTabs = () => tabsDialog(editor);
+// Règles (Affichage › Règle) : marges, retraits et taquets, comme dans Word.
+// eslint-disable-next-line prefer-const
+var rulers: Rulers | undefined = new Rulers({
+  editor, workspace: shell.workspace, pageEl, root: shell.root,
+  settings: () => state.page,
+  geometry: () => paginator.geometry,
+  active: () => state.mode !== 'mobile' && !phone(),
+  setMargins: (m) => setPage({ margins: m }),
+  openParagraph, openTabs,
+});
 // Volet Navigation (Ctrl+F), à gauche de la page comme dans Word.
 const nav = new NavPane(editor, (open) => {
   shell.root.classList.toggle('nav-open', open);
@@ -142,6 +157,8 @@ function setPage(patch: Partial<PageSettings>): void {
   markDirty();
   paginator.run();
   ribbon.update();
+  // Nouvelle largeur de texte : les tabulations et les règles se recalent.
+  requestAnimationFrame(() => { relayoutTabs(editor.view); rulers?.schedule(); });
 }
 const inTable = () => editor.isActive('table');
 const selectedShape = (): { pos: number; attrs: ShapeAttrs } | null => {
@@ -263,6 +280,8 @@ const tabs: RibbonTab[] = [
       { type: 'menu', label: 'Interligne', icon: I.ArrowDownUp, items: ['1.0', '1.15', '1.5', '2.0', '2.5', '3.0'].map((v) => ({
         label: v.replace('.', ','), action: () => run().setLineSpacing(v).run(),
         isActive: () => (editor.getAttributes('paragraph').lineSpacing ?? editor.getAttributes('heading').lineSpacing ?? '1.15') === v })) },
+      { type: 'button', label: 'Paragraphe… (retraits et espacement)', icon: I.SlidersHorizontal, action: openParagraph },
+      { type: 'button', label: 'Tabulations…', icon: I.ArrowRightToLine, action: openTabs },
     ] },
     { label: 'Styles', icon: I.Heading, collapse: 1, controls: [
       { type: 'gallery', label: 'Styles', getValue: currentStyle, onChange: setStyle, items: [
@@ -349,11 +368,18 @@ const tabs: RibbonTab[] = [
       { type: 'menu', label: 'Orientation', icon: I.RectangleVertical, size: 'large', items: [
         { label: 'Portrait', action: () => setPage({ landscape: false }), isActive: () => !state.page.landscape },
         { label: 'Paysage', action: () => setPage({ landscape: true }), isActive: () => state.page.landscape }] },
-      { type: 'menu', label: 'Taille', icon: I.FileText, size: 'large', items: (Object.keys(PAPER) as PaperKey[]).map((k) => ({
-        label: PAPER[k].label, action: () => setPage({ paper: k, width: PAPER[k].w, height: PAPER[k].h }), isActive: () => state.page.paper === k })) },
+      { type: 'menu', label: 'Taille', icon: I.FileText, size: 'large', items: [
+        ...(Object.keys(PAPER) as PaperKey[]).map((k) => ({
+          label: PAPER[k].label, action: () => setPage({ paper: k, width: PAPER[k].w, height: PAPER[k].h }), isActive: () => state.page.paper === k })),
+        { label: 'Autres tailles de papier…', isActive: () => state.page.paper === 'custom',
+          action: () => paperSizeDialog(state.page.width, state.page.height, (w, hh) => setPage({ paper: 'custom', width: w, height: hh })) }] },
       { type: 'menu', label: 'Colonnes', icon: I.Columns2, size: 'large', items: ([1, 2, 3] as const).map((n) => ({
         label: n === 1 ? 'Une' : n === 2 ? 'Deux' : 'Trois', action: () => setPage({ columns: n }), isActive: () => state.page.columns === n })) },
       { type: 'button', label: 'Saut de page', icon: I.SeparatorHorizontal, size: 'large', action: () => run().setPageBreak().run() },
+    ] },
+    { label: 'Paragraphe', icon: I.SlidersHorizontal, controls: [
+      { type: 'button', label: 'Retraits et espacement', icon: I.IndentIncrease, size: 'large', action: openParagraph },
+      { type: 'button', label: 'Tabulations', icon: I.ArrowRightToLine, size: 'large', action: openTabs },
     ] },
     { label: 'Thème du document', controls: [
       { type: 'menu', label: 'Thèmes', icon: I.Palette, size: 'large', items: (Object.keys(DOC_THEMES) as ThemeKey[]).map((k) => ({
@@ -389,6 +415,7 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: 'Mobile', icon: I.Smartphone, size: 'large', isActive: () => state.mode === 'mobile', action: () => setMode('mobile') },
     ] },
     { label: 'Afficher', controls: [
+      { type: 'button', label: 'Règle', icon: I.Ruler, size: 'large', isActive: () => !!rulers?.visible, action: () => { rulers?.toggle(); ribbon.update(); } },
       { type: 'button', label: 'Volet de navigation', icon: I.PanelLeft, size: 'large', shortcut: 'Ctrl+F', isActive: () => nav.isOpen, action: () => nav.toggle() },
       { type: 'button', label: 'Réduire le ruban', icon: I.ChevronsUp, size: 'large', shortcut: 'Ctrl+F1', action: toggleRibbon },
     ] },
@@ -439,6 +466,7 @@ function setZoom(z: number): void {
   pageEl.style.zoom = state.mode === 'mobile' ? '1' : String(state.zoom);
   zoomRange.value = String(Math.round(state.zoom * 100));
   zoomLabel.textContent = `${Math.round(state.zoom * 100)} %`;
+  rulers?.schedule();
 }
 /** Ajuste le zoom à la largeur de la fenêtre : une page, ou deux pages en côte à côte. */
 function fit(): void {
@@ -507,7 +535,7 @@ function load(name: string, content: string | JSONContent, page: PageSettings = 
   state.format = format;
   state.page = normalizePage(page);
   applyTheme(pageEl, state.page);
-  editor.commands.setContent(content, { emitUpdate: false });
+  editor.commands.setContent(typeof content === 'string' ? content : migrateIndents(content), { emitUpdate: false });
   editor.commands.focus('start');
   state.dirty = false;
   shell.setTitle(name);
@@ -515,6 +543,15 @@ function load(name: string, content: string | JSONContent, page: PageSettings = 
   spell.schedule(100);
   updateStatus();
   ribbon.update();
+}
+/** Brouillons d'avant les retraits précis : un niveau de retrait valait 1,25 cm. */
+function migrateIndents(json: JSONContent): JSONContent {
+  const walk = (n: JSONContent): JSONContent => {
+    const a = n.attrs as Record<string, unknown> | undefined;
+    if (a && typeof a.indent === 'number') { const { indent, ...rest } = a; n = { ...n, attrs: { ...rest, indentLeft: (indent as number) * 12.5 } }; }
+    return n.content ? { ...n, content: n.content.map(walk) } : n;
+  };
+  return walk(json);
 }
 let docCounter = 1;
 async function newDoc(html = '<p></p>'): Promise<void> {

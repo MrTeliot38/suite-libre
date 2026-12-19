@@ -5,6 +5,9 @@
 import JSZip from 'jszip';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
+import type { TabStop } from './editor';
+/** twips (1/20 pt) → mm, arrondi au centième. */
+const mmOf = (tw: number) => Math.round(tw * 2540 / 1440 / 5) * 5 / 100; // au 0,05 mm près
 
 type El = Element;
 const kids = (el: El | null | undefined, name?: string): El[] => (el ? Array.from(el.children).filter((c) => !name || c.localName === name) : []);
@@ -19,7 +22,7 @@ const HIGHLIGHT: Record<string, string> = {
 };
 
 interface RunProps { b?: boolean; i?: boolean; u?: boolean; strike?: boolean; vert?: string; color?: string; sz?: number; font?: string; hl?: string }
-interface ParaProps { jc?: string; line?: number; ind?: number; numId?: string; ilvl?: number; pageBreakBefore?: boolean }
+interface ParaProps { jc?: string; line?: number; ind?: number; indR?: number; first?: number; tabs?: Map<number, TabStop>; numId?: string; ilvl?: number; pageBreakBefore?: boolean }
 interface Style { name: string; basedOn?: string; rPr?: El; pPr?: El; type: string }
 
 export interface DocxResult { doc: JSONContent; page: PageSettings; warnings: string[] }
@@ -146,6 +149,23 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
       const ind = kid(src, 'ind');
       const left = attr(ind, 'left') ?? attr(ind, 'start');
       if (left !== null) p.ind = Number(left);
+      const right = attr(ind, 'right') ?? attr(ind, 'end');
+      if (right !== null) p.indR = Number(right);
+      const hanging = attr(ind, 'hanging'), firstLine = attr(ind, 'firstLine');
+      if (hanging !== null) p.first = -Number(hanging);
+      else if (firstLine !== null) p.first = Number(firstLine);
+      // Taquets : ceux du style, puis ceux du paragraphe (« clear » retire un taquet hérité).
+      for (const t of kids(kid(src, 'tabs')).filter((x) => x.localName === 'tab')) {
+        const pos = Number(attr(t, 'pos'));
+        const val = attr(t, 'val') ?? 'left';
+        if (!Number.isFinite(pos)) continue;
+        p.tabs ??= new Map();
+        if (val === 'clear') { p.tabs.delete(pos); continue; }
+        const align = ({ left: 'left', start: 'left', center: 'center', right: 'right', end: 'right', decimal: 'decimal' } as Record<string, TabStop['align']>)[val];
+        if (!align || pos <= 0) continue;
+        const ld = attr(t, 'leader');
+        p.tabs.set(pos, { pos: mmOf(pos), align, leader: ld === 'dot' || ld === 'middleDot' ? 'dot' : ld === 'hyphen' ? 'hyphen' : ld === 'underscore' || ld === 'heavy' ? 'underscore' : 'none' });
+      }
       if (on(kid(src, 'pageBreakBefore'))) p.pageBreakBefore = true;
     }
     const num = kid(pPr, 'numPr');
@@ -184,7 +204,13 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     const align = ({ center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' } as Record<string, string>)[pp.jc ?? ''];
     if (align) attrs.textAlign = align;
     if (pp.line && Math.abs(pp.line - 1.15) > 0.02) attrs.lineSpacing = String(Math.round(pp.line * 100) / 100);
-    if (pp.ind && !pp.numId) attrs.indent = Math.min(8, Math.round(pp.ind / 709));
+    // Dans une liste, les retraits viennent de la liste elle-même.
+    if (!pp.numId) {
+      if (pp.ind) attrs.indentLeft = mmOf(pp.ind);
+      if (pp.indR) attrs.indentRight = mmOf(pp.indR);
+      if (pp.first) attrs.indentFirst = mmOf(pp.first);
+    }
+    if (pp.tabs?.size) attrs.tabs = [...pp.tabs.values()].sort((a, b) => a.pos - b.pos);
     const block = (): JSONContent => (level ? { type: 'heading', attrs: { ...attrs, level }, content: [] } : { type: 'paragraph', attrs, content: [] });
     let cur = block();
     const blocks: JSONContent[] = [cur];

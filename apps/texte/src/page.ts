@@ -33,7 +33,8 @@ export const hfIsEmpty = (h: HeaderFooter) => !h.left && !h.center && !h.right;
 
 export interface Margins { top: number; right: number; bottom: number; left: number }
 export interface PageSettings {
-  paper: PaperKey;
+  /** Format prédéfini, ou « custom » pour une taille saisie à la main. */
+  paper: PaperKey | 'custom';
   /** Dimensions exactes en mm (un fichier ouvert peut avoir un format hors liste). */
   width: number;
   height: number;
@@ -56,8 +57,8 @@ export function normalizePage(p: Partial<PageSettings> & { margins?: unknown } =
   const out = { ...d, ...p } as PageSettings;
   if (typeof p.margins === 'number') out.margins = uniformMargins(p.margins);
   else if (!p.margins || typeof p.margins !== 'object') out.margins = d.margins;
-  if (!PAPER[out.paper]) out.paper = 'A4';
-  if (!p.width || !p.height) { out.width = PAPER[out.paper].w; out.height = PAPER[out.paper].h; }
+  if (out.paper !== 'custom' && !PAPER[out.paper]) out.paper = 'A4';
+  if (!p.width || !p.height) { const k = out.paper === 'custom' ? 'A4' : out.paper; out.width = PAPER[k].w; out.height = PAPER[k].h; }
   if (!DOC_THEMES[out.theme]) out.theme = 'standard';
   out.header = { ...emptyHF(), ...(p.header ?? {}) };
   out.footer = { ...emptyHF(), ...(p.footer ?? {}) };

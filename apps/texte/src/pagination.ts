@@ -47,6 +47,8 @@ export const PaginationExtension = Extension.create({
 });
 
 export type ViewMode = 'page' | 'side' | 'mobile';
+/** Côte à côte en rangées de deux pages (défilement vertical) si le navigateur sait faire passer les colonnes à la ligne. */
+const SIDE_ROWS = typeof CSS !== 'undefined' && CSS.supports('column-wrap', 'wrap') && CSS.supports('column-height', '10px');
 export interface PaginatorHooks {
   settings(): PageSettings;
   title(): string;
@@ -121,8 +123,8 @@ export class Paginator {
     pe.classList.add('pg-measuring');
     Object.assign(dom.style, {
       padding: `${g.mTop}px ${g.mRight}px 0 ${g.mLeft}px`, height: '', minHeight: '',
-      columnWidth: '', columnCount: '', columnGap: '', columnFill: '',
-    });
+      columnWidth: '', columnCount: '', columnGap: '', columnFill: '', columnWrap: '', columnHeight: '', rowGap: '',
+    } as Partial<CSSStyleDeclaration>);
     pe.style.width = `${g.pageW}px`;
     pe.style.setProperty('--cols', String(cols));
     const colGap = 1.25 * 96 / 2.54;
@@ -170,12 +172,24 @@ export class Paginator {
     if (mode === 'side') {
       pe.classList.add('side');
       const W = g.pageW + g.gap;
-      Object.assign(dom.style, {
-        minHeight: '', height: `${g.mTop + P}px`, columnWidth: `${g.textW}px`, columnCount: String(pages),
-        columnGap: `${g.mRight + g.gap + g.mLeft}px`, columnFill: 'auto',
-      });
-      pe.style.width = `${pages * W - g.gap}px`;
-      pe.style.height = `${g.pageH}px`;
+      if (SIDE_ROWS) {
+        // Deux pages par rangée, les rangées se suivent vers le bas : on fait défiler le document verticalement.
+        const per = Math.min(2, pages), rows = Math.ceil(pages / 2);
+        Object.assign(dom.style, {
+          minHeight: '', height: '', columnWidth: `${g.textW}px`, columnCount: String(per),
+          columnGap: `${g.mRight + g.gap + g.mLeft}px`, columnFill: 'auto', columnWrap: 'wrap', columnHeight: `${P}px`, rowGap: '0px',
+        } as Partial<CSSStyleDeclaration>);
+        pe.style.width = `${per * W - g.gap}px`;
+        pe.style.height = `${rows * P - g.gap}px`;
+      } else {
+        // Navigateurs sans « column-wrap » (Safari pour l'instant) : toutes les pages sur une rangée.
+        Object.assign(dom.style, {
+          minHeight: '', height: `${g.mTop + P}px`, columnWidth: `${g.textW}px`, columnCount: String(pages),
+          columnGap: `${g.mRight + g.gap + g.mLeft}px`, columnFill: 'auto',
+        });
+        pe.style.width = `${pages * W - g.gap}px`;
+        pe.style.height = `${g.pageH}px`;
+      }
     }
     this.renderPages(pages, g, mode === 'side', notesByPage);
     pe.style.zoom = String(this.printing ? 1 : this.hooks.zoom());
@@ -345,8 +359,10 @@ export class Paginator {
       return el;
     };
     for (let k = 0; k < pages; k++) {
-      const x = side ? k * (g.pageW + g.gap) : 0;
-      const y = side ? 0 : k * (g.pageH + g.gap);
+      const per = side ? (SIDE_ROWS ? 2 : pages) : 1;
+      const x = (k % per) * (g.pageW + g.gap);
+      const y = Math.floor(k / per) * (g.pageH + g.gap);
+      const rows = Math.ceil(pages / per);
       const sheet = document.createElement('div');
       sheet.className = 'pg-sheet';
       Object.assign(sheet.style, { left: px(x), top: px(y), width: px(g.pageW), height: px(g.pageH) });
@@ -357,7 +373,7 @@ export class Paginator {
       if (notes[k]?.length) {
         const box = document.createElement('div');
         box.className = 'pg-notes';
-        Object.assign(box.style, { left: px(x + g.mLeft), width: px(g.textW), bottom: px((side ? 0 : (pages - 1 - k) * (g.pageH + g.gap)) + g.mBottom) });
+        Object.assign(box.style, { left: px(x + g.mLeft), width: px(g.textW), bottom: px((rows - 1 - Math.floor(k / per)) * (g.pageH + g.gap) + g.mBottom) });
         for (const note of notes[k]) {
           const d = document.createElement('div');
           d.className = 'pg-note';
