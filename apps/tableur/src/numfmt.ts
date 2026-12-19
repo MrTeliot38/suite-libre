@@ -5,7 +5,7 @@ import { CellError, type Scalar } from './model';
 
 export const DEC = ',';
 /** Séparateur des milliers : espace fine insécable, comme en français. */
-export const THOUSANDS = '\u202f';
+export const THOUSANDS = '\u00a0';
 
 export const ERROR_FR: Record<string, string> = {
   '#DIV/0!': '#DIV/0!', '#VALUE!': '#VALEUR!', '#REF!': '#REF!', '#NAME?': '#NOM?', '#N/A': '#N/A', '#NUM!': '#NOMBRE!', '#NULL!': '#NUL!', '#CIRC!': '#CIRC!',

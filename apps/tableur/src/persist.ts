@@ -1,0 +1,39 @@
+// Classeur ↔ objet simple, pour les brouillons gardés sur l'appareil (IndexedDB).
+// SPDX-License-Identifier: MPL-2.0
+import { Sheet, Workbook, CellError, type Cell, type Merge } from './model';
+
+interface SheetData {
+  name: string; cells: [number, Cell['v'] | { e: string }, string | undefined, Cell['s'] | undefined][];
+  colW: [number, number][]; rowH: [number, number][]; merges: Merge[]; fr: number; fc: number; grid: boolean;
+}
+export type WorkbookData = SheetData[];
+
+export function toData(wb: Workbook): WorkbookData {
+  return wb.sheets.map((s) => ({
+    name: s.name,
+    cells: [...s.cells].map(([k, c]) => [k, c.v instanceof CellError ? { e: c.v.code } : c.v, c.f, c.s]),
+    colW: [...s.colW], rowH: [...s.rowH], merges: s.merges, fr: s.frozenRows, fc: s.frozenCols, grid: s.gridlines,
+  }));
+}
+
+export function fromData(data: WorkbookData): Workbook {
+  const wb = new Workbook(false);
+  for (const d of data) {
+    const s = new Sheet(d.name);
+    for (const [k, v, f, st] of d.cells) {
+      const cell: Cell = { v: v && typeof v === 'object' ? new CellError((v as { e: string }).e as CellError['code']) : (v as Cell['v']) };
+      if (f !== undefined && f !== null) cell.f = f;
+      if (st) cell.s = st;
+      s.cells.set(k, cell);
+    }
+    s.colW = new Map(d.colW);
+    s.rowH = new Map(d.rowH);
+    s.merges = d.merges ?? [];
+    s.frozenRows = d.fr ?? 0;
+    s.frozenCols = d.fc ?? 0;
+    s.gridlines = d.grid ?? true;
+    wb.sheets.push(s);
+  }
+  if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
+  return wb;
+}

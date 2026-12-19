@@ -13,3 +13,4 @@ export * from './backstage';
 export * from './theme';
 export { offerInstall } from './install';
 export { offerUpdates, quitApp, type QuitOptions } from './lifecycle';
+export { DocTabs, type TabInfo } from './doctabs';

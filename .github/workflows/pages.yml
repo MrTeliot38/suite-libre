@@ -27,11 +27,13 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - run: npm run build:texte
+      - run: npm run build:tableur
       - name: Assembler le site
         run: |
           mkdir -p _site
           cp site/index.html site/confidentialite.html site/icon.svg _site/
           cp -r apps/texte/dist _site/texte
+          cp -r apps/tableur/dist _site/tableur
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

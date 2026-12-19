@@ -31,12 +31,21 @@
 - [ ] Signature des installateurs (SignPath Foundation) pour éviter l'avertissement SmartScreen
 - [x] APK Android (voir lot 1e)
 
-## Lot 2 — Tableur
-- [ ] Grille virtualisée (canvas) et moteur de formules
-- [ ] Mise en forme, formats de nombres, mise en forme conditionnelle
-- [ ] Tableaux structurés, tri et filtres, validation de données
+## Lot 2 — Tableur (version web 0.1 publiée le 20/12/2026)
+- [x] Grille sur canevas (rapide même avec des milliers de lignes), volets figés, fusion, largeurs et hauteurs, masquer
+- [x] Moteur de formules : environ 150 fonctions avec leurs noms français (SOMME, SI, RECHERCHEV, NB.SI, SOMME.SI.ENS, VPM…), point-virgule, références entre feuilles, références circulaires signalées
+- [x] Saisie comme Excel : barre de formule, zone Nom, saisie semi-automatique des fonctions, syntaxe affichée, références en cliquant, F4 pour les $, Alt+Entrée, Ctrl+Entrée
+- [x] Mise en forme : police, couleurs, bordures, alignements, retour à la ligne, formats de nombre (€, %, dates, heures, personnalisés), Format de cellule (Ctrl+1)
+- [x] Poignée de recopie avec suites (nombres, dates, mois, jours, « Article 1 »…), Ctrl+D / Ctrl+R, copier-coller avec Excel et les autres applications
+- [x] Tri, suppression des doublons, rechercher/remplacer, somme automatique, mettre sous forme de tableau
+- [x] Plusieurs feuilles (ajouter, renommer, déplacer, dupliquer) et plusieurs classeurs en onglets
+- [x] Modèles : budget mensuel, trésorerie de section, suivi des cotisations, feuille de présence, relevé de notes
+- [x] .xlsx et .ods (ouvrir et enregistrer), .csv (point-virgule, UTF-8), impression et PDF
+- [x] iPad et téléphone : toucher pour sélectionner, toucher deux fois pour modifier, poignée de sélection, pincer pour zoomer
+- [ ] Mise en forme conditionnelle, filtres automatiques, validation de données (listes déroulantes)
 - [ ] Graphiques
-- [ ] .xlsx, .ods, .csv, PDF
+- [ ] Images dans les feuilles, commentaires
+- [ ] Applications Windows et Android du Tableur
 
 ## Lot 3 — Diapo
 - [ ] Éditeur de diapositives, masques et dispositions

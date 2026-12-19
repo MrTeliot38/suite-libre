@@ -1,0 +1,124 @@
+/* Tableur : barre de formule, grille, onglets de feuilles, boîtes de dialogue, impression. */
+.workspace.ta-workspace { display: flex; flex-direction: column; overflow: hidden; background: var(--bg-ribbon); }
+
+/* ---------- Barre de formule ---------- */
+.fbar { display: flex; align-items: stretch; gap: 4px; padding: 4px 6px; border-bottom: 1px solid var(--border); background: var(--bg-chrome); flex: none; }
+.name-box { width: 96px; flex: none; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-input); padding: 0 6px; font: 13px var(--font-ui); color: var(--text); min-height: 28px; }
+.name-box:focus, .fbar-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.fbar-btns { display: flex; align-items: center; gap: 1px; flex: none; }
+.fbar-btn { border: 0; background: transparent; color: var(--text-muted); width: 28px; height: 28px; border-radius: 4px; cursor: pointer; display: grid; place-items: center; }
+.fbar-btn:hover { background: var(--bg-hover); color: var(--text); }
+.fbar-btn.fx i { font: italic 600 14px Georgia, "Times New Roman", serif; }
+.fbar:not(.editing) .fbar-btn:not(.fx):not(:last-child) { visibility: hidden; }
+.fbar-btns .fbar-btn:nth-child(1), .fbar-btns .fbar-btn:nth-child(2) { color: var(--text-muted); }
+.fbar.editing .fbar-btns .fbar-btn:nth-child(1) { color: #c5221f; }
+.fbar.editing .fbar-btns .fbar-btn:nth-child(2) { color: #188038; }
+.fbar-input { flex: 1; min-width: 0; resize: none; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-input); color: var(--text);
+  font: 14px "Carlito", Calibri, "Segoe UI", sans-serif; padding: 5px 8px; height: 28px; line-height: 17px; white-space: pre; overflow: hidden; }
+.fbar.tall .fbar-input { height: 92px; white-space: pre-wrap; overflow: auto; }
+.fbar.tall > .fbar-btn:last-child svg { transform: rotate(180deg); }
+@media (pointer: coarse) { .name-box, .fbar-input, .fbar-btn { min-height: 36px; } .fbar-input { height: 36px; line-height: 24px; } .fbar-btn { width: 36px; } }
+@media (max-width: 720px) { .name-box { width: 64px; } }
+
+/* ---------- Grille ---------- */
+.grid { position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; background: #fff; touch-action: none; }
+.grid-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; }
+.grid-canvas { position: sticky; top: 0; left: 0; display: block; touch-action: pan-x pan-y; cursor: cell; }
+.grid.painting .grid-canvas { cursor: copy; }
+.grid-spacer { position: absolute; top: 0; left: 0; pointer-events: none; visibility: hidden; }
+.grid-colstrip, .grid-rowstrip, .grid-corner { position: absolute; top: 0; left: 0; z-index: 2; touch-action: none; }
+.grid-colstrip { cursor: s-resize; }
+.grid-rowstrip { cursor: e-resize; }
+.grid-corner { cursor: pointer; }
+.grid-handle { position: absolute; left: 0; top: 0; width: 22px; height: 22px; z-index: 3; touch-action: none; }
+.grid-handle::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: #fff; border: 2px solid var(--accent); box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+.grid-editor { position: absolute; z-index: 4; display: none; resize: none; border: 2px solid var(--accent); outline: none; margin: 0; box-sizing: border-box;
+  overflow: hidden; line-height: 1.22; box-shadow: 0 2px 6px rgba(0,0,0,.18); min-width: 20px; }
+.grid-editor.on { display: block; }
+.grid-guide { position: absolute; z-index: 5; pointer-events: none; }
+.grid-guide.col { top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--accent); }
+.grid-guide.row { left: 0; right: 0; height: 0; border-top: 1px dashed var(--accent); }
+.grid-guide::after { content: attr(data-label); position: absolute; top: 4px; left: 6px; white-space: nowrap; background: #333; color: #fff; font: 12px var(--font-ui); padding: 3px 7px; border-radius: 4px; }
+.grid-guide.row::after { top: 6px; left: 40px; }
+
+/* Aide à la saisie des formules */
+.fn-popup, .fn-hint { position: absolute; z-index: 20; background: var(--bg-ribbon); color: var(--text); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow); font: 13px var(--font-ui); }
+.fn-popup { width: 320px; max-height: 260px; overflow: auto; padding: 4px; }
+.fn-popup[hidden], .fn-hint[hidden] { display: none; }
+.fn-item { display: flex; flex-direction: column; padding: 6px 8px; border-radius: 4px; cursor: pointer; }
+.fn-item span { color: var(--text-muted); font-size: 12px; }
+.fn-item.on, .fn-item:hover { background: var(--accent-soft); }
+.fn-hint { padding: 6px 10px; max-width: 420px; }
+.fn-hint u { font-weight: 600; text-decoration: none; background: var(--accent-soft); border-radius: 3px; padding: 0 2px; }
+.fn-hint-desc { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+
+/* ---------- Onglets des feuilles ---------- */
+.sheet-bar { display: flex; align-items: stretch; height: 32px; flex: none; border-top: 1px solid var(--border); background: var(--bg-chrome); }
+.sheet-add { flex: none; width: 36px; border: 0; background: transparent; color: var(--text-muted); cursor: pointer; display: grid; place-items: center; }
+.sheet-add:hover { background: var(--bg-hover); color: var(--text); }
+.sheet-tabs { display: flex; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.sheet-tabs::-webkit-scrollbar { display: none; }
+.sheet-tab { flex: none; border: 0; border-right: 1px solid var(--border); background: transparent; color: var(--text); padding: 0 16px; cursor: pointer; font: 13px var(--font-ui); white-space: nowrap; }
+.sheet-tab:hover { background: var(--bg-hover); }
+.sheet-tab.active { background: var(--bg-ribbon); color: var(--accent); font-weight: 600; box-shadow: inset 0 -3px 0 var(--accent); }
+@media (pointer: coarse) { .sheet-bar { height: 40px; } .sheet-add { width: 44px; } }
+
+/* ---------- Barre d'état ---------- */
+.st-mode { color: var(--text-muted); }
+.st-stats { color: var(--text); }
+.st-btn { display: grid; place-items: center; }
+.st-zoom { min-width: 52px; }
+@media (max-width: 900px) { .st-stats { font-size: 11px; } }
+
+/* ---------- Boîtes de dialogue ---------- */
+.ui-check { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; }
+.ui-check input { width: 18px; height: 18px; accent-color: var(--accent); }
+.ui-field.inline { flex-direction: row; align-items: center; gap: 8px; }
+.muted { color: var(--text-muted); font-size: 13px; }
+.ui-dialog:has(.fc), .ui-dialog:has(.fn-dlg) { width: min(640px, 100%); }
+.fc { width: 100%; }
+.fc-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); margin-bottom: 12px; overflow-x: auto; }
+.fc-tab { border: 0; background: transparent; padding: 8px 14px; cursor: pointer; color: var(--text); border-bottom: 3px solid transparent; font: inherit; }
+.fc-tab.on { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
+.fc-body { min-height: 300px; }
+.fc-number { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 14px; }
+.fc-right { min-width: 0; }
+.fc-cats { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 4px; padding: 4px; max-height: 320px; overflow: auto; }
+.fc-cat, .fc-code { border: 0; background: transparent; text-align: left; padding: 6px 8px; border-radius: 4px; cursor: pointer; color: var(--text); font: inherit; }
+.fc-cat.on, .fc-code.on { background: var(--accent-soft); color: var(--accent-strong); font-weight: 600; }
+.fc-cat:hover, .fc-code:hover { background: var(--bg-hover); }
+.fc-codes { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 4px; padding: 4px; max-height: 170px; overflow: auto; margin-bottom: 10px; }
+.fc-code small { color: var(--text-muted); margin-left: 8px; }
+.fc-preview { padding: 8px 10px; background: var(--bg-hover); border-radius: 4px; margin-bottom: 10px; font-family: Carlito, Calibri, sans-serif; font-size: 15px; }
+.fc-grid { display: flex; flex-direction: column; gap: 4px; min-width: min(380px, 80vw); }
+.fc-font-preview { border: 1px solid var(--border); border-radius: 4px; padding: 16px; text-align: center; background: #fff; margin-top: 6px; }
+.fc-swatches { display: grid; grid-template-columns: repeat(8, 40px); gap: 8px; }
+.fc-swatch { width: 40px; height: 40px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; background: #fff; color: var(--text-muted); font-size: 18px; }
+.fc-swatch.on { outline: 3px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 600px) { .fc-number { grid-template-columns: 1fr; } .fc-cats { flex-direction: row; flex-wrap: wrap; max-height: none; } .fc-swatches { grid-template-columns: repeat(6, 40px); } }
+.find-dlg { min-width: min(400px, 80vw); }
+.find-info { color: var(--text-muted); min-height: 1.2em; margin: 6px 0 0; }
+.fn-dlg { width: 100%; display: flex; flex-direction: column; gap: 8px; }
+.fn-list { display: flex; flex-direction: column; height: 220px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; padding: 4px; }
+.fn-row { border: 0; background: transparent; text-align: left; padding: 6px 8px; border-radius: 4px; cursor: pointer; font: 600 13px var(--font-ui); color: var(--text); }
+.fn-row:hover { background: var(--bg-hover); }
+.fn-row.on { background: var(--accent-soft); color: var(--accent-strong); }
+.fn-desc { min-height: 64px; }
+.fn-desc p { margin: 4px 0 0; color: var(--text-muted); }
+.kbd-list table { border-collapse: collapse; }
+.kbd-list td { padding: 4px 10px 4px 0; vertical-align: top; }
+.kbd-list kbd { font: 12px var(--font-ui); background: var(--bg-hover); border: 1px solid var(--border); border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+
+/* ---------- Impression ---------- */
+#print-root { display: none; }
+.print-table { border-collapse: collapse; table-layout: fixed; color: #000; }
+.print-table td { padding: 1px 3px; overflow: hidden; font-family: Carlito, Calibri, sans-serif; font-size: 11pt; }
+.print-table.lines td { outline: 0.5px solid #c8c8c8; }
+.print-sheet { break-after: page; }
+.print-sheet:last-child { break-after: auto; }
+@media print {
+  html.printing .shell, html.printing .ui-overlay { display: none !important; }
+  html.printing #print-root { display: block; }
+  html.printing body { background: #fff; }
+  .print-table td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

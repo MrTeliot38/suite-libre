@@ -430,7 +430,11 @@ function mapRefs(n: Node, fn: (n: Node) => Node): Node {
 /** Références d'une formule (pour les colorier pendant la saisie). */
 export function refsOf(src: string, loc: Locale = 'fr'): { sheet?: string; r1: number; c1: number; r2: number; c2: number }[] {
   let node: Node;
-  try { node = parse(src, loc); } catch { return []; }
+  // Formule en cours de saisie : on ferme les parenthèses et guillemets laissés ouverts.
+  const quotes = (src.match(/"/g) ?? []).length % 2 ? '"' : '';
+  const open = (src.match(/\(/g) ?? []).length - (src.match(/\)/g) ?? []).length;
+  const closed = src.replace(/[;,+\-*/^&<>=(:]\s*$/, '') + quotes + ')'.repeat(Math.max(0, open));
+  try { node = parse(src, loc); } catch { try { node = parse(closed, loc); } catch { return []; } }
   const out: { sheet?: string; r1: number; c1: number; r2: number; c2: number }[] = [];
   mapRefs(node, (n) => {
     if (n.k === 'ref') out.push({ sheet: n.sheet, r1: n.r, c1: n.c, r2: n.r, c2: n.c });

@@ -1,0 +1,1127 @@
+// Tableur : application principale (ruban, barre de formule, grille, onglets de feuilles et de classeurs, fichiers).
+// SPDX-License-Identifier: MPL-2.0
+import '@suite/ui';
+import './fonts';
+import './tableur.css';
+import {
+  Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
+  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode,
+} from '@suite/ui';
+import { openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
+import * as I from 'lucide';
+import { Sheet, Workbook, norm, colName, cellName, parseCellName, rangeName, type Range, type Style, type Cell } from './model';
+import { SpreadDoc, type Selection } from './doc';
+import { Grid, fontStack } from './grid';
+import { formatValue, editValue, generalNumber, todaySerial, nowSerial, isDateFormat } from './numfmt';
+import { toFrName, quoteSheet } from './formula';
+import { readXlsx, writeXlsx, type ReadResult } from './xlsx';
+import { readOds, writeOds } from './ods';
+import { readCsv, writeCsv } from './csv';
+import { toData, fromData, type WorkbookData } from './persist';
+import { TEMPLATES } from './templates';
+import { FUNC_HELP } from './funchelp';
+import { formatCellsDialog, findDialog, insertFunctionDialog, sortDialog, shortcutsDialog } from './dialogs';
+import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
+
+type SaveFormat = 'xlsx' | 'ods' | 'csv';
+const TYPES: Record<SaveFormat, FileType> = {
+  xlsx: { description: 'Classeur Excel', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', extensions: ['.xlsx'] },
+  ods: { description: 'Classeur OpenDocument', mime: 'application/vnd.oasis.opendocument.spreadsheet', extensions: ['.ods'] },
+  csv: { description: 'CSV (séparateur point-virgule)', mime: 'text/csv', extensions: ['.csv'] },
+};
+const OPENABLE: FileType[] = [{ description: 'Classeurs', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  extensions: ['.xlsx', '.xlsm', '.ods', '.csv', '.tsv', '.txt'] }];
+const EURO = '#,##0.00 "€"';
+const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
+
+// ---------- Documents ouverts ----------
+interface DocRec {
+  id: number; name: string; handle?: unknown; libId?: string; format: SaveFormat; dirty: boolean; doc: SpreadDoc;
+  views: WeakMap<Sheet, { sel: Selection; top: number; left: number }>; zoom: number;
+}
+let nextId = 1, counter = 1;
+const docs: DocRec[] = [];
+let cur: DocRec;
+let showFormulas = false;
+const android = (window as unknown as { TableurAndroid?: { quit?(): void } }).TableurAndroid;
+
+const shell = new Shell({
+  appName: 'Tableur', badge: 'Ta', accent: APP_COLORS.tableur,
+  quickActions: { save: () => void save(), undo: () => undo(), redo: () => redo() },
+  onRename: (name) => { cur.name = name; shell.setTitle(name); markDirty(); },
+});
+
+// ---------- Barre de formule ----------
+const nameBox = h('input', { class: 'name-box', 'aria-label': 'Zone Nom : cellule active, ou adresse à atteindre', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
+const formulaInput = h('textarea', { class: 'fbar-input', rows: '1', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Barre de formule' }) as HTMLTextAreaElement;
+const fbarCancel = h('button', { class: 'fbar-btn', title: 'Annuler (Échap)', 'aria-label': 'Annuler la saisie', onmousedown: (e: Event) => e.preventDefault(), onclick: () => grid.cancelEdit() }, icon(I.X, 16));
+const fbarOk = h('button', { class: 'fbar-btn', title: 'Entrer (Entrée)', 'aria-label': 'Valider la saisie', onmousedown: (e: Event) => e.preventDefault(), onclick: () => grid.commitEdit() }, icon(I.Check, 16));
+const fbarFx = h('button', { class: 'fbar-btn fx', title: 'Insérer une fonction', 'aria-label': 'Insérer une fonction', onmousedown: (e: Event) => e.preventDefault(), onclick: () => insertFunction() }, h('i', {}, 'fx'));
+const fbarExpand = h('button', { class: 'fbar-btn', title: 'Agrandir la barre de formule', 'aria-label': 'Agrandir la barre de formule',
+  onclick: () => { fbar.classList.toggle('tall'); } }, icon(I.ChevronDown, 16));
+const fbar = h('div', { class: 'fbar' }, nameBox, h('div', { class: 'fbar-btns' }, fbarCancel, fbarOk, fbarFx), formulaInput, fbarExpand);
+
+// Premier classeur, vierge (remplacé par un brouillon ou un fichier ouvert au démarrage).
+cur = makeDoc(new Workbook(), `Classeur${counter++}`);
+docs.push(cur);
+
+const grid = new Grid({
+  doc: () => cur.doc,
+  onSelect: () => updateUI(),
+  onContextMenu: (x, y, area) => contextMenu(x, y, area),
+  onError: (m) => openDialog('Tableur', h('p', {}, m)),
+  showFormulas: () => showFormulas,
+}, formulaInput);
+
+// ---------- Onglets des feuilles ----------
+const sheetList = h('div', { class: 'sheet-tabs', role: 'tablist', 'aria-label': 'Feuilles du classeur' });
+const sheetBar = h('div', { class: 'sheet-bar' },
+  h('button', { class: 'sheet-add', title: 'Nouvelle feuille (Maj+F11)', 'aria-label': 'Nouvelle feuille', onclick: () => addSheet() }, icon(I.Plus, 16)),
+  sheetList);
+function renderSheets(): void {
+  const d = cur.doc;
+  sheetList.replaceChildren(...d.wb.sheets.map((s, i) => {
+    let press = 0;
+    const tab = h('button', {
+      class: `sheet-tab${i === d.active ? ' active' : ''}`, role: 'tab', 'aria-selected': String(i === d.active),
+      onclick: () => setSheet(i),
+      ondblclick: () => renameSheet(i),
+      oncontextmenu: (e: Event) => { e.preventDefault(); setSheet(i); sheetMenu(tab, i); },
+      onpointerdown: (e: Event) => { if ((e as PointerEvent).pointerType === 'touch') press = window.setTimeout(() => { setSheet(i); sheetMenu(tab, i); }, 550); },
+      onpointerup: () => clearTimeout(press), onpointercancel: () => clearTimeout(press), onpointerleave: () => clearTimeout(press),
+    }, s.name);
+    return tab;
+  }));
+  sheetList.querySelector('.sheet-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+}
+function sheetMenu(anchor: HTMLElement, i: number): void {
+  const d = cur.doc;
+  openMenu(anchor, [
+    { label: 'Insérer une feuille', action: () => addSheet(i + 1) },
+    { label: 'Renommer', action: () => renameSheet(i) },
+    { label: 'Dupliquer', action: () => { saveView(); d.duplicateSheet(i); afterSheetChange(); } },
+    ...(i > 0 ? [{ label: 'Déplacer vers la gauche', action: () => { saveView(); d.moveSheet(i, i - 1); afterSheetChange(); } }] : []),
+    ...(i < d.wb.sheets.length - 1 ? [{ label: 'Déplacer vers la droite', action: () => { saveView(); d.moveSheet(i, i + 1); afterSheetChange(); } }] : []),
+    ...(d.wb.sheets.length > 1 ? [{ label: 'Supprimer', action: () => deleteSheet(i) }] : []),
+  ]);
+}
+function saveView(): void {
+  const s = cur.doc.sheet;
+  const sc = grid.el.querySelector('.grid-scroll') as HTMLElement;
+  cur.views.set(s, { sel: structuredClone(cur.doc.sel), top: sc.scrollTop, left: sc.scrollLeft });
+}
+function restoreView(): void {
+  const v = cur.views.get(cur.doc.sheet);
+  const sc = grid.el.querySelector('.grid-scroll') as HTMLElement;
+  cur.doc.sel = v ? structuredClone(v.sel) : { r: 0, c: 0, range: { r1: 0, c1: 0, r2: 0, c2: 0 } };
+  grid.marquee = null;
+  grid.refresh();
+  sc.scrollTop = v?.top ?? 0;
+  sc.scrollLeft = v?.left ?? 0;
+}
+function setSheet(i: number): void {
+  const d = cur.doc;
+  if (i === d.active || i < 0 || i >= d.wb.sheets.length) return;
+  if (grid.edit && !grid.commitEdit()) return;
+  saveView();
+  d.active = i;
+  restoreView();
+  updateUI();
+}
+function afterSheetChange(): void { restoreView(); updateUI(); }
+function addSheet(at?: number): void { if (grid.edit && !grid.commitEdit()) return; saveView(); cur.doc.addSheet(at); afterSheetChange(); }
+async function renameSheet(i: number): Promise<void> {
+  const name = await askText('Renommer la feuille', 'Nom de la feuille :', cur.doc.wb.sheets[i].name);
+  if (name === null) return;
+  const err = cur.doc.renameSheet(i, name);
+  if (err) openDialog('Renommer la feuille', h('p', {}, err));
+}
+function deleteSheet(i: number): void {
+  const s = cur.doc.wb.sheets[i];
+  const go = () => { saveView(); cur.doc.deleteSheet(i); afterSheetChange(); };
+  if (!s.cells.size) { go(); return; }
+  openDialog('Supprimer la feuille', h('p', {}, `La feuille « ${s.name} » et son contenu seront supprimés. Vous pourrez revenir en arrière avec Annuler (Ctrl+Z).`), [
+    { label: 'Annuler' }, { label: 'Supprimer', primary: true, action: go },
+  ]);
+}
+
+// ---------- Barre d'état ----------
+const modeEl = h('span', { class: 'st-mode' }, 'Prêt');
+const statsEl = h('span', { class: 'st-stats' });
+const zoomLabel = h('button', { class: 'st-zoom', title: 'Zoom', onclick: () => zoomMenu(zoomLabel) }, '100 %');
+shell.statusLeft.append(modeEl);
+shell.statusRight.append(statsEl,
+  h('button', { class: 'st-btn', title: 'Zoom arrière', 'aria-label': 'Zoom arrière', onclick: () => setZoom(grid.zoom - 0.1) }, icon(I.Minus, 14)),
+  zoomLabel,
+  h('button', { class: 'st-btn', title: 'Zoom avant', 'aria-label': 'Zoom avant', onclick: () => setZoom(grid.zoom + 0.1) }, icon(I.Plus, 14)));
+function zoomMenu(anchor: HTMLElement): void {
+  openMenu(anchor, [50, 75, 100, 125, 150, 200].map((z) => ({ label: `${z} %`, action: () => setZoom(z / 100), isActive: () => Math.round(grid.zoom * 100) === z })));
+}
+function setZoom(z: number): void { grid.setZoom(z); cur.zoom = grid.zoom; zoomLabel.textContent = `${Math.round(grid.zoom * 100)} %`; }
+grid.el.addEventListener('zoom', () => { cur.zoom = grid.zoom; zoomLabel.textContent = `${Math.round(grid.zoom * 100)} %`; });
+
+/** Somme, moyenne et nombre de la sélection (comme la barre d'état d'Excel). */
+function selectionStats(): string {
+  const g = norm(cur.doc.sel.range);
+  if (g.r1 === g.r2 && g.c1 === g.c2) return '';
+  const s = cur.doc.sheet;
+  let n = 0, count = 0, sum = 0;
+  let fmt: string | undefined;
+  const visit = (cell: Cell) => {
+    if (cell.v === null || cell.v === '') return;
+    count++;
+    if (typeof cell.v === 'number') { n++; sum += cell.v; fmt ??= cell.s?.fmt; }
+  };
+  if ((g.r2 - g.r1 + 1) * (g.c2 - g.c1 + 1) > 20000) {
+    for (const [k, cell] of s.cells) { const r = Math.floor(k / 16384), c = k % 16384; if (r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2) visit(cell); }
+  } else for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) { const cell = s.get(r, c); if (cell) visit(cell); }
+  if (!count) return '';
+  const show = (v: number) => (fmt && !fmt.includes('%') ? formatValue(v, fmt).text : generalNumber(parseFloat(v.toPrecision(12))));
+  return n ? `Moyenne : ${show(sum / n)}   Nb : ${count}   Somme : ${show(sum)}` : `Nb : ${count}`;
+}
+
+// ---------- Mise à jour de l'interface ----------
+function updateUI(): void {
+  const d = cur.doc;
+  nameBox.value = document.activeElement === nameBox ? nameBox.value : grid.selectionName();
+  if (!grid.edit) formulaInput.value = grid.cellEditText(d.sel.r, d.sel.c);
+  fbar.classList.toggle('editing', !!grid.edit);
+  modeEl.textContent = grid.edit ? (grid.edit.mode === 'enter' ? 'Entrer' : 'Modifier') : 'Prêt';
+  statsEl.textContent = selectionStats();
+  ribbon.update();
+  renderSheets();
+  docTabs.render();
+}
+const activeStyle = (): Style => cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c)?.s ?? {};
+const setStyle = (patch: Partial<Style> | ((s: Style) => Partial<Style>), label?: string) => { if (grid.edit && !grid.commitEdit()) return; cur.doc.style(cur.doc.sel.range, patch, label); };
+const toggle = (k: 'bold' | 'italic' | 'underline' | 'strike' | 'wrap') => { const on = !activeStyle()[k]; setStyle(() => ({ [k]: on || undefined })); };
+
+// ---------- Documents ----------
+function makeDoc(wb: Workbook, name: string, format: SaveFormat = 'xlsx', handle?: unknown, libId?: string): DocRec {
+  const doc = new SpreadDoc(wb);
+  const rec: DocRec = { id: nextId++, name, handle, libId, format, dirty: false, doc, views: new WeakMap(), zoom: 1 };
+  doc.onChange = () => { if (rec === cur) { grid.refresh(); updateUI(); } rec.dirty = true; scheduleDraft(); docTabs.render(); };
+  return rec;
+}
+function markDirty(): void { cur.dirty = true; scheduleDraft(); docTabs.render(); }
+function activate(d: DocRec): void {
+  if (cur === d) return;
+  if (grid.edit && !grid.commitEdit()) return;
+  if (cur) saveView();
+  cur = d;
+  shell.setTitle(d.name);
+  grid.setZoom(d.zoom);
+  zoomLabel.textContent = `${Math.round(d.zoom * 100)} %`;
+  restoreView();
+  updateUI();
+}
+const pristine = () => cur && !cur.dirty && !cur.handle && !cur.libId && cur.doc.wb.sheets.length === 1 && !cur.doc.sheet.cells.size;
+/** Ouvre un classeur dans un onglet (l'onglet actuel s'il est vierge). */
+function show(rec: DocRec, active = 0): void {
+  rec.doc.active = Math.min(active, rec.doc.wb.sheets.length - 1);
+  if (pristine()) docs.splice(docs.indexOf(cur), 1, rec); else docs.push(rec);
+  const old = cur;
+  cur = undefined as unknown as DocRec;
+  if (old && docs.includes(old)) { cur = old; saveView(); }
+  cur = rec;
+  shell.setTitle(rec.name);
+  grid.setZoom(rec.zoom);
+  zoomLabel.textContent = `${Math.round(rec.zoom * 100)} %`;
+  restoreView();
+  updateUI();
+}
+function newDoc(wb = new Workbook(), name = `Classeur${counter++}`): void { if (grid.edit && !grid.commitEdit()) return; show(makeDoc(wb, name)); }
+async function confirmDiscard(d: DocRec): Promise<boolean> {
+  if (!d.dirty) return true;
+  return new Promise((resolve) => openDialog('Tableur', h('p', {}, `Voulez-vous enregistrer les modifications apportées à « ${d.name} » ?`), [
+    { label: 'Annuler', action: () => resolve(false) },
+    { label: 'Ne pas enregistrer', action: () => resolve(true) },
+    { label: 'Enregistrer', primary: true, action: () => { save().then(resolve); } },
+  ]));
+}
+async function closeDoc(d: DocRec = cur): Promise<void> {
+  activate(d);
+  if (!(await confirmDiscard(d))) return;
+  const i = docs.indexOf(d);
+  docs.splice(i, 1);
+  if (docs.length) { cur = undefined as unknown as DocRec; activate(docs[Math.min(i, docs.length - 1)]); }
+  else { cur = undefined as unknown as DocRec; show(makeDoc(new Workbook(), `Classeur${counter++}`)); }
+  scheduleDraft();
+}
+const docTabs = new DocTabs({
+  tabs: () => docs.map((d) => ({ id: d.id, name: d.name, dirty: d.dirty, active: d === cur })),
+  select: (id) => { const d = docs.find((x) => x.id === id); if (d) activate(d); },
+  close: (id) => { const d = docs.find((x) => x.id === id); if (d) void closeDoc(d); },
+  add: () => newDoc(),
+});
+shell.tabsSlot.append(docTabs.el);
+shell.root.classList.add('has-tabs');
+
+async function open(): Promise<void> {
+  const f = await openFile(OPENABLE);
+  if (f) await openData(f.name, f.data, f.handle);
+}
+async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId?: string): Promise<void> {
+  const already = libId && docs.find((d) => d.libId === libId);
+  if (already) { activate(already); return; }
+  const ext = name.toLowerCase().split('.').pop() ?? '';
+  try {
+    let r: ReadResult;
+    let format: SaveFormat = 'xlsx';
+    if (ext === 'xls') {
+      openDialog('Format non pris en charge', h('p', {}, `« ${name} » est un ancien classeur Excel (.xls, avant 2007). Ouvrez-le dans Excel ou LibreOffice et enregistrez-le en .xlsx ou .ods.`));
+      return;
+    }
+    if (ext === 'ods') { r = await readOds(data); format = 'ods'; }
+    else if (ext === 'csv' || ext === 'tsv' || ext === 'txt') { r = readCsv(data, baseName(name)); format = 'csv'; }
+    else r = await readXlsx(data);
+    const rec = makeDoc(r.wb, baseName(name), format, format === 'csv' ? undefined : handle, libId);
+    if (format === 'csv') rec.handle = handle;
+    show(rec, r.active);
+    const w = r.warnings.filter((x) => !x.startsWith('séparateur'));
+    if (w.length) toast(`Classeur ouvert : ${w.join(' · ')}.`, 6000);
+  } catch (e) {
+    console.error(e);
+    openDialog('Impossible d’ouvrir le fichier', h('p', {}, `« ${name} » n’a pas pu être lu. Il est peut-être endommagé ou protégé par un mot de passe.`));
+  }
+}
+
+async function save(saveAs = false, format: SaveFormat = cur.format): Promise<boolean> {
+  if (grid.edit && !grid.commitEdit()) return false;
+  const d = cur;
+  let blob: Blob;
+  try {
+    if (format === 'xlsx') blob = await writeXlsx(d.doc.wb, d.doc.active);
+    else if (format === 'ods') blob = await writeOds(d.doc.wb);
+    else {
+      blob = writeCsv(d.doc.sheet);
+      if (d.doc.wb.sheets.length > 1) toast('Le format CSV ne garde que la feuille active, sans mise en forme ni formules.', 5000);
+    }
+  } catch (e) { console.error(e); toast('L’enregistrement a échoué.'); return false; }
+  // iPad, iPhone, Android : le classeur est gardé dans l'application ; « Enregistrer sous » en envoie une copie vers Fichiers.
+  if (!canSaveInPlace()) {
+    const update = !saveAs && format === d.format && d.libId;
+    try {
+      d.libId = await putLibrary(update ? d.libId : undefined, `${d.name}.${format}`, format, blob);
+      d.format = format;
+      d.dirty = false;
+      scheduleDraft();
+      docTabs.render();
+    } catch (e) { console.error(e); }
+    if (update) { toast(`Enregistré sur cet appareil : ${d.name}.${format}`); return true; }
+  }
+  const handle = !saveAs && format === d.format ? d.handle : undefined;
+  const res = await saveFile(`${d.name}.${format}`, blob, TYPES[format], handle);
+  if (!res) {
+    if (d.libId && !d.dirty) toast('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.', 5000);
+    return !!(d.libId && !d.dirty);
+  }
+  d.handle = res.handle;
+  d.format = format;
+  d.name = baseName(res.name);
+  shell.setTitle(d.name);
+  d.dirty = false;
+  scheduleDraft();
+  docTabs.render();
+  return true;
+}
+
+// ---------- Impression et PDF ----------
+function printDialog(): void {
+  const what = h('select', { class: 'ui-input' }, h('option', { value: 'sheet' }, 'Feuille active'), h('option', { value: 'all' }, 'Tout le classeur'), h('option', { value: 'sel' }, 'Sélection')) as HTMLSelectElement;
+  const orient = h('select', { class: 'ui-input' }, h('option', { value: 'portrait' }, 'Portrait'), h('option', { value: 'landscape' }, 'Paysage')) as HTMLSelectElement;
+  const fit = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
+  const lines = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  const u = cur.doc.sheet.used();
+  if (u.cols > 8) orient.value = 'landscape';
+  openDialog('Imprimer', h('div', { class: 'fc-grid' },
+    h('label', { class: 'ui-field' }, 'Imprimer : ', what), h('label', { class: 'ui-field' }, 'Orientation : ', orient),
+    h('label', { class: 'ui-check' }, fit, 'Ajuster à la largeur de la page'),
+    h('label', { class: 'ui-check' }, lines, 'Imprimer le quadrillage'),
+    h('p', { class: 'muted' }, 'Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.')), [
+    { label: 'Annuler' },
+    { label: 'Imprimer', primary: true, action: () => { print(what.value as 'sheet', orient.value as 'portrait', fit.checked, lines.checked); } },
+  ]);
+}
+function print(what: 'sheet' | 'all' | 'sel' = 'sheet', orient: 'portrait' | 'landscape' = 'portrait', fit = true, lines = false): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const d = cur.doc;
+  const root = h('div', { id: 'print-root' });
+  const pageW = (orient === 'portrait' ? 210 - 20 : 297 - 20) * 96 / 25.4;
+  const parts: { s: Sheet; g: Range }[] = what === 'all' ? d.wb.sheets.map((s) => ({ s, g: { r1: 0, c1: 0, r2: s.used().rows, c2: s.used().cols } }))
+    : what === 'sel' ? [{ s: d.sheet, g: clampToUsed(norm(d.sel.range)) }] : [{ s: d.sheet, g: { r1: 0, c1: 0, r2: d.sheet.used().rows, c2: d.sheet.used().cols } }];
+  for (const { s, g } of parts) {
+    if (g.r2 < 0 || g.c2 < 0) continue;
+    const table = sheetTable(s, g, lines);
+    let w = 0;
+    for (let c = g.c1; c <= g.c2; c++) w += s.colWidth(c);
+    const wrap = h('div', { class: 'print-sheet' }, table);
+    if (fit && w > pageW) (wrap.style as CSSStyleDeclaration & { zoom: string }).zoom = String(Math.max(0.3, pageW / w));
+    root.append(wrap);
+  }
+  if (!root.children.length) { toast('Rien à imprimer : la feuille est vide.'); return; }
+  const pageStyle = h('style', {}, `@page { size: A4 ${orient}; margin: 10mm; }`);
+  document.body.append(root, pageStyle);
+  document.documentElement.classList.add('printing');
+  const done = () => { root.remove(); pageStyle.remove(); document.documentElement.classList.remove('printing'); };
+  window.addEventListener('afterprint', done, { once: true });
+  setTimeout(() => { window.print(); setTimeout(() => { if (document.contains(root) && !matchMedia('print').matches) done(); }, 1000); }, 50);
+}
+function clampToUsed(g: Range): Range {
+  const u = cur.doc.sheet.used();
+  return { r1: g.r1, c1: g.c1, r2: Math.min(g.r2, Math.max(u.rows, g.r1)), c2: Math.min(g.c2, Math.max(u.cols, g.c1)) };
+}
+/** Feuille en tableau HTML (impression, copie vers d'autres applications). */
+function sheetTable(s: Sheet, g: Range, lines: boolean): HTMLTableElement {
+  const table = h('table', { class: `print-table${lines ? ' lines' : ''}` });
+  const cg = h('colgroup');
+  for (let c = g.c1; c <= g.c2; c++) cg.append(h('col', { style: `width:${s.colWidth(c)}px` }));
+  table.append(cg);
+  const covered = new Set<number>();
+  for (const m of s.merges) for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) covered.add(Sheet.key(r, c));
+  for (let r = g.r1; r <= g.r2; r++) {
+    if (s.rowHeight(r) === 0) continue;
+    const tr = h('tr', { style: `height:${s.rowHeight(r)}px` });
+    for (let c = g.c1; c <= g.c2; c++) {
+      if (covered.has(Sheet.key(r, c)) || s.colWidth(c) === 0) continue;
+      const cell = s.get(r, c);
+      const m = s.merges.find((x) => x.r1 === r && x.c1 === c);
+      const td = h('td', m ? { colspan: String(m.c2 - m.c1 + 1), rowspan: String(m.r2 - m.r1 + 1) } : {});
+      if (cell) {
+        const st = cell.s ?? {};
+        const f = formatValue(cell.v, st.fmt);
+        td.textContent = f.text;
+        const b = (x?: Style['bt']) => (x ? `${x.style === 'thick' ? 3 : x.style === 'medium' ? 2 : 1}px ${x.style === 'dashed' ? 'dashed' : x.style === 'dotted' ? 'dotted' : x.style === 'double' ? 'double' : 'solid'} ${x.color}` : '');
+        Object.assign(td.style, {
+          fontFamily: fontStack(st.font), fontSize: `${st.size ?? 11}pt`, fontWeight: st.bold ? '700' : '', fontStyle: st.italic ? 'italic' : '',
+          textDecoration: [st.underline && 'underline', st.strike && 'line-through'].filter(Boolean).join(' '), color: f.color ?? st.color ?? '',
+          background: st.fill ?? '', textAlign: st.h ?? (f.numeric ? 'right' : typeof cell.v === 'boolean' ? 'center' : 'left'),
+          verticalAlign: st.v === 'middle' ? 'middle' : st.v === 'top' ? 'top' : 'bottom', whiteSpace: st.wrap ? 'pre-wrap' : 'pre',
+          paddingLeft: st.indent ? `${3 + st.indent * 9}px` : '', borderTop: b(st.bt), borderBottom: b(st.bb), borderLeft: b(st.bl), borderRight: b(st.br),
+        });
+      }
+      tr.append(td);
+    }
+    table.append(tr);
+  }
+  return table;
+}
+
+// ---------- Presse-papiers ----------
+interface Clip { cells: { dr: number; dc: number; cell?: Cell; srcR: number; srcC: number }[]; text: string; cut: boolean; range: Range; sheet: Sheet; rows: number; cols: number }
+let clip: Clip | null = null;
+function copySelection(cut = false): string {
+  const d = cur.doc;
+  const g = clampToUsed(norm(d.sel.range));
+  const cells: Clip['cells'] = [];
+  const rows: string[] = [];
+  for (let r = g.r1; r <= g.r2; r++) {
+    const line: string[] = [];
+    for (let c = g.c1; c <= g.c2; c++) {
+      const cell = d.sheet.get(r, c);
+      cells.push({ dr: r - g.r1, dc: c - g.c1, cell: cell ? structuredClone(cell) : undefined, srcR: r, srcC: c });
+      const t = cell ? formatValue(cell.v, cell.s?.fmt).text.replace(/[\u00a0\u202f]/g, ' ') : '';
+      line.push(/[\t\n"]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t);
+    }
+    rows.push(line.join('\t'));
+  }
+  const text = rows.join('\n');
+  clip = { cells, text, cut, range: g, sheet: d.sheet, rows: g.r2 - g.r1 + 1, cols: g.c2 - g.c1 + 1 };
+  grid.marquee = g;
+  grid.schedule();
+  return text;
+}
+function pasteClip(mode: 'all' | 'values' | 'formats' = 'all'): void {
+  if (!clip) return;
+  const d = cur.doc, c = clip;
+  const at = { r: d.sel.r, c: d.sel.c };
+  const target = norm(d.sel.range);
+  // Une seule cellule copiée et plusieurs sélectionnées : on la recopie partout (comme Excel).
+  const repeatR = c.rows === 1 && c.cols === 1 ? target.r2 - target.r1 + 1 : 1, repeatC = c.rows === 1 && c.cols === 1 ? target.c2 - target.c1 + 1 : 1;
+  const start = repeatR > 1 || repeatC > 1 ? { r: target.r1, c: target.c1 } : at;
+  const cells: Clip['cells'] = [];
+  for (let i = 0; i < repeatR; i++) for (let j = 0; j < repeatC; j++) for (const p of c.cells) {
+    const dr = p.dr + i, dc = p.dc + j;
+    // Couper-coller : les références ne bougent pas.
+    cells.push({ ...p, dr, dc, srcR: c.cut ? start.r + dr : p.srcR, srcC: c.cut ? start.c + dc : p.srcC });
+  }
+  d.change(c.cut ? 'Déplacer' : 'Coller', () => {
+    if (c.cut) {
+      const prev = d.active;
+      const si = d.wb.sheets.indexOf(c.sheet);
+      if (si >= 0) { d.active = si; d.clear(c.range, 'all'); d.active = prev; }
+    }
+    d.paste(cells, start, mode);
+    d.sel = { r: start.r, c: start.c, range: { r1: start.r, c1: start.c, r2: start.r + c.rows * repeatR - 1, c2: start.c + c.cols * repeatC - 1 } };
+  });
+  if (c.cut) { clip = null; grid.marquee = null; }
+  grid.refresh();
+  updateUI();
+}
+function pasteText(text: string): void {
+  const d = cur.doc;
+  const rows = parseTsv(text.replace(/\r\n?/g, '\n').replace(/\n$/, ''));
+  const at = { r: d.sel.r, c: d.sel.c };
+  d.change('Coller', () => {
+    rows.forEach((line, i) => line.forEach((v, j) => { try { d.input(at.r + i, at.c + j, v); } catch { d.input(at.r + i, at.c + j, "'" + v); } }));
+    d.sel = { ...at, range: { r1: at.r, c1: at.c, r2: at.r + rows.length - 1, c2: at.c + Math.max(...rows.map((r) => r.length)) - 1 } };
+  });
+  grid.marquee = null;
+  grid.refresh();
+  updateUI();
+}
+function parseTsv(t: string): string[][] {
+  const out: string[][] = [[]];
+  let f = '', q = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (q) { if (ch === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += ch; continue; }
+    if (ch === '"' && f === '') q = true;
+    else if (ch === '\t') { out[out.length - 1].push(f); f = ''; }
+    else if (ch === '\n') { out[out.length - 1].push(f); f = ''; out.push([]); }
+    else f += ch;
+  }
+  out[out.length - 1].push(f);
+  return out;
+}
+const gridHasFocus = () => document.activeElement === grid.el;
+document.addEventListener('copy', (e) => { if (!gridHasFocus()) return; e.preventDefault(); const t = copySelection(false); e.clipboardData?.setData('text/plain', t); e.clipboardData?.setData('text/html', sheetTable(cur.doc.sheet, clip!.range, false).outerHTML); });
+document.addEventListener('cut', (e) => { if (!gridHasFocus()) return; e.preventDefault(); const t = copySelection(true); e.clipboardData?.setData('text/plain', t); });
+document.addEventListener('paste', (e) => {
+  if (!gridHasFocus()) return;
+  e.preventDefault();
+  const t = e.clipboardData?.getData('text/plain') ?? '';
+  if (clip && (t === clip.text || !t)) pasteClip(); else if (t) pasteText(t);
+});
+async function ribbonCopy(cut = false): Promise<void> {
+  const t = copySelection(cut);
+  try { await navigator.clipboard.writeText(t); } catch { /* le presse-papiers interne suffit */ }
+  toast(cut ? 'Coupé : choisissez où coller.' : 'Copié.', 1500);
+}
+async function ribbonPaste(mode: 'all' | 'values' | 'formats' = 'all'): Promise<void> {
+  if (mode !== 'all') { if (clip) pasteClip(mode); else toast('Copiez d’abord des cellules dans le Tableur.'); return; }
+  let t = '';
+  try { t = await navigator.clipboard.readText(); } catch { /* autorisation refusée */ }
+  if (clip && (t === clip.text || !t)) pasteClip(); else if (t) pasteText(t); else toast('Le presse-papiers est vide.');
+  grid.el.focus({ preventScroll: true });
+}
+
+// ---------- Reproduire la mise en forme ----------
+let painter: Style | null = null;
+grid.el.addEventListener('pointerup', () => {
+  if (!painter) return;
+  const st = painter;
+  painter = null;
+  grid.el.classList.remove('painting');
+  const g = norm(cur.doc.sel.range);
+  cur.doc.change('Reproduire la mise en forme', () => {
+    for (let r = g.r1; r <= Math.min(g.r2, g.r1 + 5000); r++) for (let c = g.c1; c <= Math.min(g.c2, g.c1 + 500); c++) {
+      const cell = cur.doc.sheet.get(r, c);
+      cur.doc.write(cur.doc.sheet, r, c, { v: cell?.v ?? null, f: cell?.f, s: Object.keys(st).length ? { ...st } : undefined });
+    }
+  });
+  ribbon.update();
+});
+
+// ---------- Commandes ----------
+function undo(): void { if (grid.edit) { grid.cancelEdit(); return; } cur.doc.undo(); grid.refresh(); updateUI(); }
+function redo(): void { if (grid.edit) return; cur.doc.redo(); grid.refresh(); updateUI(); }
+function insertFunction(): void {
+  insertFunctionDialog((en) => {
+    const fr = toFrName(en);
+    const g = norm(cur.doc.sel.range);
+    // Une plage de nombres juste au-dessus est proposée comme argument (comme Excel).
+    const arg = FUNC_HELP[en]?.args[0]?.startsWith('nombre') ? guessRange(cur.doc.sel.r, cur.doc.sel.c) : '';
+    if (grid.edit && grid.formulaInput.value.startsWith('=')) {
+      const t = grid.editor.value;
+      grid.editor.value = t + fr + '(';
+    } else grid.startEdit(`=${fr}(${arg}${arg ? ')' : ''}`, 'edit');
+    void g;
+    grid.editor.dispatchEvent(new Event('input'));
+  });
+}
+/** Plage de nombres contiguë au-dessus (sinon à gauche) de la cellule, pour la somme automatique. */
+function guessRange(r: number, c: number): string {
+  const s = cur.doc.sheet;
+  const num = (rr: number, cc: number) => typeof s.get(rr, cc)?.v === 'number';
+  let r0 = r - 1;
+  while (r0 >= 0 && !num(r0, c) && s.get(r0, c) === undefined && r0 > r - 2) r0--;
+  if (r0 >= 0 && num(r0, c)) { let top = r0; while (top > 0 && num(top - 1, c)) top--; return rangeName({ r1: top, c1: c, r2: r0, c2: c }); }
+  let c0 = c - 1;
+  if (c0 >= 0 && num(r, c0)) { let left = c0; while (left > 0 && num(r, left - 1)) left--; return rangeName({ r1: r, c1: left, r2: r, c2: c0 }); }
+  return '';
+}
+function autoSum(fn: 'SUM' | 'AVERAGE' | 'COUNT' | 'MAX' | 'MIN' = 'SUM'): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const d = cur.doc, g = norm(d.sel.range), fr = toFrName(fn);
+  if (g.r1 === g.r2 && g.c1 === g.c2) {
+    const arg = guessRange(g.r1, g.c1);
+    grid.startEdit(`=${fr}(${arg})`, 'edit');
+    grid.editor.setSelectionRange(fr.length + 2, fr.length + 2 + arg.length);
+    grid.editor.dispatchEvent(new Event('input'));
+    return;
+  }
+  // Plusieurs cellules : un total sous chaque colonne (ou à droite d'une seule ligne).
+  d.change('Somme automatique', () => {
+    if (g.r1 === g.r2) d.input(g.r1, g.c2 + 1, `=${fr}(${rangeName(g)})`);
+    else for (let c = g.c1; c <= g.c2; c++) d.input(g.r2 + 1, c, `=${fr}(${rangeName({ r1: g.r1, c1: c, r2: g.r2, c2: c })})`);
+  });
+}
+function fillDir(dir: 'down' | 'right'): void {
+  const d = cur.doc, g = norm(d.sel.range);
+  if (dir === 'down') {
+    if (g.r1 === g.r2) { if (g.r1 > 0) d.fill({ ...g, r1: g.r1 - 1, r2: g.r1 - 1 }, { ...g, r1: g.r1 - 1 }); }
+    else d.fill({ ...g, r2: g.r1 }, g);
+  } else {
+    if (g.c1 === g.c2) { if (g.c1 > 0) d.fill({ ...g, c1: g.c1 - 1, c2: g.c1 - 1 }, { ...g, c1: g.c1 - 1 }); }
+    else d.fill({ ...g, c2: g.c1 }, g);
+  }
+  d.sel.range = { ...g };
+  grid.schedule();
+}
+const isFullRows = (g: Range) => g.c1 === 0 && g.c2 >= 16_383;
+const isFullCols = (g: Range) => g.r1 === 0 && g.r2 >= 1_048_575;
+function insertLines(axis: 'row' | 'col'): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const g = norm(cur.doc.sel.range);
+  if (axis === 'row') cur.doc.insert('row', g.r1, isFullCols(g) ? 1 : g.r2 - g.r1 + 1);
+  else cur.doc.insert('col', g.c1, isFullRows(g) ? 1 : g.c2 - g.c1 + 1);
+}
+function deleteLines(axis: 'row' | 'col'): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const g = norm(cur.doc.sel.range);
+  if (axis === 'row') cur.doc.remove('row', g.r1, isFullCols(g) ? 1 : Math.min(g.r2, 1_048_575) - g.r1 + 1);
+  else cur.doc.remove('col', g.c1, isFullRows(g) ? 1 : Math.min(g.c2, 16_383) - g.c1 + 1);
+}
+function insertSmart(): void { const g = norm(cur.doc.sel.range); if (isFullCols(g)) insertLines('col'); else if (isFullRows(g)) insertLines('row'); else insertLines('row'); }
+function deleteSmart(): void { const g = norm(cur.doc.sel.range); if (isFullCols(g)) deleteLines('col'); else if (isFullRows(g)) deleteLines('row'); else deleteLines('row'); }
+function stepDecimals(delta: number): void {
+  const cell = cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c);
+  let code = cell?.s?.fmt ?? 'General';
+  if (isDateFormat(code)) return;
+  if (code === 'General') {
+    const v = typeof cell?.v === 'number' ? cell.v : 0;
+    const dec = (String(v).split('.')[1] ?? '').length;
+    code = dec ? '0.' + '0'.repeat(dec) : '0';
+  }
+  const next = code.split(';').map((sec) => sec.replace(/0(\.0*)?(?=[^0]*$|[%\s"E)_]|$)/, (m, d: string | undefined) => {
+    const n = Math.max(0, (d ? d.length - 1 : 0) + delta);
+    return n ? '0.' + '0'.repeat(n) : '0';
+  })).join(';');
+  setStyle({ fmt: next }, delta > 0 ? 'Ajouter une décimale' : 'Réduire les décimales');
+}
+async function askSize(axis: 'row' | 'col'): Promise<void> {
+  const g = norm(cur.doc.sel.range);
+  const s = cur.doc.sheet;
+  const lines: number[] = [];
+  if (axis === 'col') for (let c = g.c1; c <= Math.min(g.c2, g.c1 + 500); c++) lines.push(c); else for (let r = g.r1; r <= Math.min(g.r2, g.r1 + 5000); r++) lines.push(r);
+  const curV = axis === 'col' ? ((s.colWidth(g.c1) - 5) / 7) : s.rowHeight(g.r1) * 0.75;
+  const v = await askText(axis === 'col' ? 'Largeur de colonne' : 'Hauteur de ligne', axis === 'col' ? 'Largeur (en caractères, comme Excel) :' : 'Hauteur (en points) :', curV.toFixed(2).replace('.', ','));
+  if (v === null) return;
+  const n = parseFloat(v.replace(',', '.'));
+  if (!Number.isFinite(n) || n < 0) return;
+  if (axis === 'col') cur.doc.setColWidth(lines, n * 7 + 5); else cur.doc.setRowHeight(lines, n / 0.75);
+}
+function autofitSel(axis: 'row' | 'col'): void {
+  const g = norm(cur.doc.sel.range);
+  const lines: number[] = [];
+  if (axis === 'col') { const u = cur.doc.sheet.used(); for (let c = g.c1; c <= Math.min(g.c2, Math.max(u.cols, g.c1)); c++) lines.push(c); }
+  else { const u = cur.doc.sheet.used(); for (let r = g.r1; r <= Math.min(g.r2, Math.max(u.rows, g.r1)); r++) lines.push(r); }
+  grid.autofit(axis, lines[0], lines);
+}
+function hideLines(axis: 'row' | 'col', hide: boolean): void {
+  const g = norm(cur.doc.sel.range);
+  const lines: number[] = [];
+  if (axis === 'col') for (let c = g.c1; c <= Math.min(g.c2, g.c1 + 500); c++) lines.push(c); else for (let r = g.r1; r <= Math.min(g.r2, g.r1 + 5000); r++) lines.push(r);
+  if (hide) { if (axis === 'col') cur.doc.setColWidth(lines, 0); else cur.doc.setRowHeight(lines, 0); return; }
+  // Afficher : les lignes ou colonnes masquées de la sélection (ou voisines) reprennent leur taille par défaut.
+  const s = cur.doc.sheet;
+  const from = axis === 'col' ? Math.max(0, g.c1 - 1) : Math.max(0, g.r1 - 1), to = (axis === 'col' ? g.c2 : g.r2) + 1;
+  const hidden: number[] = [];
+  for (let i = from; i <= Math.min(to, from + 5000); i++) if ((axis === 'col' ? s.colW.get(i) : s.rowH.get(i)) === 0) hidden.push(i);
+  if (axis === 'col') cur.doc.setColWidth(hidden, 72); else cur.doc.setRowHeight(hidden, 21);
+}
+function freezeAt(kind: 'cell' | 'row' | 'col' | 'none'): void {
+  const s = cur.doc.sheet;
+  if (kind === 'none' || (kind === 'cell' && (s.frozenRows || s.frozenCols))) cur.doc.freeze(0, 0);
+  else if (kind === 'row') cur.doc.freeze(1, 0);
+  else if (kind === 'col') cur.doc.freeze(0, 1);
+  else cur.doc.freeze(cur.doc.sel.r, cur.doc.sel.c);
+  grid.refresh();
+}
+function formatAsTable(): void {
+  const d = cur.doc;
+  const g = clampToUsed(norm(d.sel.range));
+  if (g.r1 === g.r2) { toast('Sélectionnez d’abord le tableau, avec sa ligne de titres.'); return; }
+  const line = { style: 'thin' as const, color: '#9BC2B5' };
+  d.change('Mettre sous forme de tableau', () => {
+    for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
+      const cell = d.sheet.get(r, c);
+      const base: Style = { ...(cell?.s ?? {}), bt: line, bb: line, bl: line, br: line };
+      if (r === g.r1) Object.assign(base, { bold: true, color: '#FFFFFF', fill: '#0F9D7A' });
+      else base.fill = (r - g.r1) % 2 === 0 ? '#E2F3EE' : undefined;
+      if (!base.fill) delete base.fill;
+      d.write(d.sheet, r, c, { v: cell?.v ?? null, f: cell?.f, s: base });
+    }
+  });
+}
+function removeDuplicates(): void {
+  const g = clampToUsed(norm(cur.doc.sel.range));
+  if (g.r1 === g.r2) { toast('Sélectionnez d’abord les lignes à vérifier.'); return; }
+  const header = typeof cur.doc.sheet.get(g.r1, g.c1)?.v === 'string' && !!cur.doc.sheet.get(g.r1, g.c1)?.s?.bold;
+  const n = cur.doc.removeDuplicates(g, header);
+  toast(n ? `${n} ligne${n > 1 ? 's' : ''} en double supprimée${n > 1 ? 's' : ''}.` : 'Aucune ligne en double.');
+}
+function quickSort(asc: boolean): void {
+  const d = cur.doc;
+  let g = norm(d.sel.range);
+  // Une seule cellule : tout le bloc de données autour est trié.
+  if (g.r1 === g.r2 && g.c1 === g.c2) g = currentRegion(g.r1, g.c1);
+  g = clampToUsed(g);
+  const first = d.sheet.get(g.r1, d.sel.c);
+  const header = !!first?.s?.bold || (typeof first?.v === 'string' && typeof d.sheet.get(g.r1 + 1, d.sel.c)?.v === 'number');
+  d.sort(g, d.sel.c, asc, header);
+}
+function currentRegion(r: number, c: number): Range {
+  const s = cur.doc.sheet;
+  const filled = (rr: number, cc: number) => { const x = s.get(rr, cc); return !!x && (x.v !== null || x.f !== undefined); };
+  let g = { r1: r, c1: c, r2: r, c2: c };
+  for (let grow = true; grow;) {
+    grow = false;
+    const row = (rr: number) => { for (let cc = Math.max(0, g.c1 - 1); cc <= g.c2 + 1; cc++) if (filled(rr, cc)) return true; return false; };
+    const col = (cc: number) => { for (let rr = Math.max(0, g.r1 - 1); rr <= g.r2 + 1; rr++) if (filled(rr, cc)) return true; return false; };
+    if (g.r1 > 0 && row(g.r1 - 1)) { g.r1--; grow = true; }
+    if (row(g.r2 + 1)) { g.r2++; grow = true; }
+    if (g.c1 > 0 && col(g.c1 - 1)) { g.c1--; grow = true; }
+    if (col(g.c2 + 1)) { g.c2++; grow = true; }
+    if (g.r2 - g.r1 > 100000) break;
+  }
+  return g;
+}
+function goTo(sheet: number, r: number, c: number): void { setSheet(sheet); grid.select(r, c); }
+function find(replace = false): void { if (grid.edit && !grid.commitEdit()) return; findDialog(cur.doc, goTo, replace); }
+function toggleFormulas(): void { showFormulas = !showFormulas; grid.schedule(); ribbon.update(); }
+function insertNow(kind: 'date' | 'time'): void {
+  if (grid.edit) {
+    const t = kind === 'date' ? formatValue(todaySerial(), 'dd/mm/yyyy').text : formatValue(nowSerial() % 1, 'hh:mm').text;
+    grid.editor.setRangeText(t, grid.editor.selectionStart, grid.editor.selectionEnd, 'end');
+    grid.editor.dispatchEvent(new Event('input'));
+    return;
+  }
+  const d = cur.doc;
+  d.input(d.sel.r, d.sel.c, kind === 'date' ? formatValue(todaySerial(), 'dd/mm/yyyy').text : formatValue(nowSerial() % 1, 'hh:mm').text);
+}
+const toggleRibbon = () => { shell.root.classList.toggle('ribbon-min'); ribbon.update(); };
+
+function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row'): void {
+  const anchor = h('div', { style: `position:fixed;left:${x}px;top:${y}px;width:0;height:0` });
+  document.body.append(anchor);
+  const lines = area === 'col' ? 'colonnes' : 'lignes';
+  openMenu(anchor, [
+    { label: 'Couper', action: () => void ribbonCopy(true) },
+    { label: 'Copier', action: () => void ribbonCopy(false) },
+    { label: 'Coller', action: () => void ribbonPaste() },
+    ...(clip ? [{ label: 'Coller les valeurs', action: () => pasteClip('values') }, { label: 'Coller la mise en forme', action: () => pasteClip('formats') }] : []),
+    ...(area === 'cell' ? [
+      { label: 'Insérer des lignes', action: () => insertLines('row') }, { label: 'Insérer des colonnes', action: () => insertLines('col') },
+      { label: 'Supprimer les lignes', action: () => deleteLines('row') }, { label: 'Supprimer les colonnes', action: () => deleteLines('col') },
+    ] : [
+      { label: `Insérer des ${lines}`, action: () => insertLines(area) }, { label: `Supprimer les ${lines}`, action: () => deleteLines(area) },
+      { label: area === 'col' ? 'Largeur de colonne…' : 'Hauteur de ligne…', action: () => void askSize(area) },
+      { label: 'Masquer', action: () => hideLines(area, true) }, { label: 'Afficher', action: () => hideLines(area, false) },
+    ]),
+    { label: 'Effacer le contenu', action: () => cur.doc.clear(cur.doc.sel.range) },
+    { label: 'Trier de A à Z', action: () => quickSort(true) },
+    { label: 'Format de cellule…', action: () => formatCellsDialog(cur.doc) },
+  ]);
+  setTimeout(() => anchor.remove(), 0);
+}
+
+// ---------- Ruban ----------
+const FONTS = ['Calibri', 'Arial', 'Cambria', 'Times New Roman', 'Courier New', 'Verdana'];
+const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
+const NUMBER_FORMATS: [string, string][] = [
+  ['General', 'Standard'], ['#,##0.00', 'Nombre'], [EURO, 'Monétaire'], ['#,##0.00 "€";-#,##0.00 "€";"- €"', 'Comptabilité'],
+  ['dd/mm/yyyy', 'Date courte'], ['dddd d mmmm yyyy', 'Date longue'], ['hh:mm:ss', 'Heure'], ['0.00%', 'Pourcentage'],
+  ['# ?/?', 'Fraction'], ['0.00E+00', 'Scientifique'], ['@', 'Texte'],
+];
+const enabled = () => !grid.edit;
+const funcMenu = (cat: string): { label: string; action: () => void }[] =>
+  Object.entries(FUNC_HELP).filter(([, f]) => f.cat === cat).map(([en]) => ({ label: toFrName(en), action: () => pickFunction(en) }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+function pickFunction(en: string): void {
+  const fr = toFrName(en);
+  if (grid.edit) { grid.editor.setRangeText(fr + '(', grid.editor.selectionStart, grid.editor.selectionEnd, 'end'); grid.editor.dispatchEvent(new Event('input')); return; }
+  const arg = FUNC_HELP[en]?.args[0]?.startsWith('nombre') ? guessRange(cur.doc.sel.r, cur.doc.sel.c) : '';
+  grid.startEdit(`=${fr}(${arg}`, 'edit');
+  grid.editor.dispatchEvent(new Event('input'));
+}
+
+const tabs: RibbonTab[] = [
+  { id: 'home', label: 'Accueil', groups: [
+    { label: 'Presse-papiers', controls: [
+      { type: 'button', label: 'Coller', icon: I.ClipboardPaste, size: 'large', shortcut: 'Ctrl+V', action: () => void ribbonPaste() },
+      { type: 'button', label: 'Couper', icon: I.Scissors, shortcut: 'Ctrl+X', action: () => void ribbonCopy(true) },
+      { type: 'button', label: 'Copier', icon: I.Copy, shortcut: 'Ctrl+C', action: () => void ribbonCopy(false) },
+      { type: 'menu', label: 'Collage spécial', icon: I.ClipboardList, size: 'small', items: [
+        { label: 'Coller les valeurs', action: () => void ribbonPaste('values') }, { label: 'Coller la mise en forme', action: () => void ribbonPaste('formats') }] },
+      { type: 'button', label: 'Reproduire la mise en forme', icon: I.Paintbrush, isActive: () => !!painter,
+        action: () => { painter = painter ? null : { ...activeStyle() }; grid.el.classList.toggle('painting', !!painter); ribbon.update(); grid.el.focus(); } },
+    ] },
+    { label: 'Police', controls: [
+      { type: 'select', label: 'Police', width: 130, options: FONTS.map((f) => ({ value: f, label: f })), getValue: () => activeStyle().font ?? 'Calibri',
+        onChange: (v) => setStyle({ font: v === 'Calibri' ? undefined : v }) },
+      { type: 'select', label: 'Taille', width: 60, options: SIZES.map((s) => ({ value: String(s), label: String(s) })), getValue: () => String(activeStyle().size ?? 11),
+        onChange: (v) => setStyle({ size: +v === 11 ? undefined : +v }) },
+      { type: 'break' },
+      { type: 'button', label: 'Gras', icon: I.Bold, shortcut: 'Ctrl+B', isActive: () => !!activeStyle().bold, action: () => toggle('bold') },
+      { type: 'button', label: 'Italique', icon: I.Italic, shortcut: 'Ctrl+I', isActive: () => !!activeStyle().italic, action: () => toggle('italic') },
+      { type: 'button', label: 'Souligné', icon: I.Underline, shortcut: 'Ctrl+U', isActive: () => !!activeStyle().underline, action: () => toggle('underline') },
+      { type: 'button', label: 'Barré', icon: I.Strikethrough, isActive: () => !!activeStyle().strike, action: () => toggle('strike') },
+      { type: 'menu', label: 'Bordures', icon: I.Grid2x2, size: 'small', items: [
+        { label: 'Bordure inférieure', action: () => cur.doc.borders(cur.doc.sel.range, 'bottom') },
+        { label: 'Bordure supérieure', action: () => cur.doc.borders(cur.doc.sel.range, 'top') },
+        { label: 'Bordure gauche', action: () => cur.doc.borders(cur.doc.sel.range, 'left') },
+        { label: 'Bordure droite', action: () => cur.doc.borders(cur.doc.sel.range, 'right') },
+        { label: 'Toutes les bordures', action: () => cur.doc.borders(clampToUsed(norm(cur.doc.sel.range)), 'all') },
+        { label: 'Bordures extérieures', action: () => cur.doc.borders(cur.doc.sel.range, 'outer') },
+        { label: 'Bordure épaisse en encadré', action: () => cur.doc.borders(cur.doc.sel.range, 'thickOuter') },
+        { label: 'Aucune bordure', action: () => cur.doc.borders(cur.doc.sel.range, 'none') },
+      ] },
+      { type: 'color', label: 'Couleur de remplissage', icon: I.PaintBucket, getValue: () => activeStyle().fill ?? '#FFFF00',
+        onChange: (v) => setStyle({ fill: v && v !== 'transparent' ? v.toUpperCase() : undefined }) },
+      { type: 'color', label: 'Couleur de police', icon: I.Baseline, getValue: () => activeStyle().color ?? '#C00000',
+        onChange: (v) => setStyle({ color: v && v.toUpperCase() !== '#000000' ? v.toUpperCase() : undefined }) },
+    ] },
+    { label: 'Alignement', controls: [
+      { type: 'button', label: 'Aligner en haut', icon: I.AlignVerticalJustifyStart, isActive: () => activeStyle().v === 'top', action: () => setStyle({ v: 'top' }) },
+      { type: 'button', label: 'Centrer verticalement', icon: I.AlignVerticalJustifyCenter, isActive: () => activeStyle().v === 'middle', action: () => setStyle({ v: 'middle' }) },
+      { type: 'button', label: 'Aligner en bas', icon: I.AlignVerticalJustifyEnd, isActive: () => !activeStyle().v || activeStyle().v === 'bottom', action: () => setStyle({ v: undefined }) },
+      { type: 'button', label: 'Renvoyer à la ligne automatiquement', icon: I.WrapText, isActive: () => !!activeStyle().wrap, action: () => toggle('wrap') },
+      { type: 'break' },
+      { type: 'button', label: 'Aligner à gauche', icon: I.AlignLeft, isActive: () => activeStyle().h === 'left', action: () => setStyle((s) => ({ h: s.h === 'left' ? undefined : 'left' })) },
+      { type: 'button', label: 'Centrer', icon: I.AlignCenter, isActive: () => activeStyle().h === 'center', action: () => setStyle((s) => ({ h: s.h === 'center' ? undefined : 'center' })) },
+      { type: 'button', label: 'Aligner à droite', icon: I.AlignRight, isActive: () => activeStyle().h === 'right', action: () => setStyle((s) => ({ h: s.h === 'right' ? undefined : 'right' })) },
+      { type: 'button', label: 'Diminuer le retrait', icon: I.IndentDecrease, action: () => setStyle((s) => ({ indent: Math.max(0, (s.indent ?? 0) - 1) || undefined })) },
+      { type: 'button', label: 'Augmenter le retrait', icon: I.IndentIncrease, action: () => setStyle((s) => ({ indent: Math.min(15, (s.indent ?? 0) + 1) })) },
+      { type: 'menu', label: 'Fusionner', icon: I.TableCellsMerge, size: 'small', items: [
+        { label: 'Fusionner et centrer', action: () => cur.doc.merge(cur.doc.sel.range, true) },
+        { label: 'Fusionner', action: () => cur.doc.merge(cur.doc.sel.range, false) },
+        { label: 'Annuler la fusion', action: () => cur.doc.unmerge(cur.doc.sel.range) },
+      ] },
+    ] },
+    { label: 'Nombre', controls: [
+      { type: 'select', label: 'Format de nombre', width: 120, options: [...NUMBER_FORMATS.map(([v, l]) => ({ value: v, label: l })), { value: '*', label: 'Autres formats…' }],
+        getValue: () => { const f = activeStyle().fmt ?? 'General'; return NUMBER_FORMATS.some(([v]) => v === f) ? f : '*'; },
+        onChange: (v) => { if (v === '*') formatCellsDialog(cur.doc); else setStyle({ fmt: v === 'General' ? undefined : v }, 'Format de nombre'); } },
+      { type: 'break' },
+      { type: 'button', label: 'Format monétaire (€)', icon: I.Euro, shortcut: 'Ctrl+Maj+$', action: () => setStyle({ fmt: EURO }, 'Format monétaire') },
+      { type: 'button', label: 'Pourcentage', icon: I.Percent, shortcut: 'Ctrl+Maj+%', action: () => setStyle({ fmt: '0%' }, 'Pourcentage') },
+      { type: 'button', label: 'Séparateur de milliers', icon: I.Hash, action: () => setStyle({ fmt: '#,##0.00' }, 'Séparateur de milliers') },
+      { type: 'button', label: 'Ajouter une décimale', icon: I.ArrowRightToLine, action: () => stepDecimals(1) },
+      { type: 'button', label: 'Réduire les décimales', icon: I.ArrowLeftToLine, action: () => stepDecimals(-1) },
+    ] },
+    { label: 'Cellules', controls: [
+      { type: 'menu', label: 'Insérer', icon: I.Rows3, items: [
+        { label: 'Insérer des lignes', action: () => insertLines('row') }, { label: 'Insérer des colonnes', action: () => insertLines('col') },
+        { label: 'Insérer une feuille', action: () => addSheet(cur.doc.active + 1) }] },
+      { type: 'menu', label: 'Supprimer', icon: I.Trash2, items: [
+        { label: 'Supprimer les lignes', action: () => deleteLines('row') }, { label: 'Supprimer les colonnes', action: () => deleteLines('col') },
+        { label: 'Supprimer la feuille', action: () => deleteSheet(cur.doc.active) }] },
+      { type: 'menu', label: 'Format', icon: I.Columns3, items: [
+        { label: 'Hauteur de ligne…', action: () => void askSize('row') }, { label: 'Ajuster la hauteur de ligne', action: () => autofitSel('row') },
+        { label: 'Largeur de colonne…', action: () => void askSize('col') }, { label: 'Ajuster la largeur de colonne', action: () => autofitSel('col') },
+        { label: 'Masquer les lignes', action: () => hideLines('row', true) }, { label: 'Masquer les colonnes', action: () => hideLines('col', true) },
+        { label: 'Afficher les lignes', action: () => hideLines('row', false) }, { label: 'Afficher les colonnes', action: () => hideLines('col', false) },
+        { label: 'Renommer la feuille', action: () => void renameSheet(cur.doc.active) },
+        { label: 'Format de cellule…', action: () => formatCellsDialog(cur.doc) }] },
+    ] },
+    { label: 'Édition', controls: [
+      { type: 'menu', label: 'Somme', icon: I.Sigma, items: [
+        { label: 'Somme', action: () => autoSum('SUM') }, { label: 'Moyenne', action: () => autoSum('AVERAGE') }, { label: 'Nb', action: () => autoSum('COUNT') },
+        { label: 'Max', action: () => autoSum('MAX') }, { label: 'Min', action: () => autoSum('MIN') }, { label: 'Autres fonctions…', action: insertFunction }] },
+      { type: 'menu', label: 'Recopier', icon: I.ArrowDownToLine, items: [
+        { label: 'Vers le bas (Ctrl+D)', action: () => fillDir('down') }, { label: 'Vers la droite (Ctrl+R)', action: () => fillDir('right') }] },
+      { type: 'menu', label: 'Effacer', icon: I.Eraser, items: [
+        { label: 'Effacer tout', action: () => cur.doc.clear(cur.doc.sel.range, 'all') }, { label: 'Effacer les formats', action: () => cur.doc.clear(cur.doc.sel.range, 'formats') },
+        { label: 'Effacer le contenu', action: () => cur.doc.clear(cur.doc.sel.range, 'contents') }] },
+      { type: 'menu', label: 'Trier', icon: I.ArrowDownAZ, items: [
+        { label: 'Trier de A à Z', action: () => quickSort(true) }, { label: 'Trier de Z à A', action: () => quickSort(false) },
+        { label: 'Tri personnalisé…', action: () => { const g = norm(cur.doc.sel.range); sortDialog(cur.doc, g.r1 === g.r2 && g.c1 === g.c2 ? currentRegion(g.r1, g.c1) : clampToUsed(g)); } }] },
+      { type: 'menu', label: 'Rechercher', icon: I.Search, items: [
+        { label: 'Rechercher… (Ctrl+F)', action: () => find(false) }, { label: 'Remplacer… (Ctrl+H)', action: () => find(true) },
+        { label: 'Atteindre…', action: () => { nameBox.focus(); nameBox.select(); } }] },
+    ] },
+  ] },
+  { id: 'insert', label: 'Insertion', groups: [
+    { label: 'Tableaux', controls: [
+      { type: 'button', label: 'Mettre sous forme de tableau', icon: I.Table, size: 'large', action: formatAsTable },
+    ] },
+    { label: 'Fonctions', controls: [
+      { type: 'button', label: 'Insérer une fonction', icon: I.SquareFunction, size: 'large', action: insertFunction },
+      { type: 'button', label: 'Somme automatique', icon: I.Sigma, size: 'large', shortcut: 'Alt+=', action: () => autoSum('SUM') },
+    ] },
+    { label: 'Date et heure', controls: [
+      { type: 'button', label: 'Date du jour', icon: I.CalendarDays, shortcut: 'Ctrl+;', action: () => insertNow('date') },
+      { type: 'button', label: 'Heure actuelle', icon: I.Clock, shortcut: 'Ctrl+:', action: () => insertNow('time') },
+    ] },
+    { label: 'Feuilles', controls: [
+      { type: 'button', label: 'Nouvelle feuille', icon: I.FilePlus, size: 'large', shortcut: 'Maj+F11', action: () => addSheet(cur.doc.active + 1) },
+    ] },
+  ] },
+  { id: 'formulas', label: 'Formules', groups: [
+    { label: 'Bibliothèque de fonctions', controls: [
+      { type: 'button', label: 'Insérer une fonction', icon: I.SquareFunction, size: 'large', action: insertFunction },
+      { type: 'menu', label: 'Somme automatique', icon: I.Sigma, size: 'large', items: [
+        { label: 'Somme', action: () => autoSum('SUM') }, { label: 'Moyenne', action: () => autoSum('AVERAGE') }, { label: 'Nb', action: () => autoSum('COUNT') },
+        { label: 'Max', action: () => autoSum('MAX') }, { label: 'Min', action: () => autoSum('MIN') }] },
+      { type: 'menu', label: 'Finances', icon: I.Landmark, size: 'large', items: funcMenu('Finances') },
+      { type: 'menu', label: 'Logique', icon: I.GitBranch, size: 'large', items: funcMenu('Logique') },
+      { type: 'menu', label: 'Texte', icon: I.Type, size: 'large', items: funcMenu('Texte') },
+      { type: 'menu', label: 'Date et heure', icon: I.CalendarClock, size: 'large', items: funcMenu('Date et heure') },
+      { type: 'menu', label: 'Recherche', icon: I.TextSearch, size: 'large', items: funcMenu('Recherche') },
+      { type: 'menu', label: 'Maths', icon: I.Calculator, size: 'large', items: [...funcMenu('Mathématiques'), ...funcMenu('Statistiques')] },
+    ] },
+    { label: 'Vérification', controls: [
+      { type: 'button', label: 'Afficher les formules', icon: I.Code, size: 'large', shortcut: 'Ctrl+`', isActive: () => showFormulas, action: toggleFormulas },
+      { type: 'button', label: 'Calculer maintenant', icon: I.RefreshCw, size: 'large', shortcut: 'F9', action: () => { cur.doc.engine.recalc(); grid.schedule(); updateUI(); } },
+    ] },
+  ] },
+  { id: 'data', label: 'Données', groups: [
+    { label: 'Trier', controls: [
+      { type: 'button', label: 'Trier de A à Z', icon: I.ArrowDownAZ, size: 'large', action: () => quickSort(true) },
+      { type: 'button', label: 'Trier de Z à A', icon: I.ArrowDownZA, size: 'large', action: () => quickSort(false) },
+      { type: 'button', label: 'Trier…', icon: I.ListFilter, size: 'large', action: () => { const g = norm(cur.doc.sel.range); sortDialog(cur.doc, g.r1 === g.r2 && g.c1 === g.c2 ? currentRegion(g.r1, g.c1) : clampToUsed(g)); } },
+    ] },
+    { label: 'Outils de données', controls: [
+      { type: 'button', label: 'Supprimer les doublons', icon: I.CopyMinus, size: 'large', action: removeDuplicates },
+      { type: 'button', label: 'Importer un CSV', icon: I.FileInput, size: 'large', action: () => void open() },
+    ] },
+  ] },
+  { id: 'view', label: 'Affichage', groups: [
+    { label: 'Fenêtre', controls: [
+      { type: 'menu', label: 'Figer les volets', icon: I.PanelTopDashed, size: 'large', items: [
+        { label: 'Figer les volets (au-dessus et à gauche de la cellule)', action: () => freezeAt('cell') },
+        { label: 'Figer la ligne supérieure', action: () => freezeAt('row') },
+        { label: 'Figer la première colonne', action: () => freezeAt('col') },
+        { label: 'Libérer les volets', action: () => freezeAt('none') }] },
+    ] },
+    { label: 'Afficher', controls: [
+      { type: 'button', label: 'Quadrillage', icon: I.Grid3x3, size: 'large', isActive: () => cur.doc.sheet.gridlines, action: () => cur.doc.setGridlines(!cur.doc.sheet.gridlines) },
+      { type: 'button', label: 'Formules', icon: I.Code, size: 'large', isActive: () => showFormulas, action: toggleFormulas },
+      { type: 'button', label: 'Réduire le ruban', icon: I.ChevronsUp, size: 'large', shortcut: 'Ctrl+F1', action: toggleRibbon },
+    ] },
+    { label: 'Zoom', controls: [
+      { type: 'button', label: 'Zoom avant', icon: I.ZoomIn, size: 'large', action: () => setZoom(grid.zoom + 0.1) },
+      { type: 'button', label: 'Zoom arrière', icon: I.ZoomOut, size: 'large', action: () => setZoom(grid.zoom - 0.1) },
+      { type: 'button', label: '100 %', icon: I.Scan, size: 'large', action: () => setZoom(1) },
+    ] },
+  ] },
+];
+for (const t of tabs) for (const g of t.groups) for (const c of g.controls) if (c.type === 'button' && !c.isEnabled) c.isEnabled = enabled;
+const ribbon = new Ribbon({ tabs, onFile: () => backstage() });
+shell.ribbonSlot.append(ribbon.el);
+shell.workspace.classList.add('ta-workspace');
+shell.workspace.append(fbar, grid.el, sheetBar);
+ribbon.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.ribbon-tab')) shell.root.classList.remove('ribbon-min'); });
+
+// ---------- Zone Nom ----------
+nameBox.addEventListener('focus', () => nameBox.select());
+nameBox.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { nameBox.value = grid.selectionName(); grid.el.focus(); return; }
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const t = nameBox.value.trim();
+  const m = /^(?:'?(.+?)'?!)?([A-Za-z]{1,3}\d+)(?::([A-Za-z]{1,3}\d+))?$/.exec(t);
+  if (m) {
+    if (m[1]) { const i = cur.doc.wb.sheets.findIndex((s) => s.name.toLowerCase() === m[1].toLowerCase()); if (i >= 0) setSheet(i); }
+    const a = parseCellName(m[2])!, b = m[3] ? parseCellName(m[3])! : a;
+    grid.el.focus();
+    grid.select(a.r, a.c);
+    if (m[3]) grid.selectRange({ r1: a.r, c1: a.c, r2: b.r, c2: b.c }, a);
+    return;
+  }
+  const si = cur.doc.wb.sheets.findIndex((s) => s.name.toLowerCase() === t.toLowerCase());
+  if (si >= 0) { setSheet(si); grid.el.focus(); return; }
+  toast('Référence non valide. Exemples : B12, A1:D20, Feuil2!C3.');
+});
+nameBox.addEventListener('blur', () => { nameBox.value = grid.selectionName(); });
+
+// ---------- Raccourcis clavier ----------
+document.addEventListener('keydown', (e) => {
+  if (document.querySelector('.ui-overlay, .backstage')) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const k = e.key.toLowerCase();
+  const inGrid = document.activeElement === grid.el;
+  const editing = !!grid.edit;
+  const run = (fn: () => void) => { e.preventDefault(); fn(); };
+  if (e.key === 'F1' && !mod) return run(shortcutsDialog);
+  if (e.key === 'F12') return run(() => void save(true));
+  if (e.key === 'F11' && e.shiftKey) return run(() => addSheet(cur.doc.active + 1));
+  if (e.key === 'F9') return run(() => { cur.doc.engine.recalc(); grid.schedule(); });
+  if (e.altKey && (e.key === '=' || e.code === 'Equal') && !mod) return run(() => autoSum('SUM'));
+  if (e.altKey && k === 'q') return run(() => cmdSearch.focus());
+  if (!mod) return;
+  if (e.key === 'F1') return run(toggleRibbon);
+  switch (k) {
+    case 's': return run(() => void save());
+    case 'o': return run(() => void open());
+    case 'n': return run(() => newDoc());
+    case 'p': return run(printDialog);
+    case 'w': return run(() => void closeDoc());
+    case 'f': return run(() => find(false));
+    case 'h': return run(() => find(true));
+    case 'pagedown': return run(() => setSheet(cur.doc.active + 1));
+    case 'pageup': return run(() => setSheet(cur.doc.active - 1));
+    case 'tab': return run(() => { const i = docs.indexOf(cur); activate(docs[(i + (e.shiftKey ? -1 : 1) + docs.length) % docs.length]); });
+  }
+  if (editing || (!inGrid && document.activeElement !== document.body)) return;
+  switch (k) {
+    case 'z': return run(e.shiftKey ? redo : undo);
+    case 'y': return run(redo);
+    case 'b': case 'g': return run(() => toggle('bold'));
+    case 'i': return run(() => toggle('italic'));
+    case 'u': return run(() => toggle('underline'));
+    case '5': if (!e.shiftKey) return run(() => toggle('strike')); break;
+    case '1': case '&': return run(() => formatCellsDialog(cur.doc));
+    case 'd': return run(() => fillDir('down'));
+    case 'r': return run(() => fillDir('right'));
+    case ';': return run(() => insertNow('date'));
+    case ':': case '.': return run(() => insertNow('time'));
+    case '`': case '"': return run(toggleFormulas);
+    case '+': case '=': return run(insertSmart);
+    case '-': case '6': if (k === '-' || e.shiftKey) return run(deleteSmart); break;
+    case '%': return run(() => setStyle({ fmt: '0%' }));
+    case '$': case '4': if (e.shiftKey) return run(() => setStyle({ fmt: EURO })); break;
+  }
+  if (e.shiftKey && e.code === 'Digit5') return run(() => setStyle({ fmt: '0%' }));
+});
+
+// ---------- Brouillons ----------
+let draftTimer: number | undefined;
+let leaving = false;
+function scheduleDraft(): void { clearTimeout(draftTimer); draftTimer = window.setTimeout(() => void writeDraft(), 1500); }
+function writeDraft(): Promise<void> {
+  clearTimeout(draftTimer);
+  const list = docs.filter((d) => d.dirty).map((d) => ({ name: d.name, format: d.format, active: d.doc.active, data: toData(d.doc.wb) }));
+  return list.length ? store.set('tableur.drafts', list) : store.remove('tableur.drafts');
+}
+window.addEventListener('beforeunload', (e) => { if (!leaving && docs.some((d) => d.dirty)) e.preventDefault(); });
+
+// ---------- Backstage ----------
+function openPanel(close: () => void): HTMLElement {
+  const list = h('div', { class: 'bs-list lib-list' });
+  const wrap = h('div', { class: 'bs-open' },
+    h('div', { class: 'bs-list' }, h('button', { onclick: () => { close(); void open(); } }, icon(I.FolderOpen, 22),
+      h('div', {}, 'Parcourir…', h('small', {}, isIOS() ? 'App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés' : 'Excel (.xlsx), OpenDocument (.ods), CSV')))),
+    list);
+  const fill = async () => {
+    const entries = await listLibrary();
+    list.replaceChildren(h('h3', { class: 'bs-h' }, 'Sur cet appareil'),
+      ...(entries.length ? entries.map((en) => h('div', { class: 'lib-row' },
+        h('button', { class: 'lib-open', onclick: async () => {
+          const data = await readLibrary(en.id);
+          close();
+          if (data) await openData(en.name, data, undefined, en.id); else toast('Ce classeur n’est plus disponible.');
+        } }, icon(I.Sheet, 22), h('div', {}, en.name, h('small', {}, `${formatDate(en.date)} · ${formatSize(en.size)}`))),
+        h('button', { class: 'lib-del', title: `Retirer « ${en.name} » de cet appareil`, 'aria-label': `Retirer ${en.name}`,
+          onclick: () => openDialog('Retirer de cet appareil', h('p', {}, `« ${en.name} » sera retiré de la liste et effacé de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.`), [
+            { label: 'Annuler' }, { label: 'Retirer', primary: true, action: () => { removeLibrary(en.id).then(fill); } },
+          ]) }, icon(I.Trash2, 18))))
+        : [h('p', { class: 'bs-empty' }, canSaveInPlace()
+          ? 'Sur cet ordinateur, vos classeurs sont enregistrés directement dans vos dossiers.'
+          : 'Les classeurs que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.')]));
+  };
+  void fill();
+  return wrap;
+}
+function backstage(): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>
+    h('button', { onclick: () => { close(); fn(); } }, icon(ic, 22), h('div', {}, label, h('small', {}, desc)));
+  const items: BackstageItem[] = [
+    { label: 'Nouveau', icon: I.FilePlus, panel: () => h('div', { class: 'bs-list' }, ...TEMPLATES.map((t) =>
+      formatBtn(t.name, t.desc, I.Sheet, () => newDoc(t.make(), t.name === 'Classeur vide' ? `Classeur${counter++}` : t.name)))) },
+    { label: 'Ouvrir', icon: I.FolderOpen, panel: openPanel },
+    { label: 'Enregistrer', icon: I.Save, action: () => void save() },
+    { label: 'Enregistrer sous', icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
+      formatBtn('Classeur Excel (.xlsx)', 'Recommandé : Excel, LibreOffice, Google Sheets, Numbers…', I.FileDown, () => void save(true, 'xlsx')),
+      formatBtn('Classeur OpenDocument (.ods)', 'Format libre : LibreOffice, Collabora, OnlyOffice…', I.FileDown, () => void save(true, 'ods')),
+      formatBtn('CSV, séparateur point-virgule (.csv)', 'Feuille active seulement, valeurs sans mise en forme', I.FileText, () => void save(true, 'csv'))) },
+    { label: 'Exporter', icon: I.FileOutput, panel: () => h('div', { class: 'bs-list' },
+      formatBtn('PDF', 'Choisissez « Enregistrer au format PDF » comme imprimante', I.FileType, printDialog)) },
+    { label: 'Imprimer', icon: I.Printer, action: printDialog },
+    { label: 'Fermer', icon: I.X, action: () => void closeDoc() },
+    { label: 'Quitter Tableur', icon: I.Power, action: quit },
+    { label: 'Options', icon: I.Settings, panel: () => h('div', { class: 'bs-list' },
+      ...([['auto', 'Automatique (comme le système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const).map(([v, l]) =>
+        h('button', { class: getTheme() === v ? 'active' : '', onclick: () => { applyTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, `Thème : ${l}`)))) },
+    { label: 'Aide', icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
+      formatBtn('Raccourcis clavier', 'Les mêmes qu’Excel (F1) ; ⌘ à la place de Ctrl sur iPad', I.Keyboard, shortcutsDialog),
+      formatBtn('Insérer une fonction', 'Toutes les fonctions, en français, avec leur explication', I.SquareFunction, insertFunction),
+      formatBtn('Rechercher une commande', 'Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)', I.Search, () => cmdSearch.focus())) },
+    { label: 'À propos', icon: I.Info, panel: () => h('div', { class: 'bs-note' },
+      h('p', {}, 'Tableur 0.1 — fait partie de la suite libre Texte, Tableur et Diapo.'),
+      h('p', {}, 'Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.'),
+      h('p', {}, 'Formules en français, comme dans Excel (SOMME, SI, RECHERCHEV…), avec le point-virgule comme séparateur. Les fichiers gardent les noms anglais, compris par tous les tableurs.'),
+      h('p', {}, 'Composants libres : JSZip, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.')) },
+  ];
+  const close = openBackstage('Tableur', items);
+}
+function quit(): void {
+  void quitApp({
+    appName: 'Tableur',
+    unsaved: () => docs.filter((d) => d.dirty).length,
+    discard: async () => { leaving = true; clearTimeout(draftTimer); await store.remove('tableur.drafts'); },
+    nativeQuit: () => { if (!android?.quit) return false; android.quit(); return true; },
+  });
+}
+
+// ---------- Recherche de commandes ----------
+const cmdSearch = createCommandSearch({
+  commands: () => ribbon.commands(),
+  onFindText: (q) => { find(false); setTimeout(() => { const i = document.querySelector<HTMLInputElement>('.find-dlg input'); if (i) { i.value = q; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); } }, 30); },
+  synonyms: {
+    somme: ['total', 'additionner'], moyenne: ['moyen'], fusionner: ['regrouper', 'cellules'], bordures: ['cadre', 'trait'],
+    'figer les volets': ['bloquer', 'fixer', 'entete', 'titres'], trier: ['ordre', 'classer', 'alphabetique'], doublons: ['double', 'unique'],
+    pourcentage: ['%'], monetaire: ['euro', 'devise', 'argent'], quadrillage: ['grille', 'lignes'], 'renvoyer a la ligne': ['retour', 'texte long'],
+    'largeur de colonne': ['taille'], 'hauteur de ligne': ['taille'], 'insérer une fonction': ['formule', 'calcul'], tableau: ['mise en forme'],
+  },
+});
+shell.searchSlot.append(cmdSearch.el);
+
+// ---------- Plateformes ----------
+setGestureFallback((name, run) => new Promise((resolve) => {
+  let done = false;
+  openDialog('Classeur prêt', h('p', {}, `« ${name} » est prêt. Touchez le bouton, puis choisissez « Enregistrer dans Fichiers ».`), [
+    { label: 'Annuler' },
+    { label: 'Enregistrer dans Fichiers', primary: true, action: () => { done = true; run().then(() => resolve(true), () => resolve(false)); } },
+  ], () => { if (!done) resolve(false); });
+}));
+persistStorage();
+offerInstall('Tableur');
+offerUpdates('Tableur', async () => { await writeDraft(); leaving = true; });
+(window as unknown as { launchQueue?: { setConsumer(fn: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue?.setConsumer(async (p) => {
+  for (const fh of p.files) { const file = await fh.getFile(); await openData(file.name, await file.arrayBuffer(), fh); }
+});
+// Clavier virtuel : la cellule active reste visible.
+window.addEventListener('app-viewport', () => requestAnimationFrame(() => { grid.refresh(); if (grid.edit) grid.scrollToCell(grid.edit.r, grid.edit.c); }));
+
+// ---------- Démarrage ----------
+(async () => {
+  type Draft = { name: string; format: SaveFormat; active: number; data: WorkbookData };
+  const drafts = (await store.get<Draft[]>('tableur.drafts')) ?? [];
+  if (drafts.length) {
+    for (const d of drafts) {
+      const rec = makeDoc(fromData(d.data), d.name, d.format);
+      rec.dirty = true;
+      show(rec, d.active);
+    }
+    toast(drafts.length > 1 ? `${drafts.length} classeurs non enregistrés ont été récupérés.` : 'Votre dernier classeur non enregistré a été récupéré.', 4000);
+  } else { shell.setTitle(cur.name); restoreView(); updateUI(); }
+  grid.el.focus({ preventScroll: true });
+  if (innerWidth < 600) setZoom(0.9);
+})();
+
+// Pour les tests automatisés et le débogage.
+Object.assign(window as object, { __tableur: { grid, docs, get cur() { return cur; }, cellName, colName, quoteSheet, editValue } });

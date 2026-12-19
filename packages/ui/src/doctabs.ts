@@ -1,6 +1,7 @@
 // Onglets de documents, tout en haut de la fenêtre : un onglet par document ouvert.
 // SPDX-License-Identifier: MPL-2.0
-import { h, icon } from '@suite/ui';
+import { h } from './dom';
+import { icon } from './icons';
 import { Plus, X } from 'lucide';
 
 export interface TabInfo { id: number; name: string; dirty: boolean; active: boolean }

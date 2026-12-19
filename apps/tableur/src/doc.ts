@@ -1,0 +1,518 @@
+// Document ouvert : classeur, feuille active, sélection, calcul et historique (Annuler / Rétablir).
+// Toutes les modifications passent par ici, ce qui permet de les annuler.
+// SPDX-License-Identifier: MPL-2.0
+import { Sheet, Workbook, norm, type Cell, type Range, type Style, isEmptyStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
+import { Engine } from './calc';
+import { adjustFormula, fromLocal, renameSheetInFormula, shiftFormula, FormulaError } from './formula';
+import { parseInput, isDateFormat, dateToSerial, serialToParts } from './numfmt';
+
+type CellPatch = { sheet: Sheet; key: number; before?: Cell; after?: Cell };
+interface Step {
+  label: string;
+  cells: CellPatch[];
+  /** Modifications de structure : la feuille entière (ou la liste des feuilles) avant et après. */
+  sheets?: { before: [Sheet, Sheet][]; after: [Sheet, Sheet][] };
+  sheetState?: { sheet: Sheet; before: Sheet; after: Sheet }[];
+  selBefore: Selection; selAfter?: Selection;
+}
+export interface Selection { r: number; c: number; range: Range }
+
+const cloneCell = (c?: Cell): Cell | undefined => (c ? { ...c, s: c.s ? { ...c.s } : undefined } : undefined);
+
+export class SpreadDoc {
+  wb: Workbook;
+  active = 0;
+  sel: Selection = { r: 0, c: 0, range: { r1: 0, c1: 0, r2: 0, c2: 0 } };
+  engine: Engine;
+  private undoStack: Step[] = [];
+  private redoStack: Step[] = [];
+  private tx: Step | null = null;
+  /** Appelé après chaque modification (redessin, barre d'état, document modifié). */
+  onChange: () => void = () => {};
+
+  constructor(wb = new Workbook()) {
+    this.wb = wb;
+    this.engine = new Engine(wb);
+    this.engine.recalc();
+  }
+
+  get sheet(): Sheet { return this.wb.sheets[this.active]; }
+  canUndo(): boolean { return this.undoStack.length > 0; }
+  canRedo(): boolean { return this.redoStack.length > 0; }
+
+  // ---------- Transactions ----------
+  /** Regroupe des modifications en une seule étape d'annulation. */
+  change(label: string, fn: () => void): void {
+    if (this.tx) { fn(); return; }
+    this.tx = { label, cells: [], selBefore: structuredClone(this.sel) };
+    try { fn(); } finally {
+      const step = this.tx;
+      this.tx = null;
+      if (step.cells.length || step.sheets || step.sheetState?.length) {
+        step.selAfter = structuredClone(this.sel);
+        this.undoStack.push(step);
+        if (this.undoStack.length > 200) this.undoStack.shift();
+        this.redoStack = [];
+        this.engine.recalc();
+        this.onChange();
+      }
+    }
+  }
+
+  /** Écrit une cellule (undefined l'efface) en mémorisant l'état précédent. */
+  write(sheet: Sheet, r: number, c: number, cell: Cell | undefined): void {
+    const key = Sheet.key(r, c);
+    const before = sheet.cells.get(key);
+    if (cell && cell.v === null && cell.f === undefined && isEmptyStyle(cell.s)) cell = undefined;
+    if (this.tx && !this.tx.sheets && !this.tx.sheetState?.some((s) => s.sheet === sheet)) {
+      const prev = this.tx.cells.find((p) => p.sheet === sheet && p.key === key);
+      if (prev) prev.after = cloneCell(cell);
+      else this.tx.cells.push({ sheet, key, before: cloneCell(before), after: cloneCell(cell) });
+    }
+    if (cell) sheet.cells.set(key, cell); else sheet.cells.delete(key);
+  }
+
+  /** Modification de structure d'une feuille : elle est mémorisée entièrement. */
+  private structural(sheet: Sheet, fn: () => void): void {
+    if (!this.tx) throw new Error('hors transaction');
+    let entry = this.tx.sheetState?.find((s) => s.sheet === sheet);
+    if (!entry) {
+      entry = { sheet, before: sheet.clone(), after: sheet };
+      // Les cellules déjà modifiées dans cette étape sont remises dans leur état d'origine pour la copie « avant ».
+      for (const p of this.tx.cells.filter((p) => p.sheet === sheet)) {
+        if (p.before) entry.before.cells.set(p.key, cloneCell(p.before)!); else entry.before.cells.delete(p.key);
+      }
+      this.tx.cells = this.tx.cells.filter((p) => p.sheet !== sheet);
+      (this.tx.sheetState ??= []).push(entry);
+    }
+    fn();
+  }
+  /** Modification de la liste des feuilles (ajout, suppression, ordre, noms dans toutes les formules). */
+  private allSheets(fn: () => void): void {
+    if (!this.tx) throw new Error('hors transaction');
+    if (!this.tx.sheets) {
+      // Chaque feuille garde son identité (les autres étapes d'annulation y font référence) ; on mémorise son contenu.
+      const before: [Sheet, Sheet][] = this.wb.sheets.map((s) => [s, s.clone()]);
+      // Restaure l'état d'origine des cellules déjà touchées.
+      for (const p of this.tx.cells) {
+        const e = before.find(([ref]) => ref === p.sheet);
+        if (e) { if (p.before) e[1].cells.set(p.key, cloneCell(p.before)!); else e[1].cells.delete(p.key); }
+      }
+      for (const st of this.tx.sheetState ?? []) { const e = before.find(([ref]) => ref === st.sheet); if (e) e[1] = st.before; }
+      this.tx.sheets = { before, after: [] };
+      this.tx.cells = [];
+      this.tx.sheetState = [];
+    }
+    fn();
+  }
+
+  undo(): void { this.travel(this.undoStack, this.redoStack, 'before'); }
+  redo(): void { this.travel(this.redoStack, this.undoStack, 'after'); }
+  private travel(from: Step[], to: Step[], side: 'before' | 'after'): void {
+    const step = from.pop();
+    if (!step) return;
+    if (step.sheets) {
+      if (side === 'before') step.sheets.after = this.wb.sheets.map((s) => [s, s.clone()]);
+      const target = side === 'before' ? step.sheets.before : step.sheets.after;
+      for (const [ref, data] of target) restoreSheet(ref, data);
+      this.wb.sheets = target.map(([ref]) => ref);
+      this.active = Math.min(this.active, this.wb.sheets.length - 1);
+    } else {
+      for (const st of step.sheetState ?? []) {
+        if (side === 'before') st.after = st.sheet.clone();
+        restoreSheet(st.sheet, side === 'before' ? st.before : st.after, false);
+      }
+      for (const p of step.cells) {
+        const c = cloneCell(side === 'before' ? p.before : p.after);
+        if (c) p.sheet.cells.set(p.key, c); else p.sheet.cells.delete(p.key);
+      }
+    }
+    const sel = side === 'before' ? step.selBefore : step.selAfter ?? step.selBefore;
+    this.sel = structuredClone(sel);
+    to.push(step);
+    this.engine.recalc();
+    this.onChange();
+  }
+
+  // ---------- Saisie ----------
+  /** Saisie d'un texte dans une cellule : nombre, date, formule… Lève FormulaError si la formule est mal formée. */
+  input(r: number, c: number, text: string, sheet = this.sheet): void {
+    const old = sheet.get(r, c);
+    const style = old?.s ? { ...old.s } : undefined;
+    let cell: Cell;
+    if (text.startsWith('=') && text.length > 1) {
+      const f = fromLocal(text.slice(1));
+      cell = { v: null, f, s: style };
+    } else if ((text.startsWith('+') || text.startsWith('-')) && /^[+-][A-Za-z$]/.test(text) && !/^[+-]?\d/.test(text)) {
+      // « +A1+B1 » comme dans les anciens tableurs.
+      cell = { v: null, f: fromLocal(text.slice(1).replace(/^/, text[0] === '-' ? '-' : '')), s: style };
+    } else {
+      // Une cellule au format Texte garde la saisie telle quelle.
+      if (style?.fmt === '@') cell = { v: text === '' ? null : text, s: style };
+      else {
+        const p = parseInput(text);
+        const s2: Style | undefined = p.fmt && (!style?.fmt || style.fmt === 'General' || (isDateFormat(p.fmt) !== isDateFormat(style.fmt)))
+          ? { ...style, fmt: p.fmt } : style;
+        cell = { v: p.v, s: s2 };
+      }
+    }
+    this.change('Saisie', () => this.write(sheet, r, c, cell));
+  }
+
+  /** Applique une saisie à toute une plage (Ctrl+Entrée). */
+  inputRange(range: Range, text: string): void {
+    const g = norm(range);
+    this.change('Saisie', () => {
+      const f0 = text.startsWith('=') && text.length > 1 ? fromLocal(text.slice(1)) : null;
+      for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
+        if (f0) { const old = this.sheet.get(r, c); this.write(this.sheet, r, c, { v: null, f: shiftFormula(f0, r - g.r1, c - g.c1), s: old?.s }); }
+        else this.input(r, c, text);
+      }
+    });
+  }
+
+  clear(range: Range, what: 'all' | 'contents' | 'formats' = 'contents'): void {
+    const g = norm(range);
+    const s = this.sheet;
+    this.change('Effacer', () => {
+      for (const key of [...s.cells.keys()]) {
+        const r = Math.floor(key / 16384), c = key % 16384;
+        if (r < g.r1 || r > g.r2 || c < g.c1 || c > g.c2) continue;
+        const cell = s.cells.get(key)!;
+        if (what === 'all') this.write(s, r, c, undefined);
+        else if (what === 'contents') this.write(s, r, c, cell.s ? { v: null, s: { ...cell.s } } : undefined);
+        else this.write(s, r, c, { v: cell.v, f: cell.f });
+      }
+      if (what !== 'contents') this.structural(s, () => { s.merges = s.merges.filter((m) => m.r2 < g.r1 || m.r1 > g.r2 || m.c2 < g.c1 || m.c1 > g.c2); });
+    });
+  }
+
+  // ---------- Mise en forme ----------
+  /** Applique une modification de style à la plage (les cellules vides reçoivent aussi le style). */
+  style(range: Range, patch: Partial<Style> | ((s: Style) => Partial<Style>), label = 'Mise en forme'): void {
+    const g = norm(range);
+    const s = this.sheet;
+    // Colonnes ou lignes entières : seules les cellules existantes sont touchées (au-delà, cela ferait des millions de cellules).
+    const whole = g.r2 - g.r1 > 5000 || g.c2 - g.c1 > 500;
+    this.change(label, () => {
+      const apply = (r: number, c: number) => {
+        const cell = s.get(r, c);
+        const cur = cell?.s ?? {};
+        const p = typeof patch === 'function' ? patch(cur) : patch;
+        const next: Style = { ...cur, ...p };
+        for (const k of Object.keys(next) as (keyof Style)[]) if (next[k] === undefined) delete next[k];
+        this.write(s, r, c, { v: cell?.v ?? null, f: cell?.f, s: Object.keys(next).length ? next : undefined });
+      };
+      if (whole) for (const key of [...s.cells.keys()]) { const r = Math.floor(key / 16384), c = key % 16384; if (r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2) apply(r, c); }
+      else for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) apply(r, c);
+    });
+  }
+
+  /** Bordures : « all » (toutes), « outer » (contour), « none », ou un côté. */
+  borders(range: Range, kind: 'all' | 'outer' | 'none' | 'bottom' | 'top' | 'left' | 'right' | 'thickOuter', color = '#000000'): void {
+    const g = norm(range);
+    const b = { style: kind === 'thickOuter' ? 'medium' : 'thin', color } as const;
+    this.style(g, () => ({}), 'Bordures');
+    this.change('Bordures', () => {
+      for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
+        const cell = this.sheet.get(r, c);
+        const st: Style = { ...(cell?.s ?? {}) };
+        const top = r === g.r1, bottom = r === g.r2, left = c === g.c1, right = c === g.c2;
+        if (kind === 'none') { delete st.bt; delete st.bb; delete st.bl; delete st.br; }
+        else if (kind === 'all') { st.bt = st.bb = st.bl = st.br = b; }
+        else if (kind === 'outer' || kind === 'thickOuter') { if (top) st.bt = b; if (bottom) st.bb = b; if (left) st.bl = b; if (right) st.br = b; }
+        else if (kind === 'bottom' && bottom) st.bb = b;
+        else if (kind === 'top' && top) st.bt = b;
+        else if (kind === 'left' && left) st.bl = b;
+        else if (kind === 'right' && right) st.br = b;
+        this.write(this.sheet, r, c, { v: cell?.v ?? null, f: cell?.f, s: Object.keys(st).length ? st : undefined });
+      }
+    });
+  }
+
+  merge(range: Range, center = true): void {
+    const g = norm(range);
+    if (g.r1 === g.r2 && g.c1 === g.c2) return;
+    const s = this.sheet;
+    this.change('Fusionner', () => {
+      this.structural(s, () => {
+        s.merges = s.merges.filter((m) => m.r2 < g.r1 || m.r1 > g.r2 || m.c2 < g.c1 || m.c1 > g.c2);
+        s.merges.push({ ...g });
+      });
+      // Seule la première valeur est gardée, comme dans Excel.
+      for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
+        if (r === g.r1 && c === g.c1) continue;
+        const cell = s.get(r, c);
+        if (cell && (cell.v !== null || cell.f)) this.write(s, r, c, cell.s ? { v: null, s: cell.s } : undefined);
+      }
+      if (center) { const cell = s.get(g.r1, g.c1); this.write(s, g.r1, g.c1, { v: cell?.v ?? null, f: cell?.f, s: { ...cell?.s, h: 'center' } }); }
+    });
+  }
+  unmerge(range: Range): void {
+    const g = norm(range);
+    const s = this.sheet;
+    this.change('Annuler la fusion', () => this.structural(s, () => { s.merges = s.merges.filter((m) => m.r2 < g.r1 || m.r1 > g.r2 || m.c2 < g.c1 || m.c1 > g.c2); }));
+  }
+
+  setColWidth(cols: number[], w: number): void {
+    const s = this.sheet;
+    this.change('Largeur de colonne', () => this.structural(s, () => { for (const c of cols) { if (w === DEFAULT_COL_W) s.colW.delete(c); else s.colW.set(c, Math.max(0, Math.round(w))); } }));
+  }
+  setRowHeight(rows: number[], h: number): void {
+    const s = this.sheet;
+    this.change('Hauteur de ligne', () => this.structural(s, () => { for (const r of rows) { if (h === DEFAULT_ROW_H) s.rowH.delete(r); else s.rowH.set(r, Math.max(0, Math.round(h))); } }));
+  }
+  freeze(rows: number, cols: number): void {
+    const s = this.sheet;
+    this.change('Figer les volets', () => this.structural(s, () => { s.frozenRows = rows; s.frozenCols = cols; }));
+  }
+  setGridlines(on: boolean): void {
+    const s = this.sheet;
+    this.change('Quadrillage', () => this.structural(s, () => { s.gridlines = on; }));
+  }
+
+  // ---------- Lignes et colonnes ----------
+  insert(axis: 'row' | 'col', at: number, count: number): void { this.shiftLines(axis, at, count, 'Insérer'); }
+  remove(axis: 'row' | 'col', at: number, count: number): void { this.shiftLines(axis, at, -count, 'Supprimer'); }
+  private shiftLines(axis: 'row' | 'col', at: number, count: number, label: string): void {
+    const target = this.sheet;
+    this.change(label, () => this.allSheets(() => {
+      // Toutes les formules du classeur qui visent cette feuille suivent.
+      for (const s of this.wb.sheets) for (const cell of s.cells.values()) {
+        if (cell.f !== undefined) cell.f = adjustFormula(cell.f, s.name, target.name, axis, at, count);
+      }
+      const moved = new Map<number, Cell>();
+      for (const [key, cell] of target.cells) {
+        let r = Math.floor(key / 16384), c = key % 16384;
+        const x = axis === 'row' ? r : c;
+        if (x >= at) {
+          if (count < 0 && x < at - count) continue;
+          if (axis === 'row') r += count; else c += count;
+        }
+        moved.set(Sheet.key(r, c), cell);
+      }
+      target.cells = moved;
+      const sizes = axis === 'row' ? target.rowH : target.colW;
+      const nextSizes = new Map<number, number>();
+      for (const [x, v] of sizes) { if (x < at) nextSizes.set(x, v); else if (count > 0 || x >= at - count) nextSizes.set(x + count, v); }
+      if (axis === 'row') target.rowH = nextSizes; else target.colW = nextSizes;
+      target.merges = target.merges.flatMap((m) => {
+        const a = axis === 'row' ? m.r1 : m.c1, b = axis === 'row' ? m.r2 : m.c2;
+        let na = a, nb = b;
+        if (count > 0) { if (a >= at) na += count; if (b >= at) nb += count; }
+        else { const end = at - count; if (a >= at && b < end) return []; na = a < at ? a : a < end ? at : a + count; nb = b < at ? b : b < end ? at - 1 : b + count; }
+        if (nb < na) return [];
+        return [axis === 'row' ? { ...m, r1: na, r2: nb } : { ...m, c1: na, c2: nb }];
+      });
+    }));
+  }
+
+  // ---------- Feuilles ----------
+  addSheet(at = this.wb.sheets.length, sheet?: Sheet): void {
+    this.change('Nouvelle feuille', () => this.allSheets(() => {
+      this.wb.sheets.splice(at, 0, sheet ?? new Sheet(this.wb.nextSheetName()));
+      this.active = at;
+      this.sel = { r: 0, c: 0, range: { r1: 0, c1: 0, r2: 0, c2: 0 } };
+    }));
+  }
+  renameSheet(i: number, name: string): string | null {
+    name = name.trim();
+    if (!name) return 'Le nom ne peut pas être vide.';
+    if (name.length > 31) return 'Le nom est limité à 31 caractères.';
+    if (/[\\/?*[\]:]/.test(name)) return 'Le nom ne peut pas contenir \\ / ? * [ ] :';
+    const other = this.wb.sheet(name);
+    if (other && other !== this.wb.sheets[i]) return 'Une autre feuille porte déjà ce nom.';
+    const old = this.wb.sheets[i].name;
+    this.change('Renommer la feuille', () => this.allSheets(() => {
+      for (const s of this.wb.sheets) for (const cell of s.cells.values()) if (cell.f !== undefined) cell.f = renameSheetInFormula(cell.f, old, name);
+      this.wb.sheets[i].name = name;
+    }));
+    return null;
+  }
+  deleteSheet(i: number): void {
+    if (this.wb.sheets.length < 2) return;
+    this.change('Supprimer la feuille', () => this.allSheets(() => {
+      this.wb.sheets.splice(i, 1);
+      this.active = Math.min(this.active, this.wb.sheets.length - 1);
+    }));
+  }
+  moveSheet(i: number, to: number): void {
+    if (to < 0 || to >= this.wb.sheets.length || to === i) return;
+    this.change('Déplacer la feuille', () => this.allSheets(() => {
+      const [s] = this.wb.sheets.splice(i, 1);
+      this.wb.sheets.splice(to, 0, s);
+      this.active = to;
+    }));
+  }
+  duplicateSheet(i: number): void {
+    const copy = this.wb.sheets[i].clone();
+    let n = 2;
+    while (this.wb.sheet(`${this.wb.sheets[i].name} (${n})`)) n++;
+    copy.name = `${this.wb.sheets[i].name} (${n})`.slice(0, 31);
+    this.addSheet(i + 1, copy);
+  }
+
+  // ---------- Recopie ----------
+  /**
+   * Recopie incrémentée (poignée de recopie) : de `src` vers la plage agrandie `dst`.
+   * Les nombres et dates en série continuent la suite ; les formules suivent ; « Lundi », « Janvier », « Article 1 » aussi.
+   */
+  fill(src: Range, dst: Range): void {
+    const g = norm(src), d = norm(dst);
+    const s = this.sheet;
+    this.change('Recopier', () => {
+      const vertical = d.c1 === g.c1 && d.c2 === g.c2;
+      const lines = vertical ? g.c2 - g.c1 + 1 : g.r2 - g.r1 + 1;
+      const len = vertical ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1;
+      const forward = vertical ? d.r2 > g.r2 : d.c2 > g.c2;
+      const total = vertical ? d.r2 - d.r1 + 1 : d.c2 - d.c1 + 1;
+      for (let l = 0; l < lines; l++) {
+        const srcCells = Array.from({ length: len }, (_, k) => (vertical ? s.get(g.r1 + k, g.c1 + l) : s.get(g.r1 + l, g.c1 + k)));
+        const series = seriesOf(srcCells);
+        for (let j = 0; j < total - len; j++) {
+          // Position par rapport au début de la source (négative en remontant), et cellule source correspondante.
+          const pos = forward ? len + j : -(j + 1);
+          const si = forward ? (len + j) % len : len - 1 - (j % len);
+          const from = srcCells[si];
+          const r = vertical ? g.r1 + pos : g.r1 + l;
+          const c = vertical ? g.c1 + l : g.c1 + pos;
+          const srcR = vertical ? g.r1 + si : r;
+          const srcC = vertical ? c : g.c1 + si;
+          let cell: Cell | undefined;
+          if (from?.f !== undefined) cell = { v: null, f: shiftFormula(from.f, r - srcR, c - srcC), s: from.s ? { ...from.s } : undefined };
+          else if (series) cell = { v: series(pos), s: from?.s ? { ...from.s } : undefined };
+          else cell = cloneCell(from);
+          this.write(s, r, c, cell);
+        }
+      }
+      this.sel = { r: this.sel.r, c: this.sel.c, range: { ...d } };
+    });
+  }
+
+  /** Copie d'une plage vers une autre position (coller), formules décalées. */
+  paste(cells: { dr: number; dc: number; cell?: Cell; srcR: number; srcC: number }[], at: { r: number; c: number }, mode: 'all' | 'values' | 'formats' = 'all'): void {
+    const s = this.sheet;
+    this.change('Coller', () => {
+      for (const p of cells) {
+        const r = at.r + p.dr, c = at.c + p.dc;
+        const src = p.cell;
+        const old = s.get(r, c);
+        if (mode === 'values') this.write(s, r, c, src ? { v: src.v, s: old?.s } : old?.s ? { v: null, s: old.s } : undefined);
+        else if (mode === 'formats') this.write(s, r, c, { v: old?.v ?? null, f: old?.f, s: src?.s ? { ...src.s } : undefined });
+        else this.write(s, r, c, src ? { ...cloneCell(src)!, f: src.f !== undefined ? shiftFormula(src.f, r - p.srcR, c - p.srcC) : undefined } : undefined);
+      }
+    });
+  }
+
+  // ---------- Données ----------
+  /** Tri des lignes de la plage selon une colonne. */
+  sort(range: Range, col: number, asc: boolean, header: boolean): void {
+    const g = norm(range);
+    const s = this.sheet;
+    const r1 = g.r1 + (header ? 1 : 0);
+    const rowsData: { r: number; cells: (Cell | undefined)[]; key: Cell["v"] }[] = [];
+    for (let r = r1; r <= g.r2; r++) {
+      const cells: (Cell | undefined)[] = [];
+      for (let c = g.c1; c <= g.c2; c++) cells.push(cloneCell(s.get(r, c)));
+      rowsData.push({ r, cells, key: s.get(r, col)?.v ?? null });
+    }
+    const rank = (v: unknown) => (v === null || v === '' ? 3 : typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : 2);
+    rowsData.sort((a, b) => {
+      const ra = rank(a.key), rb = rank(b.key);
+      // Les cellules vides restent toujours à la fin.
+      if (ra === 3 || rb === 3) return ra - rb;
+      if (ra !== rb) return asc ? ra - rb : rb - ra;
+      const d = typeof a.key === 'string' ? a.key.localeCompare(b.key as string, 'fr', { numeric: true, sensitivity: 'base' }) : Number(a.key) - Number(b.key);
+      return asc ? d : -d;
+    });
+    this.change('Trier', () => {
+      rowsData.forEach((row, i) => {
+        const r = r1 + i;
+        row.cells.forEach((cell, j) => {
+          const c = g.c1 + j;
+          this.write(s, r, c, cell ? { ...cell, f: cell.f !== undefined ? shiftFormula(cell.f, r - row.r, 0) : undefined } : undefined);
+        });
+      });
+    });
+  }
+
+  /** Supprime les lignes en double de la plage (selon toutes ses colonnes). Renvoie le nombre de lignes retirées. */
+  removeDuplicates(range: Range, header: boolean): number {
+    const g = norm(range);
+    const s = this.sheet;
+    const seen = new Set<string>();
+    const keep: (Cell | undefined)[][] = [];
+    let removed = 0;
+    for (let r = g.r1 + (header ? 1 : 0); r <= g.r2; r++) {
+      const cells: (Cell | undefined)[] = [];
+      for (let c = g.c1; c <= g.c2; c++) cells.push(cloneCell(s.get(r, c)));
+      const k = JSON.stringify(cells.map((x) => (typeof x?.v === 'string' ? x.v.toLowerCase() : x?.v ?? null)));
+      if (seen.has(k)) { removed++; continue; }
+      seen.add(k);
+      keep.push(cells);
+    }
+    if (!removed) return 0;
+    this.change('Supprimer les doublons', () => {
+      const start = g.r1 + (header ? 1 : 0);
+      for (let r = start; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
+        const row = keep[r - start];
+        this.write(s, r, c, row ? row[c - g.c1] : undefined);
+      }
+    });
+    return removed;
+  }
+}
+
+/** Recopie le contenu mémorisé dans la feuille, sans changer son identité. */
+function restoreSheet(ref: Sheet, data: Sheet, withName = true): void {
+  const c = data.clone();
+  ref.cells = c.cells; ref.colW = c.colW; ref.rowH = c.rowH; ref.merges = c.merges;
+  ref.frozenRows = c.frozenRows; ref.frozenCols = c.frozenCols; ref.gridlines = c.gridlines;
+  if (withName) ref.name = c.name;
+}
+
+/** Suite logique d'une sélection (pour la recopie) : renvoie la valeur à la position k, ou null si on recopie à l'identique. */
+function seriesOf(cells: (Cell | undefined)[]): ((k: number) => Cell['v']) | null {
+  const vals = cells.map((c) => (c?.f === undefined ? c?.v ?? null : null));
+  if (cells.some((c) => c?.f !== undefined)) return null;
+  // Nombres : progression linéaire (une seule valeur : +1 pour une date, copie pour un nombre).
+  if (vals.length && vals.every((v) => typeof v === 'number')) {
+    const xs = vals as number[];
+    if (xs.length === 1) return isDateFormat(cells[0]?.s?.fmt) ? (k) => xs[0] + k : null;
+    const step = (xs[xs.length - 1] - xs[0]) / (xs.length - 1);
+    // Mois : 01/01, 01/02… si les dates sont à un mois d'écart.
+    if (isDateFormat(cells[0]?.s?.fmt) && xs.length >= 2) {
+      const a = serialToParts(xs[0]), b = serialToParts(xs[1]);
+      const dm = (b.y - a.y) * 12 + b.m - a.m;
+      if (dm !== 0 && a.d === b.d) return (k) => dateToSerial(a.y, a.m + dm * k, a.d);
+    }
+    return (k) => parseFloat((xs[0] + step * k).toPrecision(15));
+  }
+  // Texte terminé par un nombre : « Article 1 », « Article 2 »…
+  if (vals.length && vals.every((v) => typeof v === 'string' && /\d+$/.test(v))) {
+    const m = /^(.*?)(\d+)$/.exec(vals[0] as string)!;
+    const nums = (vals as string[]).map((v) => +/(\d+)$/.exec(v)![1]);
+    const step = nums.length > 1 ? (nums[nums.length - 1] - nums[0]) / (nums.length - 1) : 1;
+    return (k) => m[1] + String(Math.round(nums[0] + step * k)).padStart(m[2].length, '0');
+  }
+  // Jours et mois en français.
+  for (const list of LISTS) {
+    if (!vals.length || !vals.every((v) => typeof v === 'string')) break;
+    const idx = (vals as string[]).map((v) => list.findIndex((x) => x.toLowerCase() === v.toLowerCase()));
+    if (idx.some((i) => i < 0)) continue;
+    const sample = vals[0] as string;
+    const cased = (s: string) => (sample === sample.toUpperCase() ? s.toUpperCase() : sample[0] === sample[0].toUpperCase() ? s[0].toUpperCase() + s.slice(1) : s);
+    const step = idx.length > 1 ? idx[1] - idx[0] : 1;
+    return (k) => cased(list[(((idx[0] + step * k) % list.length) + list.length) % list.length]);
+  }
+  return null;
+}
+const LISTS = [
+  ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'],
+  ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'],
+  ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'],
+  ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'],
+  ['trimestre 1', 'trimestre 2', 'trimestre 3', 'trimestre 4'],
+];
+
+export { FormulaError };

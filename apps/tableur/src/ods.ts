@@ -1,0 +1,473 @@
+// Classeurs OpenDocument (.ods, LibreOffice) : lecture et écriture.
+// SPDX-License-Identifier: MPL-2.0
+import JSZip from 'jszip';
+import { Sheet, Workbook, CellError, colName, colIndex, styleKey, type Cell, type Style, type Border, type BorderStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
+import { quoteSheet } from './formula';
+import { esc, parseXml, kids, kid, all } from './xlsx';
+import { dateToSerial, serialToParts, isDateFormat } from './numfmt';
+import type { ReadResult } from './xlsx';
+
+const NS = {
+  table: 'urn:oasis:names:tc:opendocument:xmlns:table:1.0', office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
+  style: 'urn:oasis:names:tc:opendocument:xmlns:style:1.0', fo: 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0',
+  text: 'urn:oasis:names:tc:opendocument:xmlns:text:1.0', number: 'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0',
+};
+const a = (el: Element | undefined, ns: keyof typeof NS, name: string) => el?.getAttributeNS(NS[ns], name) ?? null;
+
+/** Longueur ODF (« 2.258cm », « 0.178in », « 12pt ») en pixels. */
+function lengthPx(v: string | null): number | null {
+  if (!v) return null;
+  const m = /^([\d.]+)(cm|mm|in|pt|pc|px)$/.exec(v.trim());
+  if (!m) return null;
+  const n = parseFloat(m[1]);
+  const f = { cm: 96 / 2.54, mm: 96 / 25.4, in: 96, pt: 96 / 72, pc: 16, px: 1 }[m[2] as 'cm'];
+  return Math.round(n * f);
+}
+const pxToCm = (px: number) => `${(px * 2.54 / 96).toFixed(3)}cm`;
+
+function parseBorder(v: string | null): Border | undefined {
+  if (!v || v === 'none') return undefined;
+  const parts = v.split(/\s+/);
+  const width = lengthPx(parts.find((p) => /\d/.test(p) && /(cm|mm|in|pt|px)$/.test(p)) ?? '') ?? 1;
+  const kind = parts.find((p) => /^(solid|dashed|dotted|double|groove|ridge|inset|outset|dash-dot|dash-dot-dot)$/.test(p)) ?? 'solid';
+  const color = parts.find((p) => p.startsWith('#')) ?? '#000000';
+  const style: BorderStyle = kind === 'double' ? 'double' : kind === 'dotted' ? 'dotted' : kind.startsWith('dash') ? 'dashed' : width >= 3 ? 'thick' : width >= 2 ? 'medium' : 'thin';
+  return { style, color };
+}
+
+// ---------- Lecture ----------
+export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
+  const zip = await JSZip.loadAsync(data);
+  const content = await zip.file('content.xml')?.async('string');
+  if (!content) throw new Error('content.xml manquant');
+  const stylesXml = await zip.file('styles.xml')?.async('string');
+  const doc = parseXml(content);
+  const warnings: string[] = [];
+  // Formats de nombre (styles de données), puis styles de cellules.
+  const dataStyles = new Map<string, string>();
+  const cellStyles = new Map<string, Style>();
+  const colWidths = new Map<string, number>();
+  const rowHeights = new Map<string, number>();
+  const roots = [doc, ...(stylesXml ? [parseXml(stylesXml)] : [])];
+  for (const root of roots) {
+    for (const kind of ['number-style', 'percentage-style', 'currency-style', 'date-style', 'time-style', 'text-style', 'boolean-style']) {
+      for (const el of all(root, kind)) {
+        const name = a(el, 'style', 'name');
+        if (name) dataStyles.set(name, dataStyleToCode(el, kind));
+      }
+    }
+  }
+  const parents = new Map<string, string>();
+  for (const root of roots) for (const st of all(root, 'style')) {
+    const name = a(st, 'style', 'name');
+    const family = a(st, 'style', 'family');
+    if (!name) continue;
+    if (family === 'table-column') { const w = lengthPx(a(kid(st, 'table-column-properties'), 'style', 'column-width')); if (w !== null) colWidths.set(name, w); continue; }
+    if (family === 'table-row') {
+      const p = kid(st, 'table-row-properties');
+      const h = lengthPx(a(p, 'style', 'row-height'));
+      if (h !== null && a(p, 'style', 'use-optimal-row-height') !== 'true') rowHeights.set(name, h);
+      continue;
+    }
+    if (family !== 'table-cell') continue;
+    const parent = a(st, 'style', 'parent-style-name');
+    if (parent) parents.set(name, parent);
+    const s: Style = {};
+    const tp = kid(st, 'text-properties');
+    if (tp) {
+      if (a(tp, 'fo', 'font-weight') === 'bold' || +(a(tp, 'fo', 'font-weight') ?? 0) >= 600) s.bold = true;
+      if (a(tp, 'fo', 'font-style') === 'italic') s.italic = true;
+      const u = a(tp, 'style', 'text-underline-style'); if (u && u !== 'none') s.underline = true;
+      const l = a(tp, 'style', 'text-line-through-style'); if (l && l !== 'none') s.strike = true;
+      const col = a(tp, 'fo', 'color'); if (col && col.toLowerCase() !== '#000000') s.color = col.toUpperCase();
+      const size = a(tp, 'fo', 'font-size'); if (size && size.endsWith('pt') && parseFloat(size) !== 11 && parseFloat(size) !== 10) s.size = parseFloat(size);
+      const font = a(tp, 'style', 'font-name') ?? a(tp, 'fo', 'font-family');
+      if (font && !/^(Calibri|Liberation Sans|Arial)$/i.test(font)) s.font = font.replace(/^'|'$/g, '');
+    }
+    const cp = kid(st, 'table-cell-properties');
+    if (cp) {
+      const bg = a(cp, 'fo', 'background-color'); if (bg && bg !== 'transparent') s.fill = bg.toUpperCase();
+      const all4 = parseBorder(a(cp, 'fo', 'border'));
+      const bt = parseBorder(a(cp, 'fo', 'border-top')) ?? all4, bb = parseBorder(a(cp, 'fo', 'border-bottom')) ?? all4;
+      const bl = parseBorder(a(cp, 'fo', 'border-left')) ?? all4, br = parseBorder(a(cp, 'fo', 'border-right')) ?? all4;
+      if (bt) s.bt = bt; if (bb) s.bb = bb; if (bl) s.bl = bl; if (br) s.br = br;
+      if (a(cp, 'fo', 'wrap-option') === 'wrap') s.wrap = true;
+      const va = a(cp, 'style', 'vertical-align'); if (va === 'middle') s.v = 'middle'; else if (va === 'top') s.v = 'top';
+    }
+    const pp = kid(st, 'paragraph-properties');
+    const ta = a(pp, 'fo', 'text-align');
+    if (ta === 'center') s.h = 'center'; else if (ta === 'end' || ta === 'right') s.h = 'right'; else if (ta === 'start' || ta === 'left') s.h = 'left';
+    const ds = a(st, 'style', 'data-style-name');
+    if (ds && dataStyles.get(ds) && dataStyles.get(ds) !== 'General') s.fmt = dataStyles.get(ds);
+    cellStyles.set(name, s);
+  }
+  // Héritage des styles parents (styles nommés de styles.xml).
+  const resolved = new Map<string, Style | undefined>();
+  const resolve = (name: string | null, depth = 0): Style | undefined => {
+    if (!name || depth > 10) return undefined;
+    if (resolved.has(name)) return resolved.get(name);
+    const own = cellStyles.get(name);
+    const p = parents.get(name);
+    const merged = { ...(p ? resolve(p, depth + 1) : {}), ...own };
+    const out = Object.keys(merged).length ? merged : undefined;
+    resolved.set(name, out);
+    return out;
+  };
+
+  const wb = new Workbook(false);
+  for (const t of all(doc, 'table')) {
+    if (t.parentElement?.localName !== 'spreadsheet') continue;
+    const sheet = new Sheet((a(t, 'table', 'name') ?? `Feuil${wb.sheets.length + 1}`).slice(0, 31));
+    const colStyles: (string | null)[] = [];
+    let c0 = 0;
+    for (const col of all(t, 'table-column')) {
+      const n = Math.min(+(a(col, 'table', 'number-columns-repeated') ?? 1), 16384 - c0);
+      const w = colWidths.get(a(col, 'table', 'style-name') ?? '');
+      const hidden = a(col, 'table', 'visibility') === 'collapse';
+      for (let k = 0; k < n && c0 + k < 1024; k++) {
+        if (hidden) sheet.colW.set(c0 + k, 0);
+        else if (w !== undefined && Math.abs(w - DEFAULT_COL_W) > 1 && n < 200) sheet.colW.set(c0 + k, w);
+        colStyles[c0 + k] = a(col, 'table', 'default-cell-style-name');
+      }
+      c0 += n;
+    }
+    let r = 0;
+    const rows = all(t, 'table-row');
+    for (const row of rows) {
+      const repeat = +(a(row, 'table', 'number-rows-repeated') ?? 1);
+      const h = rowHeights.get(a(row, 'table', 'style-name') ?? '');
+      const cells = kids(row, 'table-cell').concat(kids(row, 'covered-table-cell')).length ? Array.from(row.children).filter((e) => e.localName === 'table-cell' || e.localName === 'covered-table-cell') : [];
+      const hasContent = cells.some((e) => e.children.length || a(e, 'office', 'value-type') || a(e, 'table', 'formula'));
+      // Les longues suites de lignes vides (jusqu'en bas de la feuille) ne sont pas recopiées.
+      const times = hasContent ? Math.min(repeat, 1000) : 1;
+      for (let k = 0; k < times; k++) {
+        if (a(row, 'table', 'visibility') === 'collapse') sheet.rowH.set(r + k, 0);
+        else if (h !== undefined && Math.abs(h - DEFAULT_ROW_H) > 1 && (hasContent || repeat < 100)) sheet.rowH.set(r + k, h);
+        if (hasContent) readRow(cells, sheet, r + k, colStyles, resolve);
+      }
+      r += repeat;
+      if (r > 1_048_576) break;
+    }
+    wb.sheets.push(sheet);
+  }
+  if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
+  if (all(doc, 'object').length || content.includes('chart:')) warnings.push('les graphiques ne sont pas encore affichés');
+  if (all(doc, 'image').length) warnings.push('les images ne sont pas encore affichées');
+  return { wb, warnings, active: 0 };
+}
+
+function readRow(cells: Element[], sheet: Sheet, r: number, colStyles: (string | null)[], resolve: (n: string | null) => Style | undefined): void {
+  let c = 0;
+  for (const e of cells) {
+    const repeat = Math.min(+(a(e, 'table', 'number-columns-repeated') ?? 1), 16384 - c);
+    const covered = e.localName === 'covered-table-cell';
+    const type = a(e, 'office', 'value-type');
+    const formula = a(e, 'table', 'formula');
+    const styleName = a(e, 'table', 'style-name') ?? colStyles[c] ?? null;
+    const style = resolve(styleName);
+    let v: Cell['v'] = null;
+    if (!covered) {
+      if (type === 'float' || type === 'percentage' || type === 'currency') v = parseFloat(a(e, 'office', 'value') ?? '0');
+      else if (type === 'date') v = odfDate(a(e, 'office', 'date-value') ?? '');
+      else if (type === 'time') v = odfTime(a(e, 'office', 'time-value') ?? '');
+      else if (type === 'boolean') v = a(e, 'office', 'boolean-value') === 'true';
+      else if (type === 'string' || !type) {
+        const sv = a(e, 'office', 'string-value');
+        const txt = sv ?? kids(e, 'p').map(paraText).join('\n');
+        v = txt === '' && !type ? null : txt;
+      }
+      if (typeof v === 'string' && formula && /^(Err:|#)/.test(v)) v = new CellError('#VALUE!');
+    }
+    const f = formula && !covered ? odfFormulaToEn(formula) : undefined;
+    const content = v !== null || f !== undefined || (style && repeat < 50);
+    if (content) for (let k = 0; k < (v !== null || f !== undefined ? Math.min(repeat, 1000) : repeat); k++) {
+      const cell: Cell = { v };
+      if (f !== undefined) cell.f = f;
+      if (style) cell.s = { ...style };
+      sheet.cells.set(Sheet.key(r, c + k), cell);
+    }
+    const cs = +(a(e, 'table', 'number-columns-spanned') ?? 1), rs = +(a(e, 'table', 'number-rows-spanned') ?? 1);
+    if (!covered && (cs > 1 || rs > 1)) sheet.merges.push({ r1: r, c1: c, r2: r + rs - 1, c2: c + cs - 1 });
+    c += repeat;
+  }
+}
+
+function paraText(p: Element): string {
+  let out = '';
+  for (const n of Array.from(p.childNodes)) {
+    if (n.nodeType === 3) out += n.textContent;
+    else if (n.nodeType === 1) {
+      const el = n as Element;
+      if (el.localName === 's') out += ' '.repeat(+(a(el, 'text', 'c') ?? 1));
+      else if (el.localName === 'tab') out += '\t';
+      else if (el.localName === 'line-break') out += '\n';
+      else out += paraText(el);
+    }
+  }
+  return out;
+}
+function odfDate(s: string): number | string {
+  const m = /^(-?\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d):(\d\d(?:\.\d+)?))?/.exec(s);
+  if (!m) return s;
+  return dateToSerial(+m[1], +m[2], +m[3]) + (m[4] ? (+m[4] * 3600 + +m[5] * 60 + parseFloat(m[6])) / 86400 : 0);
+}
+function odfTime(s: string): number {
+  const m = /^-?PT?(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?$/.exec(s.replace(/^-?P(\d+D)?T/, 'PT'));
+  if (!m) return 0;
+  const days = /P(\d+)D/.exec(s)?.[1];
+  return (+(days ?? 0)) + ((+(m[1] ?? 0)) * 3600 + (+(m[2] ?? 0)) * 60 + parseFloat(m[3] ?? '0')) / 86400;
+}
+
+/** Format de données ODF → code de format à la manière d'Excel. */
+function dataStyleToCode(el: Element, kind: string): string {
+  if (kind === 'boolean-style') return 'General';
+  if (kind === 'text-style') return '@';
+  let out = '';
+  for (const ch of Array.from(el.children)) {
+    const n = ch.localName;
+    const long = a(ch, 'number', 'style') === 'long';
+    if (n === 'number' || n === 'scientific-number' || n === 'fraction') {
+      const dec = +(a(ch, 'number', 'decimal-places') ?? 0);
+      const minInt = +(a(ch, 'number', 'min-integer-digits') ?? 1);
+      const group = a(ch, 'number', 'grouping') === 'true';
+      out += (group ? '#,##' : '') + '0'.repeat(Math.max(1, minInt)).slice(group ? 0 : 0) + (dec ? '.' + '0'.repeat(dec) : '');
+      if (group) out = out.replace('#,##00', '#,##0');
+      if (n === 'scientific-number') out += 'E+00';
+    } else if (n === 'text') out += /^[\s%€$£.,:/-]*$/.test(ch.textContent ?? '') ? ch.textContent : `"${ch.textContent}"`;
+    else if (n === 'currency-symbol') out += ch.textContent?.trim() ? (ch.textContent === '€' ? '€' : `"${ch.textContent}"`) : '';
+    else if (n === 'day') out += long ? 'dd' : 'd';
+    else if (n === 'month') out += a(ch, 'number', 'textual') === 'true' ? (long ? 'mmmm' : 'mmm') : long ? 'mm' : 'm';
+    else if (n === 'year') out += long ? 'yyyy' : 'yy';
+    else if (n === 'day-of-week') out += long ? 'dddd' : 'ddd';
+    else if (n === 'hours') out += long ? 'hh' : 'h';
+    else if (n === 'minutes') out += long ? 'mm' : 'mm';
+    else if (n === 'seconds') out += long ? 'ss' : 'ss';
+    else if (n === 'am-pm') out += 'AM/PM';
+  }
+  if (kind === 'time-style' && a(el, 'number', 'truncate-on-overflow') === 'false') out = out.replace(/^h+/, (h) => `[${h}]`);
+  if (kind === 'percentage-style' && !out.includes('%')) out += '%';
+  return out.trim() || 'General';
+}
+
+/** « of:=SUM([.A1:.B3];[Feuille2.C4]) » → « SUM(A1:B3,Feuille2!C4) ». */
+export function odfFormulaToEn(f: string): string {
+  let s = f.replace(/^(of|oooc|msoxl):/, '').replace(/^=/, '');
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch === '"') { const j = s.indexOf('"', i + 1); const end = j < 0 ? s.length : j; out += s.slice(i, end + 1); i = end; continue; }
+    if (ch === '[') {
+      const j = s.indexOf(']', i);
+      out += odfRef(s.slice(i + 1, j < 0 ? s.length : j));
+      i = j < 0 ? s.length : j;
+      continue;
+    }
+    if (ch === ';') { out += ','; continue; }
+    out += ch;
+  }
+  return out.replace(/\bCOM\.MICROSOFT\./g, '').replace(/\bORG\.OPENOFFICE\./g, '');
+}
+function odfRef(r: string): string {
+  const parts = r.split(':');
+  let sheet: string | null = null;
+  const cells = parts.map((p) => {
+    p = p.replace(/^\$/, '');
+    const dot = p.lastIndexOf('.');
+    const sh = dot > 0 ? p.slice(0, dot).replace(/^\$/, '').replace(/^'(.*)'$/, '$1').replace(/''/g, "'") : '';
+    if (sh && sheet === null) sheet = sh;
+    return dot >= 0 ? p.slice(dot + 1) : p;
+  });
+  if (cells.some((c) => /#REF!/i.test(c))) return '#REF!';
+  return (sheet ? quoteSheet(sheet) + '!' : '') + cells.join(':');
+}
+/** Formule anglaise → notation ODF. */
+export function enFormulaToOdf(f: string): string {
+  const refRe = /^(?:('(?:[^']|'')+'|[A-Za-z_À-ÿ][\w.À-ÿ]*)!)?(\$?[A-Z]{1,3}\$?\d+|\$?[A-Z]{1,3}(?=:)|\$?\d+(?=:))(?::(\$?[A-Z]{1,3}\$?\d+|\$?[A-Z]{1,3}|\$?\d+))?(?![\w(])/;
+  let out = '';
+  for (let i = 0; i < f.length; i++) {
+    const ch = f[i];
+    if (ch === '"') { const j = f.indexOf('"', i + 1); const end = j < 0 ? f.length : j; out += f.slice(i, end + 1); i = end; continue; }
+    const prev = f[i - 1] ?? '';
+    if (!/[\w.$]/.test(prev)) {
+      const m = refRe.exec(f.slice(i));
+      if (m && !/^[A-Z]+\d*\(/.test(f.slice(i))) {
+        const sh = m[1] ? m[1].replace(/^'(.*)'$/, '$1').replace(/''/g, "'") : '';
+        const shq = sh ? (/^[\w]+$/.test(sh) ? sh : `'${sh.replace(/'/g, "''")}'`) : '';
+        out += `[${shq}.${m[2]}${m[3] ? `:${shq}.${m[3]}` : ''}]`;
+        i += m[0].length - 1;
+        continue;
+      }
+    }
+    out += ch === ',' ? ';' : ch;
+  }
+  return 'of:=' + out;
+}
+
+// ---------- Écriture ----------
+export async function writeOds(wb: Workbook): Promise<Blob> {
+  const zip = new JSZip();
+  zip.file('mimetype', 'application/vnd.oasis.opendocument.spreadsheet', { compression: 'STORE' });
+  const auto: string[] = [];
+  const styleNames = new Map<string, string>();
+  const dataNames = new Map<string, string>();
+  const colNames = new Map<number, string>();
+  const rowNames = new Map<number, string>();
+  const dataStyle = (fmt: string): string => {
+    let n = dataNames.get(fmt);
+    if (n) return n;
+    n = `N${dataNames.size + 1}`;
+    dataNames.set(fmt, n);
+    auto.push(codeToDataStyle(n, fmt));
+    return n;
+  };
+  const cellStyle = (st?: Style): string | null => {
+    if (!st) return null;
+    const key = styleKey(st);
+    let n = styleNames.get(key);
+    if (n) return n;
+    n = `ce${styleNames.size + 1}`;
+    styleNames.set(key, n);
+    const border = (b?: Border) => (b ? `${b.style === 'thick' ? '0.06cm' : b.style === 'medium' ? '0.035cm' : '0.018cm'} ${b.style === 'double' ? 'double' : b.style === 'dashed' ? 'dashed' : b.style === 'dotted' ? 'dotted' : 'solid'} ${b.color}` : 'none');
+    const ds = st.fmt && st.fmt !== 'General' ? ` style:data-style-name="${dataStyle(st.fmt)}"` : '';
+    auto.push(`<style:style style:name="${n}" style:family="table-cell" style:parent-style-name="Default"${ds}>` +
+      `<style:table-cell-properties${st.fill ? ` fo:background-color="${st.fill}"` : ''}${st.wrap ? ' fo:wrap-option="wrap"' : ''}` +
+      `${st.v ? ` style:vertical-align="${st.v}"` : ''} fo:border-top="${border(st.bt)}" fo:border-bottom="${border(st.bb)}" fo:border-left="${border(st.bl)}" fo:border-right="${border(st.br)}"/>` +
+      (st.h ? `<style:paragraph-properties fo:text-align="${st.h === 'left' ? 'start' : st.h === 'right' ? 'end' : 'center'}"/>` : '') +
+      `<style:text-properties${st.bold ? ' fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"' : ''}${st.italic ? ' fo:font-style="italic"' : ''}` +
+      `${st.underline ? ' style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"' : ''}${st.strike ? ' style:text-line-through-style="solid"' : ''}` +
+      `${st.color ? ` fo:color="${st.color}"` : ''}${st.size ? ` fo:font-size="${st.size}pt"` : ''}${st.font ? ` style:font-name="${esc(st.font)}" fo:font-family="${esc(st.font)}"` : ''}/>` +
+      '</style:style>');
+    return n;
+  };
+  const tables = wb.sheets.map((s) => {
+    const u = s.used();
+    const ncols = Math.max(1, u.cols + 1);
+    const colsXml: string[] = [];
+    for (let c = 0; c < ncols; c++) {
+      const w = s.colW.get(c) ?? DEFAULT_COL_W;
+      let n = colNames.get(w);
+      if (!n) { n = `co${colNames.size + 1}`; colNames.set(w, n); auto.push(`<style:style style:name="${n}" style:family="table-column"><style:table-column-properties fo:break-before="auto" style:column-width="${pxToCm(w)}"/></style:style>`); }
+      colsXml.push(`<table:table-column table:style-name="${n}"${w === 0 ? ' table:visibility="collapse"' : ''} table:default-cell-style-name="Default"/>`);
+    }
+    const covered = new Set<number>();
+    for (const m of s.merges) for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) covered.add(Sheet.key(r, c));
+    const rowsXml: string[] = [];
+    for (let r = 0; r <= u.rows; r++) {
+      const h = s.rowH.get(r) ?? DEFAULT_ROW_H;
+      let rn = rowNames.get(h);
+      if (!rn) { rn = `ro${rowNames.size + 1}`; rowNames.set(h, rn); auto.push(`<style:style style:name="${rn}" style:family="table-row"><style:table-row-properties style:row-height="${pxToCm(h)}" fo:break-before="auto" style:use-optimal-row-height="false"/></style:style>`); }
+      const cells: string[] = [];
+      for (let c = 0; c < ncols; c++) {
+        const k = Sheet.key(r, c);
+        const cell = s.cells.get(k);
+        if (covered.has(k)) { cells.push('<table:covered-table-cell/>'); continue; }
+        const m = s.merges.find((mm) => mm.r1 === r && mm.c1 === c);
+        const span = m ? ` table:number-columns-spanned="${m.c2 - m.c1 + 1}" table:number-rows-spanned="${m.r2 - m.r1 + 1}"` : '';
+        cells.push(cellXml(cell, cellStyle(cell?.s), span));
+      }
+      rowsXml.push(`<table:table-row table:style-name="${rn}"${h === 0 ? ' table:visibility="collapse"' : ''}>${cells.join('')}</table:table-row>`);
+    }
+    if (!rowsXml.length) rowsXml.push('<table:table-row><table:table-cell/></table:table-row>');
+    return `<table:table table:name="${esc(s.name)}">${colsXml.join('')}${rowsXml.join('')}</table:table>`;
+  });
+  const ns = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ' +
+    'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
+    'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" ' +
+    'xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"';
+  // Configuration : volets figés et quadrillage (lus par LibreOffice).
+  const settings = '<?xml version="1.0" encoding="UTF-8"?>\n<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
+    'xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" office:version="1.3"><office:settings><config:config-item-set config:name="ooo:view-settings">' +
+    '<config:config-item-map-indexed config:name="Views"><config:config-item-map-entry><config:config-item config:name="ViewId" config:type="string">view1</config:config-item>' +
+    '<config:config-item-map-named config:name="Tables">' + wb.sheets.map((s) => `<config:config-item-map-entry config:name="${esc(s.name)}">` +
+      (s.frozenCols ? `<config:config-item config:name="HorizontalSplitMode" config:type="short">2</config:config-item><config:config-item config:name="HorizontalSplitPosition" config:type="int">${s.frozenCols}</config:config-item><config:config-item config:name="PositionRight" config:type="int">${s.frozenCols}</config:config-item>` : '') +
+      (s.frozenRows ? `<config:config-item config:name="VerticalSplitMode" config:type="short">2</config:config-item><config:config-item config:name="VerticalSplitPosition" config:type="int">${s.frozenRows}</config:config-item><config:config-item config:name="PositionBottom" config:type="int">${s.frozenRows}</config:config-item>` : '') +
+      `<config:config-item config:name="ActiveSplitRange" config:type="short">${s.frozenRows && s.frozenCols ? 3 : s.frozenRows ? 2 : 1}</config:config-item>` +
+      `<config:config-item config:name="ShowGrid" config:type="boolean">${s.gridlines}</config:config-item></config:config-item-map-entry>`).join('') +
+    '</config:config-item-map-named></config:config-item-map-entry></config:config-item-map-indexed></config:config-item-set></office:settings></office:document-settings>';
+  zip.file('content.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content ${ns}><office:font-face-decls/>` +
+    `<office:automatic-styles>${auto.join('')}</office:automatic-styles><office:body><office:spreadsheet>${tables.join('')}</office:spreadsheet></office:body></office:document-content>`);
+  zip.file('styles.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ${ns}><office:styles>` +
+    '<style:default-style style:family="table-cell"><style:text-properties style:font-name="Calibri" fo:font-family="Calibri" fo:font-size="11pt"/></style:default-style>' +
+    '<style:style style:name="Default" style:family="table-cell"/></office:styles></office:document-styles>');
+  zip.file('settings.xml', settings);
+  zip.file('meta.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
+    'xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>Tableur</meta:generator></office:meta></office:document-meta>');
+  zip.file('META-INF/manifest.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">' +
+    '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>' +
+    ['content.xml', 'styles.xml', 'meta.xml', 'settings.xml'].map((p) => `<manifest:file-entry manifest:full-path="${p}" manifest:media-type="text/xml"/>`).join('') +
+    '</manifest:manifest>');
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.oasis.opendocument.spreadsheet', compression: 'DEFLATE' });
+}
+
+function cellXml(cell: Cell | undefined, style: string | null, span: string): string {
+  const st = style ? ` table:style-name="${style}"` : '';
+  if (!cell || (cell.v === null && cell.f === undefined)) return `<table:table-cell${st}${span}/>`;
+  const f = cell.f !== undefined ? ` table:formula="${esc(enFormulaToOdf(cell.f))}"` : '';
+  const v = cell.v;
+  const fmt = cell.s?.fmt;
+  if (typeof v === 'number') {
+    if (isDateFormat(fmt)) {
+      const p = serialToParts(v);
+      const iso = `${String(p.y).padStart(4, '0')}-${String(p.m).padStart(2, '0')}-${String(p.d).padStart(2, '0')}T${String(p.H).padStart(2, '0')}:${String(p.M).padStart(2, '0')}:${String(p.S).padStart(2, '0')}`;
+      // Durée seule (heures) : valeur de type « time ».
+      if (v < 1 && !/[dy]/i.test(fmt!.replace(/"[^"]*"/g, ''))) {
+        const s = Math.round(v * 86400);
+        return `<table:table-cell${st}${span}${f} office:value-type="time" office:time-value="PT${Math.floor(s / 3600)}H${Math.floor(s / 60) % 60}M${s % 60}S"/>`;
+      }
+      return `<table:table-cell${st}${span}${f} office:value-type="date" office:date-value="${iso}"/>`;
+    }
+    const type = fmt?.includes('%') ? 'percentage' : 'float';
+    return `<table:table-cell${st}${span}${f} office:value-type="${type}" office:value="${v}"/>`;
+  }
+  if (typeof v === 'boolean') return `<table:table-cell${st}${span}${f} office:value-type="boolean" office:boolean-value="${v}"/>`;
+  if (v instanceof CellError) return `<table:table-cell${st}${span}${f} office:value-type="string" office:string-value=""><text:p>${esc(v.code)}</text:p></table:table-cell>`;
+  const lines = String(v ?? '').split('\n').map((l) => `<text:p>${esc(l).replace(/ {2,}/g, (m) => ` <text:s text:c="${m.length - 1}"/>`)}</text:p>`).join('');
+  return `<table:table-cell${st}${span}${f} office:value-type="string">${lines}</table:table-cell>`;
+}
+
+/** Code de format (à la manière d'Excel) → style de données ODF. */
+function codeToDataStyle(name: string, code: string): string {
+  const sec = code.split(';')[0].replace(/\[(Red|Rouge|Blue|Green|Black|White|\$[^\]]*)\]/gi, '');
+  if (code === '@') return `<number:text-style style:name="${name}"><number:text-content/></number:text-style>`;
+  if (isDateFormat(code)) {
+    const clean = sec.replace(/"[^"]*"/g, (m) => m);
+    const parts: string[] = [];
+    const re = /(yyyy|yy|mmmm|mmm|mm|m|dddd|ddd|dd|d|hh|h|ss|s|AM\/PM|\[h+\]|"[^"]*"|.)/gi;
+    let lastWasHour = false;
+    const tokens = [...clean.matchAll(re)].map((x) => x[0]);
+    tokens.forEach((t, i) => {
+      const lower = t.toLowerCase();
+      const nextIsSec = tokens.slice(i + 1).find((x) => /[a-z]/i.test(x))?.toLowerCase().startsWith('s');
+      if (lower === 'yyyy') parts.push('<number:year number:style="long"/>');
+      else if (lower === 'yy') parts.push('<number:year/>');
+      else if (lower === 'mmmm') parts.push('<number:month number:style="long" number:textual="true"/>');
+      else if (lower === 'mmm') parts.push('<number:month number:textual="true"/>');
+      else if (lower === 'mm' || lower === 'm') parts.push(lastWasHour || nextIsSec ? `<number:minutes${lower === 'mm' ? ' number:style="long"' : ''}/>` : `<number:month${lower === 'mm' ? ' number:style="long"' : ''}/>`);
+      else if (lower === 'dddd') parts.push('<number:day-of-week number:style="long"/>');
+      else if (lower === 'ddd') parts.push('<number:day-of-week/>');
+      else if (lower === 'dd') parts.push('<number:day number:style="long"/>');
+      else if (lower === 'd') parts.push('<number:day/>');
+      else if (lower === 'hh' || lower === 'h' || /^\[h+\]$/.test(lower)) parts.push(`<number:hours${lower.length > 1 ? ' number:style="long"' : ''}/>`);
+      else if (lower === 'ss' || lower === 's') parts.push(`<number:seconds${lower === 'ss' ? ' number:style="long"' : ''}/>`);
+      else if (lower === 'am/pm') parts.push('<number:am-pm/>');
+      else if (t.startsWith('"')) parts.push(`<number:text>${esc(t.slice(1, -1))}</number:text>`);
+      else if (t !== '\\') parts.push(`<number:text>${esc(t)}</number:text>`);
+      if (/^(hh?|\[h+\])$/.test(lower)) lastWasHour = true; else if (/[a-z]/i.test(t) && !/^mm?$/.test(lower)) lastWasHour = false;
+    });
+    const time = !/[dy]/i.test(sec.replace(/"[^"]*"/g, ''));
+    const tag = time ? 'time-style' : 'date-style';
+    const merged = parts.join('').replace(/<\/number:text><number:text>/g, '');
+    return `<number:${tag} style:name="${name}"${/\[h/.test(sec) ? ' number:truncate-on-overflow="false"' : ''}>${merged}</number:${tag}>`;
+  }
+  const num = /([#0,]*0)(\.(0+))?/.exec(sec.replace(/"[^"]*"/g, ''));
+  const dec = num?.[3]?.length ?? 0;
+  const group = /#,##|0,0/.test(sec);
+  const numberEl = `<number:number number:decimal-places="${dec}" number:min-decimal-places="${dec}" number:min-integer-digits="1"${group ? ' number:grouping="true"' : ''}/>`;
+  if (sec.includes('%')) return `<number:percentage-style style:name="${name}">${numberEl}<number:text>%</number:text></number:percentage-style>`;
+  if (sec.includes('€')) return `<number:currency-style style:name="${name}">${numberEl}<number:text> </number:text><number:currency-symbol number:language="fr" number:country="FR">€</number:currency-symbol></number:currency-style>`;
+  if (/E\+/i.test(sec)) return `<number:number-style style:name="${name}"><number:scientific-number number:decimal-places="${dec}" number:min-integer-digits="1" number:min-exponent-digits="2"/></number:number-style>`;
+  const suffix = /"([^"]*)"\s*$/.exec(sec)?.[1];
+  return `<number:number-style style:name="${name}">${numberEl}${suffix ? `<number:text>${esc(' ' + suffix.trim())}</number:text>` : ''}</number:number-style>`;
+}
+
+void colName; void colIndex;

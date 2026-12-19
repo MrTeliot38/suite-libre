@@ -12,7 +12,7 @@ import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, format
 import * as I from 'lucide';
 import type { JSONContent } from '@tiptap/core';
 import { EditorState, NodeSelection } from '@tiptap/pm/state';
-import { DocTabs } from './doctabs';
+import { DocTabs } from '@suite/ui';
 import { createEditor, formatPainter, headings } from './editor';
 import {
   applyTheme, defaultPage, DOC_THEMES, FONT_STACKS, MARGIN_PRESETS, normalizePage, PAPER, uniformMargins, MM_PX,
