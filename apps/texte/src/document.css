@@ -17,6 +17,7 @@
 .pg-spacer { display: block; height: 0; pointer-events: none; user-select: none; }
 .pg-spacer.block { column-span: all; }
 .page.side .pg-spacer.block { column-span: none; }
+.page.side-rows { overflow: clip; }
 .pg-measuring .pg-spacer { height: 0 !important; }
 .pg-measuring .doc-content { column-count: 1; }
 /* En-têtes, pieds de page et notes */
@@ -149,11 +150,12 @@ body.painter .doc-content { cursor: copy; }
 .mb-sep { width: 1px; align-self: stretch; margin: 4px 2px; background: var(--border); }
 
 /* ---------- Volet Navigation (Ctrl+F) ---------- */
-.shell > .titlebar { grid-row: 1; grid-column: 1 / -1; }
-.shell > .ribbon-slot { grid-row: 2; grid-column: 1 / -1; }
-.shell > .workspace { grid-row: 3; grid-column: -2 / -1; }
-.shell > .statusbar { grid-row: 4; grid-column: 1 / -1; }
-.shell > .nav-pane { grid-row: 3; grid-column: 1; }
+.shell > .tabs-slot { grid-row: 1; grid-column: 1 / -1; }
+.shell > .titlebar { grid-row: 2; grid-column: 1 / -1; }
+.shell > .ribbon-slot { grid-row: 3; grid-column: 1 / -1; }
+.shell > .workspace { grid-row: 4; grid-column: -2 / -1; }
+.shell > .statusbar { grid-row: 5; grid-column: 1 / -1; }
+.shell > .nav-pane { grid-row: 4; grid-column: 1; }
 .shell.nav-open { grid-template-columns: 300px minmax(0, 1fr); }
 .shell.ribbon-min .ribbon-body { display: none; }
 .nav-pane { display: flex; flex-direction: column; gap: 8px; min-height: 0; padding: 10px; background: var(--bg-chrome);
@@ -184,10 +186,10 @@ body.painter .doc-content { cursor: copy; }
 @media print { .search-hit, .search-hit.current { background: none; box-shadow: none; } }
 .exporting .search-hit, .exporting .search-hit.current { background: none; box-shadow: none; }
 @media (max-width: 720px) {
-  .shell > .workspace { grid-row: 2; grid-column: 1 / -1; }
-  .shell > .ribbon-slot { grid-row: 3; }
+  .shell > .workspace { grid-row: 3; grid-column: 1 / -1; }
+  .shell > .ribbon-slot { grid-row: 4; }
   .shell.nav-open { grid-template-columns: minmax(0, 1fr); }
-  .shell > .nav-pane { position: fixed; left: 0; right: 0; top: calc(40px + env(safe-area-inset-top)); max-height: 50dvh; z-index: 40;
+  .shell > .nav-pane { position: fixed; left: 0; right: 0; top: calc(74px + env(safe-area-inset-top)); max-height: 50dvh; z-index: 40;
     border-right: 0; border-bottom: 1px solid var(--border); box-shadow: var(--shadow); }
 }
 

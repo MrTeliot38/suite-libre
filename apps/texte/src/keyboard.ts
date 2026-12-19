@@ -8,7 +8,7 @@ import { formatPainter } from './editor';
 
 export interface ShortcutContext {
   editor: Editor;
-  newDoc: () => void; open: () => void; save: () => void; saveAs: () => void; print: () => void;
+  newDoc: () => void; closeDoc: () => void; nextDoc: (step: number) => void; open: () => void; save: () => void; saveAs: () => void; print: () => void;
   find: () => void; replace: () => void; link: () => void; footnote: () => void;
   stepSize: (dir: 1 | -1) => void; stepPoint: (dir: 1 | -1) => void;
   spelling: () => void; toggleRibbon: () => void; commandSearch: () => void; fontBox: () => void;
@@ -37,6 +37,8 @@ const run = (c: ShortcutContext) => c.editor.chain().focus();
 export const SHORTCUTS: Shortcut[] = [
   // Fichier
   { group: 'Fichier', keys: 'Ctrl+N', label: 'Nouveau document', match: (e, m) => plain(e, m, 'n'), run: (c) => c.newDoc() },
+  { group: 'Fichier', keys: 'Ctrl+W', label: 'Fermer le document', match: (e, m) => plain(e, m, 'w') || (m && !e.shiftKey && e.key === 'F4'), run: (c) => c.closeDoc() },
+  { group: 'Fichier', keys: 'Ctrl+Tab', label: 'Document suivant (Ctrl+Maj+Tab : précédent)', match: (e, m) => m && !e.altKey && e.key === 'Tab', run: (c, e) => c.nextDoc(e.shiftKey ? -1 : 1) },
   { group: 'Fichier', keys: 'Ctrl+O', label: 'Ouvrir', match: (e, m) => plain(e, m, 'o') || (m && e.key === 'F12'), run: (c) => c.open() },
   { group: 'Fichier', keys: 'Ctrl+S', label: 'Enregistrer', match: (e, m) => plain(e, m, 's') || (e.shiftKey && !m && e.key === 'F12'), run: (c) => c.save() },
   { group: 'Fichier', keys: 'F12', label: 'Enregistrer sous', match: (e, m) => (!m && !e.shiftKey && e.key === 'F12') || shift(e, m, 's'), run: (c) => c.saveAs() },

@@ -11,7 +11,8 @@ import { openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallbac
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 import * as I from 'lucide';
 import type { JSONContent } from '@tiptap/core';
-import { NodeSelection } from '@tiptap/pm/state';
+import { EditorState, NodeSelection } from '@tiptap/pm/state';
+import { DocTabs } from './doctabs';
 import { createEditor, formatPainter, headings } from './editor';
 import {
   applyTheme, defaultPage, DOC_THEMES, FONT_STACKS, MARGIN_PRESETS, normalizePage, PAPER, uniformMargins, MM_PX,
@@ -66,7 +67,7 @@ const state = {
 const shell = new Shell({
   appName: 'Texte', badge: 'T', accent: APP_COLORS.texte,
   quickActions: { save: () => save(), undo: () => editor.commands.undo(), redo: () => editor.commands.redo() },
-  onRename: (n) => { state.name = n; shell.setTitle(n); paginator.schedule(0); },
+  onRename: (n) => { state.name = n; shell.setTitle(n); paginator.schedule(0); docTabs.render(); scheduleDraft(); },
 });
 
 const pageEl = h('div', { class: 'page' });
@@ -519,6 +520,7 @@ function updateStatus(): void {
 function markDirty(): void {
   state.dirty = true;
   scheduleDraft();
+  docTabs.render();
 }
 async function confirmDiscard(): Promise<boolean> {
   if (!state.dirty) return true;
@@ -536,9 +538,13 @@ function load(name: string, content: string | JSONContent, page: PageSettings = 
   state.page = normalizePage(page);
   applyTheme(pageEl, state.page);
   editor.commands.setContent(typeof content === 'string' ? content : migrateIndents(content), { emitUpdate: false });
+  // Nouvel historique : « Annuler » ne revient pas au document précédent.
+  editor.view.updateState(EditorState.create({ doc: editor.state.doc, plugins: editor.state.plugins }));
+  paginator.invalidate();
   editor.commands.focus('start');
   state.dirty = false;
   shell.setTitle(name);
+  docTabs.render();
   paginator.run();
   spell.schedule(100);
   updateStatus();
@@ -554,25 +560,100 @@ function migrateIndents(json: JSONContent): JSONContent {
   return walk(json);
 }
 let docCounter = 1;
-async function newDoc(html = '<p></p>'): Promise<void> {
+
+// ---------- Onglets : plusieurs documents ouverts ----------
+// Le document affiché vit dans l'éditeur et dans `state` ; les autres gardent leur état complet
+// (texte, historique d'annulation, sélection, mise en page), restauré tel quel au retour sur leur onglet.
+interface DocRec { id: number; name: string; handle: unknown; libId?: string; format: SaveFormat; dirty: boolean; page: PageSettings; lang: Lang; pm?: EditorState; scroll: number }
+let nextDocId = 1;
+const docs: DocRec[] = [];
+let current: DocRec = { id: nextDocId++, name: state.name, handle: undefined, format: 'docx', dirty: false, page: state.page, lang: state.lang, scroll: 0 };
+docs.push(current);
+const docTabs = new DocTabs({
+  tabs: () => docs.map((d) => d === current ? { id: d.id, name: state.name, dirty: state.dirty, active: true } : { id: d.id, name: d.name, dirty: d.dirty, active: false }),
+  select: (id) => { const d = docs.find((x) => x.id === id); if (d) activate(d); },
+  close: (id) => { const d = docs.find((x) => x.id === id); if (d) void closeDoc(d); },
+  add: () => void newDoc(),
+});
+shell.tabsSlot.append(docTabs.el);
+shell.root.classList.add('has-tabs');
+function stash(): void {
+  Object.assign(current, { name: state.name, handle: state.handle, libId: state.libId, format: state.format, dirty: state.dirty,
+    page: state.page, lang: state.lang, pm: editor.state, scroll: scroller.scrollTop });
+}
+/** Affiche un autre document ouvert. */
+function activate(d: DocRec, keepCurrent = true): void {
+  if (d === current && keepCurrent) return;
+  if (keepCurrent) stash();
+  current = d;
+  Object.assign(state, { name: d.name, handle: d.handle, libId: d.libId, format: d.format, dirty: d.dirty, page: d.page });
+  if (d.lang !== state.lang) { state.lang = d.lang; spell.setLang(d.lang); (editor.view.dom as HTMLElement).lang = d.lang; }
+  applyTheme(pageEl, state.page);
+  if (d.pm) editor.view.updateState(d.pm);
+  paginator.invalidate();
+  shell.setTitle(d.name);
+  paginator.run();
+  relayoutTabs(editor.view);
+  spell.schedule(50);
+  updateStatus();
+  ribbon.update();
+  rulers?.schedule();
+  scroller.scrollTop = d.scroll;
+  docTabs.render();
+}
+/** Un document vierge, jamais modifié ni enregistré : on peut l'utiliser au lieu d'ouvrir un onglet de plus. */
+const pristine = () => !state.dirty && !state.handle && !state.libId && editor.isEmpty;
+/** Prépare l'onglet qui va recevoir un document : l'onglet actuel s'il est vierge, sinon un nouveau. */
+function targetTab(): void {
+  if (pristine()) return;
+  stash();
+  current = { id: nextDocId++, name: '', handle: undefined, format: 'docx', dirty: false, page: defaultPage(), lang: state.lang, scroll: 0 };
+  docs.push(current);
+  scroller.scrollTop = 0;
+}
+/** Fermer un document (demande d'abord s'il faut l'enregistrer). Le dernier fermé laisse place à un document vierge. */
+async function closeDoc(d: DocRec = current): Promise<void> {
+  activate(d);
   if (!(await confirmDiscard())) return;
+  const i = docs.indexOf(d);
+  docs.splice(i, 1);
+  if (docs.length) activate(docs[Math.min(i, docs.length - 1)], false);
+  else {
+    current = { id: nextDocId++, name: '', handle: undefined, format: 'docx', dirty: false, page: defaultPage(), lang: state.lang, scroll: 0 };
+    docs.push(current);
+    load(`Document${++docCounter}`, '<p></p>');
+  }
+  scheduleDraft();
+  docTabs.render();
+}
+function cycleDoc(step: number): void {
+  if (docs.length < 2) return;
+  activate(docs[(docs.indexOf(current) + step + docs.length) % docs.length]);
+}
+
+async function newDoc(html = '<p></p>'): Promise<void> {
+  targetTab();
   load(`Document${++docCounter}`, html);
 }
 async function open(): Promise<void> {
-  if (!(await confirmDiscard())) return;
   const f = await openFile(OPENABLE);
   if (f) await openData(f.name, f.data, f.handle);
 }
 async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId?: string): Promise<void> {
   const ext = name.toLowerCase().split('.').pop();
+  // Déjà ouvert dans un onglet : on y va.
+  const already = libId && docs.find((d) => (d === current ? state.libId : d.libId) === libId);
+  if (already) { activate(already); return; }
   try {
     let warnings: string[] = [];
     if (ext === 'docx' || ext === 'odt' || ext === 'rtf') {
       const r = ext === 'docx' ? await readDocx(data) : ext === 'odt' ? await readOdt(data) : readRtf(data);
       warnings = r.warnings;
+      targetTab();
       load(baseName(name), r.doc, r.page, handle, ext, libId);
     } else {
       const r = await importToHtml(name, data);
+      targetTab();
       load(baseName(name), r.html, defaultPage(), undefined, 'docx');
     }
     if (warnings.length) toast(`Document ouvert. ${warnings.join(' · ')}.`, 6000);
@@ -608,7 +689,8 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
       state.libId = await putLibrary(update ? state.libId : undefined, `${state.name}.${format}`, format, blob);
       state.format = format;
       state.dirty = false;
-      store.remove('texte.draft');
+      scheduleDraft();
+      docTabs.render();
     } catch (e) { console.error(e); }
     if (update) { toast(`Enregistré sur cet appareil : ${state.name}.${format}`); return true; }
   }
@@ -624,7 +706,8 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
     state.name = baseName(res.name);
     shell.setTitle(state.name);
     state.dirty = false;
-    store.remove('texte.draft');
+    scheduleDraft();
+    docTabs.render();
   }
   toast(`Enregistré : ${res.name}`);
   return true;
@@ -657,7 +740,10 @@ let draftTimer: number | undefined;
 function scheduleDraft(): void {
   clearTimeout(draftTimer);
   draftTimer = window.setTimeout(() => {
-    store.set('texte.draft', { name: state.name, json: editor.getJSON(), page: state.page, lang: state.lang, format: state.format, at: Date.now() });
+    const list = docs.filter((d) => (d === current ? state.dirty : d.dirty)).map((d) => d === current
+      ? { name: state.name, json: editor.getJSON(), page: state.page, lang: state.lang, format: state.format }
+      : { name: d.name, json: d.pm!.doc.toJSON() as JSONContent, page: d.page, lang: d.lang, format: d.format });
+    if (list.length) store.set('texte.drafts', list); else store.remove('texte.drafts');
   }, 1500);
 }
 
@@ -674,7 +760,6 @@ function openPanel(close: () => void): HTMLElement {
     list.replaceChildren(h('h3', { class: 'bs-h' }, 'Sur cet appareil'),
       ...(entries.length ? entries.map((e) => h('div', { class: 'lib-row' },
         h('button', { class: 'lib-open', onclick: async () => {
-          if (!(await confirmDiscard())) return;
           const data = await readLibrary(e.id);
           close();
           if (data) await openData(e.name, data, undefined, e.id); else toast('Ce document n’est plus disponible.');
@@ -711,6 +796,7 @@ function backstage(): void {
       formatBtn('Images PNG', 'Une image par page (archive .zip s’il y a plusieurs pages)', I.Image, () => exportImages('png')),
       formatBtn('Images JPEG', 'Plus légères, idéales pour partager sur les réseaux', I.Image, () => exportImages('jpeg'))) },
     { label: 'Imprimer', icon: I.Printer, action: () => window.print() },
+    { label: 'Fermer', icon: I.X, action: () => void closeDoc() },
     { label: 'Options', icon: I.Settings, panel: () => h('div', { class: 'bs-list' },
       ...([['auto', 'Automatique (comme le système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const).map(([v, l]) =>
         h('button', { class: getTheme() === v ? 'active' : '', onclick: () => { applyUiTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, `Thème : ${l}`)))) },
@@ -736,7 +822,7 @@ editor.on('transaction', () => ribbon.update());
 (editor.view.dom as HTMLElement).addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('.shape')) shapeText(); });
 let resizeTimer = 0;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitIfNeeded(); updateStatus(); }, 150); });
-window.addEventListener('beforeunload', (e) => { if (state.dirty) e.preventDefault(); });
+window.addEventListener('beforeunload', (e) => { if (state.dirty || docs.some((d) => d !== current && d.dirty)) e.preventDefault(); });
 // Safari (iPad, iPhone) : si la feuille de partage a été refusée faute de geste récent, un bouton la relance.
 setGestureFallback((name, run) => new Promise((resolve) => {
   let done = false;
@@ -764,7 +850,7 @@ window.addEventListener('app-viewport', () => { if (editor.isFocused) requestAni
   scroller.addEventListener('touchend', (e) => { if (e.touches.length < 2 && start) { start = 0; if (state.mode === 'side') paginator.run(); } });
 }
 installShortcuts({
-  editor, newDoc: () => newDoc(), open, save: () => save(), saveAs: () => save(true), print,
+  editor, newDoc: () => newDoc(), open, save: () => save(), closeDoc: () => void closeDoc(), nextDoc: (step) => cycleDoc(step), saveAs: () => save(true), print,
   find: () => nav.open(), replace: () => findReplaceDialog(editor, true), link: setLink, footnote: insertFootnote,
   stepSize, stepPoint, spelling, toggleRibbon, commandSearch: () => cmdSearch.focus(), fontBox: focusFontBox,
   closePanes: () => {
@@ -803,12 +889,20 @@ ribbon.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).close
 // ---------- Démarrage ----------
 (async () => {
   applyTheme(pageEl, state.page);
-  const draft = await store.get<{ name: string; json?: JSONContent; html?: string; page: PageSettings; lang?: Lang; format?: SaveFormat }>('texte.draft');
-  if (draft) {
-    load(draft.name, draft.json ?? draft.html ?? '<p></p>', normalizePage(draft.page), undefined, draft.format ?? 'docx');
-    if (draft.lang && draft.lang !== state.lang) setLang(draft.lang);
-    state.dirty = true;
-    toast('Votre dernier document non enregistré a été récupéré.', 4000);
+  type Draft = { name: string; json?: JSONContent; html?: string; page: PageSettings; lang?: Lang; format?: SaveFormat };
+  const legacy = await store.get<Draft>('texte.draft');
+  const drafts = (await store.get<Draft[]>('texte.drafts')) ?? (legacy ? [legacy] : []);
+  if (legacy) store.remove('texte.draft');
+  if (drafts.length) {
+    // Documents non enregistrés lors de la dernière fermeture : chacun revient dans son onglet.
+    drafts.forEach((draft, i) => {
+      if (i) targetTab();
+      load(draft.name, draft.json ?? draft.html ?? '<p></p>', normalizePage(draft.page), undefined, draft.format ?? 'docx');
+      if (draft.lang && draft.lang !== state.lang) setLang(draft.lang);
+      state.dirty = true;
+    });
+    docTabs.render();
+    toast(drafts.length > 1 ? `${drafts.length} documents non enregistrés ont été récupérés.` : 'Votre dernier document non enregistré a été récupéré.', 4000);
   } else load(state.name, '<p></p>');
   if (state.mode === 'page' && innerWidth < 900) fit(); else setZoom(1);
   await document.fonts.ready;
@@ -816,4 +910,4 @@ ribbon.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).close
 })();
 
 // Pour les tests automatisés et le débogage.
-Object.assign(window as object, { __texte: { editor, paginator, state, MM_PX } });
+Object.assign(window as object, { __texte: { editor, paginator, state, MM_PX, docs } });

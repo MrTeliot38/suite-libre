@@ -48,7 +48,7 @@ export const PaginationExtension = Extension.create({
 
 export type ViewMode = 'page' | 'side' | 'mobile';
 /** Côte à côte en rangées de deux pages (défilement vertical) si le navigateur sait faire passer les colonnes à la ligne. */
-const SIDE_ROWS = typeof CSS !== 'undefined' && CSS.supports('column-wrap', 'wrap') && CSS.supports('column-height', '10px');
+export const SIDE_ROWS = localStorage.getItem('texte.test.nowrap') ? false : typeof CSS !== 'undefined' && CSS.supports('column-wrap', 'wrap') && CSS.supports('column-height', '10px');
 export interface PaginatorHooks {
   settings(): PageSettings;
   title(): string;
@@ -119,6 +119,9 @@ export class Paginator {
 
     // 1. État de mesure : zoom 100 %, affichage vertical, intercalaires à hauteur nulle.
     pe.style.zoom = '1';
+    this.unplace();
+    pe.classList.remove('side-rows');
+    dom.style.width = '';
     pe.classList.remove('side');
     pe.classList.add('pg-measuring');
     Object.assign(dom.style, {
@@ -135,7 +138,8 @@ export class Paginator {
     let originY = dom.getBoundingClientRect().top + g.mTop;
     const units = this.collectUnits(cols > 1, originY);
     const refs = this.collectRefs(originY, g.textW);
-    const breaks = cols > 1 ? this.layoutColumns(units, g, cols) : this.layoutFlow(units, refs, g, originY);
+    // Côte à côte sans « column-wrap » (Safari) : chaque paragraphe reste entier, pour pouvoir déplacer les pages.
+    const breaks = cols > 1 ? this.layoutColumns(units, g, cols) : this.layoutFlow(units, refs, g, originY, !(mode === 'side' && !SIDE_ROWS));
     if (cols > 1) dom.style.paddingRight = `${g.mRight}px`;
     this.setBreaks(breaks);
     pe.classList.remove('pg-measuring');
@@ -182,18 +186,52 @@ export class Paginator {
         pe.style.width = `${per * W - g.gap}px`;
         pe.style.height = `${rows * P - g.gap}px`;
       } else {
-        // Navigateurs sans « column-wrap » (Safari pour l'instant) : toutes les pages sur une rangée.
-        Object.assign(dom.style, {
-          minHeight: '', height: `${g.mTop + P}px`, columnWidth: `${g.textW}px`, columnCount: String(pages),
-          columnGap: `${g.mRight + g.gap + g.mLeft}px`, columnFill: 'auto',
-        });
-        pe.style.width = `${pages * W - g.gap}px`;
-        pe.style.height = `${g.pageH}px`;
+        // Safari : le texte reste sur une colonne de pages, puis chaque page impaire est glissée à droite
+        // de la précédente et remontée d'un cran. Deux pages par rangée, défilement vertical.
+        const per = Math.min(2, pages), rows = Math.ceil(pages / 2);
+        dom.style.width = `${g.pageW}px`;
+        pe.classList.add('side-rows');
+        pe.style.width = `${per * W - g.gap}px`;
+        pe.style.height = `${rows * P - g.gap}px`;
+        this.place(dom, P, W);
       }
     }
     this.renderPages(pages, g, mode === 'side', notesByPage);
     pe.style.zoom = String(this.printing ? 1 : this.hooks.zoom());
     this.hooks.onLayout(pages);
+  }
+
+  /** Oublie la mise en page mémorisée (changement de document dans l'éditeur). */
+  invalidate(): void { this.breaksKey = ''; this.moved = []; }
+
+  private moved: HTMLElement[] = [];
+  /** Déplace chaque bloc vers sa page dans la grille de deux pages par rangée. */
+  private place(dom: HTMLElement, P: number, W: number): void {
+    const view = this.editor.view as unknown as { domObserver: { stop(): void; start(): void } };
+    const top0 = dom.getBoundingClientRect().top;
+    const moves: [HTMLElement, string][] = [];
+    const visit = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect();
+      if (!r.height) return;
+      const k = Math.max(0, Math.floor((r.top - top0 + 1) / P));
+      const k2 = Math.max(k, Math.floor((r.bottom - top0 - 1) / P));
+      // Une liste ou une citation à cheval sur deux pages : on déplace ses éléments un par un.
+      if (k2 > k && /^(UL|OL|LI|BLOCKQUOTE)$/.test(el.tagName)) { for (const c of Array.from(el.children)) visit(c as HTMLElement); return; }
+      if (k > 0) moves.push([el, `translate(${(k % 2) * W}px, ${(Math.floor(k / 2) - k) * P}px)`]);
+    };
+    for (const c of Array.from(dom.children)) visit(c as HTMLElement);
+    view.domObserver.stop();
+    for (const [el, t] of moves) el.style.transform = t;
+    view.domObserver.start();
+    this.moved = moves.map((m) => m[0]);
+  }
+  private unplace(): void {
+    if (!this.moved.length) return;
+    const view = this.editor.view as unknown as { domObserver: { stop(): void; start(): void } };
+    view.domObserver.stop();
+    for (const el of this.moved) el.style.transform = '';
+    view.domObserver.start();
+    this.moved = [];
   }
 
   private setBreaks(breaks: Break[]): void {
@@ -247,7 +285,7 @@ export class Paginator {
   }
 
   /** Répartition en pages d'un document sur une colonne, avec coupure possible à l'intérieur d'un paragraphe. */
-  private layoutFlow(units: Unit[], refs: Ref[], g: PageGeometry, originY: number): Break[] {
+  private layoutFlow(units: Unit[], refs: Ref[], g: PageGeometry, originY: number, inline = true): Break[] {
     const C = g.contentH;
     const availAt = (s: number) => {
       let a = C;
@@ -270,7 +308,7 @@ export class Paginator {
         return;
       }
       for (let guard = 0; u.bottom > boundary + 0.5 && guard < 1000; guard++) {
-        const split = u.node.isTextblock && u.top < boundary - 4 ? this.lineBreak(u, boundary, originY) : null;
+        const split = inline && u.node.isTextblock && u.top < boundary - 4 ? this.lineBreak(u, boundary, originY) : null;
         if (split && split.top > start + 1) {
           breaks.push({ pos: split.pos, inline: true });
           start = split.top;
@@ -359,7 +397,7 @@ export class Paginator {
       return el;
     };
     for (let k = 0; k < pages; k++) {
-      const per = side ? (SIDE_ROWS ? 2 : pages) : 1;
+      const per = side ? Math.min(2, pages) : 1;
       const x = (k % per) * (g.pageW + g.gap);
       const y = Math.floor(k / per) * (g.pageH + g.gap);
       const rows = Math.ceil(pages / per);

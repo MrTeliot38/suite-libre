@@ -21,6 +21,8 @@ export class Shell {
   readonly statusRight: HTMLElement;
   /** Emplacement du champ « Rechercher » de la barre de titre. */
   readonly searchSlot: HTMLElement;
+  /** Bande des onglets de documents, tout en haut (vide tant que l'application n'en met pas). */
+  readonly tabsSlot: HTMLElement;
   private titleInput: HTMLInputElement;
 
   constructor(opts: ShellOptions) {
@@ -46,7 +48,8 @@ export class Shell {
     this.workspace = h('main', { class: 'workspace' });
     this.statusLeft = h('div', { class: 'status-left' });
     this.statusRight = h('div', { class: 'status-right' });
-    this.root = h('div', { class: 'shell' }, titlebar, this.ribbonSlot, this.workspace,
+    this.tabsSlot = h('div', { class: 'tabs-slot' });
+    this.root = h('div', { class: 'shell' }, this.tabsSlot, titlebar, this.ribbonSlot, this.workspace,
       h('footer', { class: 'statusbar' }, this.statusLeft, this.statusRight));
     document.body.append(this.root);
     trackViewport(this.root);

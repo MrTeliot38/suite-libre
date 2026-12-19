@@ -10,8 +10,28 @@ button, .ribbon, .titlebar, .statusbar, .bs-nav { -webkit-user-select: none; use
 .kb-open .statusbar { display: none; }
 button, select, input { font: inherit; color: inherit; }
 
-.shell { display: grid; grid-template-rows: auto auto 1fr auto; grid-template-columns: minmax(0, 1fr); height: 100dvh; }
+.shell { display: grid; grid-template-rows: auto auto auto 1fr auto; grid-template-columns: minmax(0, 1fr); height: 100dvh; }
 .ribbon-slot, .ribbon, .workspace { min-width: 0; }
+
+/* ---------- Onglets de documents (tout en haut) ---------- */
+.tabs-slot:empty { display: none; }
+.shell.has-tabs .titlebar { height: 40px; padding-top: 0; }
+.doc-tabs { display: flex; align-items: flex-end; gap: 2px; height: calc(34px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 8px 0;
+  background: color-mix(in srgb, var(--accent) 72%, #000); color: #fff; }
+.doc-tabs-list { display: flex; align-items: flex-end; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.doc-tabs-list::-webkit-scrollbar { display: none; }
+.doc-tab { position: relative; display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 12px; min-width: 90px; max-width: 220px;
+  border-radius: 8px 8px 0 0; cursor: default; color: rgba(255,255,255,.85); font-size: 13px; flex: 0 1 auto; }
+.doc-tab:hover { background: rgba(255,255,255,.12); }
+.doc-tab.active { background: var(--accent); color: #fff; }
+.doc-tab:focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
+.doc-tab-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-tab-dot { width: 7px; height: 7px; border-radius: 50%; background: #fff; flex: none; display: none; }
+.doc-tab.dirty .doc-tab-dot { display: block; }
+.doc-tab-close, .doc-tab-add { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: inherit; flex: none; }
+.doc-tab-close:hover, .doc-tab-add:hover { background: rgba(255,255,255,.2); }
+.doc-tab-add { margin: 0 0 3px 2px; }
+@media (pointer: coarse) { .doc-tab { height: 32px; } .doc-tab-close { width: 30px; height: 30px; } .doc-tab-add { width: 32px; height: 32px; } }
 
 /* ---------- Barre de titre ---------- */
 .titlebar { display: flex; align-items: center; gap: 8px; height: calc(40px + env(safe-area-inset-top)); padding: 0 8px; padding-top: env(safe-area-inset-top);
@@ -146,7 +166,7 @@ button, select, input { font: inherit; color: inherit; }
 
 /* ---------- Téléphone : barre d'outils en bas, à portée du pouce ---------- */
 @media (max-width: 720px) {
-  .shell { grid-template-rows: auto 1fr auto; }
+  .shell { grid-template-rows: auto auto 1fr auto; }
   .ribbon-slot { order: 3; }
   .workspace { order: 2; }
   .statusbar { display: none; }
@@ -167,7 +187,7 @@ button, select, input { font: inherit; color: inherit; }
 }
 
 @media print {
-  .titlebar, .ribbon-slot, .statusbar, .ui-toast { display: none !important; }
+  .tabs-slot, .titlebar, .ribbon-slot, .statusbar, .ui-toast { display: none !important; }
   body, .shell { display: block; height: auto; overflow: visible; background: #fff; }
   .workspace { overflow: visible; }
 }
