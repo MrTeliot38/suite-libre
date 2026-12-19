@@ -75,6 +75,7 @@
 - Retraits et taquets conservés en docx, odt et rtf.
 - Côte à côte : deux pages par rangée, défilement vertical, partout (Safari compris).
 - Onglets de documents tout en haut, Fichier › Fermer (Ctrl+W), Ctrl+Tab pour passer d'un document à l'autre ; les documents non enregistrés reviennent tous après une fermeture inattendue.
+- Fichier › Quitter Texte ; côte à côte recadré automatiquement quand le document grandit ; « Mise à jour disponible » proposé dans l'application installée (iPad, Android, ordinateur).
 
 ## Lot 1e — Android (en cours)
 - [x] PWA installable depuis Chrome (même adresse que pour l'iPad)

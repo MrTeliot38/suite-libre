@@ -1,0 +1,26 @@
+{
+  "name": "@suite/tableur",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource/arimo": "^5.3.1",
+    "@fontsource/caladea": "^5.3.1",
+    "@fontsource/carlito": "^5.3.1",
+    "@suite/platform": "*",
+    "@suite/ui": "*",
+    "jszip": "^3.10.2",
+    "lucide": "^1.94.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

@@ -12,3 +12,4 @@ export * from './dialog';
 export * from './backstage';
 export * from './theme';
 export { offerInstall } from './install';
+export { offerUpdates, quitApp, type QuitOptions } from './lifecycle';

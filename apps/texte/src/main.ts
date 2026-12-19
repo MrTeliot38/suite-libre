@@ -5,7 +5,7 @@ import './fonts';
 import './document.css';
 import {
   Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme as applyUiTheme, getTheme, APP_COLORS,
-  createCommandSearch, offerInstall, type RibbonTab, type BackstageItem, type IconNode,
+  createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode,
 } from '@suite/ui';
 import { openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
@@ -81,7 +81,16 @@ const paginator = new Paginator(editor, pageEl, {
   title: () => state.name,
   mode: () => state.mode,
   zoom: () => state.zoom,
-  onLayout: (pages) => { state.pages = pages; updateStatus(); rulers?.schedule(); },
+  onLayout: (pages) => {
+    // Côte à côte : quand le document passe d'une à deux pages par rangée (ou l'inverse), on recadre,
+    // pour que la rangée tienne en largeur et que l'on fasse défiler les pages de haut en bas seulement.
+    const perRow = (n: number) => Math.min(2, n);
+    const refit = state.mode === 'side' && perRow(pages) !== perRow(state.pages);
+    state.pages = pages;
+    if (refit) fit();
+    updateStatus();
+    rulers?.schedule();
+  },
   editHeaderFooter: (which) => editHF(which),
   editFootnote: (pos) => editFootnote(pos),
 });
@@ -713,7 +722,7 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
   return true;
 }
 /** Pont vers l'application Android (MainActivity.kt) ; absent ailleurs. */
-const android = (window as unknown as { TexteAndroid?: { takeFile(): string; print(title: string): void } }).TexteAndroid;
+const android = (window as unknown as { TexteAndroid?: { takeFile(): string; print(title: string): void; quit?(): void } }).TexteAndroid;
 function print(): void {
   toast('Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.', 5000);
   if (!android) { setTimeout(() => window.print(), 300); return; }
@@ -755,13 +764,20 @@ async function exportImages(format: 'png' | 'jpeg'): Promise<void> {
 let draftTimer: number | undefined;
 function scheduleDraft(): void {
   clearTimeout(draftTimer);
-  draftTimer = window.setTimeout(() => {
+  draftTimer = window.setTimeout(() => void writeDraft(), 1500);
+}
+/** Enregistre tout de suite les brouillons (avant une mise à jour de l'application). */
+function writeDraft(): Promise<void> {
+  clearTimeout(draftTimer);
+  {
     const list = docs.filter((d) => (d === current ? state.dirty : d.dirty)).map((d) => d === current
       ? { name: state.name, json: editor.getJSON(), page: state.page, lang: state.lang, format: state.format }
       : { name: d.name, json: d.pm!.doc.toJSON() as JSONContent, page: d.page, lang: d.lang, format: d.format });
-    if (list.length) store.set('texte.drafts', list); else store.remove('texte.drafts');
-  }, 1500);
+    return list.length ? store.set('texte.drafts', list) : store.remove('texte.drafts');
+  }
 }
+/** L'application se ferme ou se met à jour : plus d'avertissement de fermeture. */
+let leaving = false;
 
 // ---------- Backstage (Fichier) ----------
 /** Fichier › Ouvrir : parcourir les fichiers, ou reprendre un document gardé sur l'appareil. */
@@ -813,6 +829,7 @@ function backstage(): void {
       formatBtn('Images JPEG', 'Plus légères, idéales pour partager sur les réseaux', I.Image, () => exportImages('jpeg'))) },
     { label: 'Imprimer', icon: I.Printer, action: print },
     { label: 'Fermer', icon: I.X, action: () => void closeDoc() },
+    { label: 'Quitter Texte', icon: I.Power, action: quit },
     { label: 'Options', icon: I.Settings, panel: () => h('div', { class: 'bs-list' },
       ...([['auto', 'Automatique (comme le système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const).map(([v, l]) =>
         h('button', { class: getTheme() === v ? 'active' : '', onclick: () => { applyUiTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, `Thème : ${l}`)))) },
@@ -838,7 +855,7 @@ editor.on('transaction', () => ribbon.update());
 (editor.view.dom as HTMLElement).addEventListener('dblclick', (e) => { if ((e.target as HTMLElement).closest('.shape')) shapeText(); });
 let resizeTimer = 0;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = window.setTimeout(() => { fitIfNeeded(); updateStatus(); }, 150); });
-window.addEventListener('beforeunload', (e) => { if (state.dirty || docs.some((d) => d !== current && d.dirty)) e.preventDefault(); });
+window.addEventListener('beforeunload', (e) => { if (!leaving && (state.dirty || docs.some((d) => d !== current && d.dirty))) e.preventDefault(); });
 // Safari (iPad, iPhone) : si la feuille de partage a été refusée faute de geste récent, un bouton la relance.
 setGestureFallback((name, run) => new Promise((resolve) => {
   let done = false;
@@ -849,6 +866,16 @@ setGestureFallback((name, run) => new Promise((resolve) => {
 }));
 persistStorage();
 offerInstall('Texte');
+offerUpdates('Texte', async () => { await writeDraft(); leaving = true; });
+/** Fichier › Quitter Texte. */
+function quit(): void {
+  void quitApp({
+    appName: 'Texte',
+    unsaved: () => docs.filter((d) => (d === current ? state.dirty : d.dirty)).length,
+    discard: async () => { leaving = true; clearTimeout(draftTimer); await store.remove('texte.drafts'); },
+    nativeQuit: () => { if (!android?.quit) return false; android.quit(); return true; },
+  });
+}
 // Clavier virtuel ouvert ou fermé : le curseur reste visible.
 window.addEventListener('app-viewport', () => { if (editor.isFocused) requestAnimationFrame(() => editor.commands.scrollIntoView()); });
 // Pincer à deux doigts zoome le document (et non toute l'interface), comme dans Word sur iPad.

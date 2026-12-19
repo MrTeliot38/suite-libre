@@ -99,6 +99,12 @@ class MainActivity : TauriActivity() {
       }
     }
 
+    /** Fichier › Quitter Texte : ferme l'application et la retire des applications récentes. */
+    @JavascriptInterface
+    fun quit() {
+      runOnUiThread { finishAndRemoveTask() }
+    }
+
     /** Impression (et « Enregistrer au format PDF ») par le service d'impression d'Android. */
     @JavascriptInterface
     fun print(title: String) {
