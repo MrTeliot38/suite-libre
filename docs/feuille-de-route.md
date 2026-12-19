@@ -80,7 +80,7 @@
 - [x] PWA installable depuis Chrome (même adresse que pour l'iPad)
 - [x] Application Android (APK Tauri) : ouverture par le sélecteur de fichiers, « Enregistrer sous » du système, copie gardée dans l'application
 - [x] Sans accès Internet (permission retirée), APK 0.2.1 publiée sur GitHub
-- [x] Google Play : fiche, déclarations, test fermé « Alpha » 0.2.1 envoyé pour examen le 19/12/2026
+- [x] Google Play : fiche, déclarations, test fermé « Alpha » envoyé pour examen (0.2.1 le 19/12/2026, remplacée par 0.2.2)
 - [ ] Test fermé : 12 testeurs inscrits pendant 14 jours, puis demande de passage en production
 - [x] « Ouvrir avec Texte » depuis l'app Fichiers, une pièce jointe ou « Partager » (0.2.2)
 - [x] Imprimer / Enregistrer en PDF par le service d'impression d'Android (0.2.2)
