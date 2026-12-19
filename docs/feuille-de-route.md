@@ -29,7 +29,7 @@
 - [x] Projet Tauri prêt (installateur .msi / .exe en français, associations .docx / .odt / .rtf)
 - [x] Installateur Windows construit (.msi 5,3 Mo et .exe 4,8 Mo, dossier `installateurs/`)
 - [ ] Signature des installateurs (SignPath Foundation) pour éviter l'avertissement SmartScreen
-- [ ] APK Android : nécessite en plus le SDK Android
+- [x] APK Android (voir lot 1e)
 
 ## Lot 2 — Tableur
 - [ ] Grille virtualisée (canvas) et moteur de formules
@@ -79,6 +79,9 @@
 ## Lot 1e — Android (en cours)
 - [x] PWA installable depuis Chrome (même adresse que pour l'iPad)
 - [x] Application Android (APK Tauri) : ouverture par le sélecteur de fichiers, « Enregistrer sous » du système, copie gardée dans l'application
+- [x] Sans accès Internet (permission retirée), APK 0.2.1 publiée sur GitHub
+- [x] Google Play : fiche, déclarations, test fermé « Alpha » 0.2.1 envoyé pour examen le 19/12/2026
+- [ ] Test fermé : 12 testeurs inscrits pendant 14 jours, puis demande de passage en production
 - [ ] « Ouvrir avec Texte » depuis l'app Fichiers ou une pièce jointe
 - [ ] Imprimer / PDF dans l'application Android (la vue web Android n'imprime pas)
 - [ ] Essai sur un vrai téléphone et une tablette Android
