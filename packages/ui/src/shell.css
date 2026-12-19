@@ -41,6 +41,9 @@ button, select, input { font: inherit; color: inherit; }
 .qa { display: flex; gap: 2px; }
 .qa-btn { border: 0; background: transparent; color: #fff; width: 32px; height: 30px; border-radius: 4px; display: grid; place-items: center; cursor: pointer; }
 .qa-btn:hover { background: rgba(255,255,255,.18); }
+.qa-btn:disabled { opacity: .45; cursor: default; }
+/* Écran tactile : Enregistrer, Annuler et Rétablir restent toujours visibles et faciles à toucher. */
+@media (pointer: coarse) { .qa-btn { width: 40px; height: 36px; } .qa-btn svg { width: 20px; height: 20px; } }
 .title-center { flex: 1; display: flex; justify-content: center; align-items: center; min-width: 0; }
 .doc-title { background: transparent; border: 1px solid transparent; color: #fff; text-align: right; padding: 3px 6px;
   border-radius: 4px; max-width: 50%; min-width: 60px; field-sizing: content; }
@@ -175,7 +178,6 @@ button, select, input { font: inherit; color: inherit; }
     padding-bottom: env(safe-area-inset-bottom); }
   .ribbon-body { margin: 4px 4px 0; box-shadow: none; border: 1px solid var(--border); }
   .rb-btn.large span, .rb-btn.with-label span { display: none; }
-  .qa-btn:nth-child(n+2) { display: none; }
   .app-name { display: none; }
   .doc-title { max-width: 70%; }
   .backstage { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }

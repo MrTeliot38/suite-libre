@@ -26,18 +26,36 @@ export async function openFile(types: FileType[]): Promise<OpenedFile | null> {
     }
   }
   // Repli universel (iOS, Android, Firefox) : sélecteur de fichiers classique.
+  // Safari (iPad, iPhone) n'ouvre le sélecteur que si le champ est dans la page, et grise les fichiers
+  // dont il ne connaît pas l'extension : on donne donc aussi les types MIME.
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = types.flatMap((t) => t.extensions).join(',');
+    const exts = types.flatMap((t) => t.extensions);
+    const mimes = exts.map((e) => MIME_OF[e]).filter(Boolean);
+    input.accept = [...exts, ...mimes].join(',');
+    input.style.cssText = 'position:fixed;left:-1000px;top:0;width:1px;height:1px;opacity:0';
+    document.body.append(input);
+    let done = false;
+    const finish = (r: OpenedFile | null) => { if (done) return; done = true; input.remove(); resolve(r); };
     input.onchange = async () => {
       const file = input.files?.[0];
-      resolve(file ? { name: file.name, data: await file.arrayBuffer() } : null);
+      if (!file) return finish(null);
+      try { finish({ name: file.name, data: await file.arrayBuffer() }); } catch { finish(null); }
     };
-    input.oncancel = () => resolve(null);
+    input.oncancel = () => finish(null);
     input.click();
   });
 }
+
+const MIME_OF: Record<string, string> = {
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.odt': 'application/vnd.oasis.opendocument.text',
+  '.rtf': 'application/rtf',
+  '.txt': 'text/plain',
+  '.html': 'text/html',
+  '.htm': 'text/html',
+};
 
 /** iPad et iPhone (l'iPad se présente comme un Mac dans Safari : on le reconnaît à son écran tactile). */
 export const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
