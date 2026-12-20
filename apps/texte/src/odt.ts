@@ -6,6 +6,7 @@ import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, t
 import { cssToMm, parseTabs, type TabStop, type TocEntry } from './editor';
 import { dataUrlBytes, imageSize, toRaster } from './docx-export';
 import { inkToPng, shapeToPng, type ShapeAttrs } from './objects';
+import { PIC_MARK, attrsFromMeta, preparePicture, readMeta, type PicMeta } from './picture-io';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ' +
@@ -54,14 +55,35 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
     return s;
   };
   const text = (t: string) => esc(t).replace(/\t/g, '<text:tab/>').replace(/ {2,}/g, (m) => ` <text:s text:c="${m.length - 1}"/>`);
-  const frame = async (src: string, w: number, h: number, desc = '') => {
-    const raster = dataUrlBytes(await toRaster(src));
-    if (!raster) return '';
-    const name = `Pictures/img${pictures.length + 1}.${raster.type === 'jpg' ? 'jpg' : raster.type}`;
+  const gStyles = new Map<string, string>(); // propriétés d'habillage → nom du style d'image
+  let floats = ''; // images flottantes à ancrer dans le paragraphe suivant
+  const addPicture = (raster: NonNullable<ReturnType<typeof dataUrlBytes>>, name = `Pictures/img${pictures.length + 1}.${raster.type}`) => {
     pictures.push(name);
     zip.file(name, raster.data);
-    return `<draw:frame draw:name="img${pictures.length}" text:anchor-type="as-char" svg:width="${(w * 0.02646).toFixed(2)}cm" svg:height="${(h * 0.02646).toFixed(2)}cm">` +
-      `<draw:image xlink:href="${name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${desc ? `<svg:desc>${esc(desc)}</svg:desc>` : ''}</draw:frame>`;
+    return name;
+  };
+  const frame = async (src: string, w: number, h: number, desc = '', opts: { title?: string; graphic?: string; anchor?: string; x?: number; y?: number } = {}) => {
+    const raster = dataUrlBytes(await toRaster(src));
+    if (!raster) return '';
+    const name = addPicture(raster);
+    let style = '';
+    if (opts.graphic) {
+      if (!gStyles.has(opts.graphic)) gStyles.set(opts.graphic, `fr${gStyles.size + 1}`);
+      style = ` draw:style-name="${gStyles.get(opts.graphic)}"`;
+    }
+    const pos = opts.x !== undefined ? ` svg:x="${(opts.x * 0.02646).toFixed(2)}cm" svg:y="${((opts.y ?? 0) * 0.02646).toFixed(2)}cm"` : '';
+    return `<draw:frame draw:name="img${pictures.length}"${style} text:anchor-type="${opts.anchor ?? 'as-char'}"${pos} svg:width="${(w * 0.02646).toFixed(2)}cm" svg:height="${(h * 0.02646).toFixed(2)}cm">` +
+      `<draw:image xlink:href="${name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${opts.title ? `<svg:title>${esc(opts.title)}</svg:title>` : ''}${desc ? `<svg:desc>${esc(desc)}</svg:desc>` : ''}</draw:frame>`;
+  };
+  /** Habillage LibreOffice correspondant à celui de Texte. */
+  const graphicOf = (m: PicMeta): string => {
+    const gap = ' fo:margin-left="0.3cm" fo:margin-right="0.3cm" fo:margin-bottom="0.15cm"';
+    const rel = ' style:vertical-pos="top" style:vertical-rel="paragraph" style:horizontal-rel="paragraph"';
+    switch (m.wrap) {
+      case 'left': case 'right': return ` style:wrap="parallel" style:number-wrapped-paragraphs="no-limit" style:horizontal-pos="${m.wrap}"${rel}${gap}`;
+      case 'top': return ` style:wrap="none" style:horizontal-pos="${m.align === 'center' ? 'center' : m.align === 'right' ? 'right' : 'left'}"${rel}${gap}`;
+      default: return ` style:wrap="run-through" style:run-through="${m.wrap === 'behind' ? 'background' : 'foreground'}" style:horizontal-pos="from-left" style:horizontal-rel="paragraph" style:vertical-pos="from-top" style:vertical-rel="paragraph"`;
+    }
   };
 
   const inline = async (nodes: JSONContent[] = []): Promise<string> => {
@@ -101,14 +123,18 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
     return out;
   };
 
+  const takeFloats = () => { const f = floats; floats = ''; return f; };
   const block = async (nodes: JSONContent[] = [], parent = 'Standard'): Promise<string> => {
     let out = '';
     for (const n of nodes) {
+      // Une image flottante s'ancre au paragraphe qui la suit ; sinon dans un paragraphe à elle.
+      if (floats && !['paragraph', 'heading', 'image', 'blockquote', 'bulletList', 'orderedList'].includes(n.type ?? '')) out += `<text:p text:style-name="Standard">${takeFloats()}</text:p>`;
       switch (n.type) {
-        case 'paragraph': out += `<text:p text:style-name="${pStyle(paraProps(n.attrs), parent)}">${await inline(n.content)}</text:p>`; break;
+        case 'paragraph': { const f = takeFloats(); out += `<text:p text:style-name="${pStyle(paraProps(n.attrs), parent)}">${f}${await inline(n.content)}</text:p>`; break; }
         case 'heading': {
           const l = n.attrs?.level ?? 1;
-          out += `<text:h text:style-name="${pStyle(paraProps(n.attrs), `Heading_20_${l}`)}" text:outline-level="${l}">${await inline(n.content)}</text:h>`;
+          const f = takeFloats();
+          out += `<text:h text:style-name="${pStyle(paraProps(n.attrs), `Heading_20_${l}`)}" text:outline-level="${l}">${f}${await inline(n.content)}</text:h>`;
           break;
         }
         case 'blockquote': out += await block(n.content, 'Quotations'); break;
@@ -150,9 +176,22 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
           break;
         }
         case 'image': {
-          const nat = await imageSize(n.attrs?.src);
-          const w = Math.min(n.attrs?.width ?? nat.w, textW);
-          out += `<text:p text:style-name="Standard">${await frame(n.attrs?.src, w, (w * nat.h) / nat.w)}</text:p>`;
+          const p = await preparePicture(n.attrs ?? {}, textW);
+          let title: string | undefined;
+          if (p.meta) {
+            const orig = p.original ? dataUrlBytes(await toRaster(p.original)) : null;
+            if (orig) p.meta.orig = addPicture(orig, `Pictures/texte-orig-${pictures.length + 1}.${orig.type}`).slice(9);
+            title = PIC_MARK + JSON.stringify(p.meta);
+          }
+          const alt = (n.attrs?.alt as string) ?? '';
+          const m = p.meta, wrap = m?.wrap ?? 'inline';
+          if (wrap === 'inline' || !m) {
+            const al = (n.attrs?.align as string) ?? 'left';
+            out += `<text:p text:style-name="${al === 'left' ? 'Standard' : pStyle(paraProps({ textAlign: al }))}">${await frame(p.url, p.w, p.h, alt, { title })}</text:p>`;
+          } else {
+            const free = wrap === 'behind' || wrap === 'front';
+            floats += await frame(p.url, p.w, p.h, alt, { title, graphic: graphicOf(m), anchor: 'paragraph', ...(free ? { x: m.x ?? 0, y: m.y ?? 0 } : {}) });
+          }
           break;
         }
         case 'ink': {
@@ -170,7 +209,8 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
     }
     return out;
   };
-  const body = await block(json.content);
+  let body = await block(json.content);
+  if (floats) body += `<text:p text:style-name="Standard">${takeFloats()}</text:p>`;
 
   const fontDecls = [...fonts].map((f) => `<style:font-face style:name="${esc(f)}" svg:font-family="'${esc(f)}'"/>`).join('');
   const autoP = [...pStyles].map(([k, name]) => {
@@ -181,6 +221,7 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
   const autoT = [...tStyles].map(([props, name]) => `<style:style style:name="${name}" style:family="text"><style:text-properties${props}/></style:style>`).join('');
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls>` +
     `<office:automatic-styles>${autoP}${autoT}` +
+    [...gStyles].map(([props, name]) => `<style:style style:name="${name}" style:family="graphic"><style:graphic-properties${props}/></style:style>`).join('') +
     '<style:style style:name="PageBreak" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:break-after="page"/></style:style>' +
     '<style:style style:name="Tbl" style:family="table"><style:table-properties style:width="100%" table:align="margins"/></style:style>' +
     '<style:style style:name="Cell" style:family="table-cell"><style:table-cell-properties fo:padding="0.1cm" fo:border="0.5pt solid #9aa0aa"/></style:style>' +
@@ -243,7 +284,7 @@ type El = Element;
 const kids = (el: El | null | undefined) => (el ? Array.from(el.children) : []);
 const a = (el: El | null | undefined, name: string) => el?.getAttribute(name) ?? null;
 
-interface StyleInfo { parent?: string; display?: string; text: Record<string, string>; para: Record<string, string>; listBullet?: boolean }
+interface StyleInfo { parent?: string; display?: string; text: Record<string, string>; para: Record<string, string>; graphic?: Record<string, string>; listBullet?: boolean }
 
 export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; page: PageSettings; warnings: string[] }> {
   const zip = await JSZip.loadAsync(data);
@@ -261,7 +302,8 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
     for (const st of Array.from(root.getElementsByTagName('style:style'))) {
       const info: StyleInfo = { parent: a(st, 'style:parent-style-name') ?? undefined, display: a(st, 'style:display-name') ?? a(st, 'style:name') ?? '', text: {}, para: {} };
       for (const c of kids(st)) {
-        const target = c.localName === 'text-properties' ? info.text : c.localName === 'paragraph-properties' ? info.para : null;
+        if (c.localName === 'graphic-properties') info.graphic = {};
+        const target = c.localName === 'text-properties' ? info.text : c.localName === 'paragraph-properties' ? info.para : c.localName === 'graphic-properties' ? info.graphic! : null;
         if (target) for (const at of Array.from(c.attributes)) target[at.name] = at.value;
         // Taquets de tabulation, gardés sous une clé à part.
         const ts = c.localName === 'paragraph-properties' ? kids(c).find((x) => x.localName === 'tab-stops') : undefined;
@@ -283,6 +325,17 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
     return out;
   };
   const props = (name: string | null, kind: 'text' | 'para') => Object.assign({}, ...chain(name).map((s) => s[kind])) as Record<string, string>;
+  /** Habillage d'une image de LibreOffice. */
+  const odfWrap = (f: El, cm: (v: string | null) => number | undefined): Record<string, unknown> => {
+    const anchor = a(f, 'text:anchor-type');
+    if (!anchor || anchor === 'as-char') return {};
+    const g = Object.assign({}, ...chain(a(f, 'draw:style-name')).map((s) => s.graphic ?? {})) as Record<string, string>;
+    const wrap = g['style:wrap'] ?? 'none', hp = g['style:horizontal-pos'] ?? 'left';
+    const align = hp === 'center' ? 'center' : hp === 'right' || hp === 'outside' ? 'right' : 'left';
+    if (wrap === 'run-through') return { wrap: g['style:run-through'] === 'background' ? 'behind' : 'front', align, x: cm(a(f, 'svg:x')) ?? 0, y: cm(a(f, 'svg:y')) ?? 0 };
+    if (wrap === 'none') return { wrap: 'top', align };
+    return { wrap: align === 'right' ? 'right' : 'left', align };
+  };
   const fontFaces = new Map<string, string>();
   for (const ff of Array.from(content.getElementsByTagName('style:font-face')).concat(Array.from(stylesDoc.getElementsByTagName('style:font-face'))))
     fontFaces.set(a(ff, 'style:name')!, (a(ff, 'svg:font-family') ?? a(ff, 'style:name')!).replace(/['"]/g, ''));
@@ -337,7 +390,20 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
           const mime = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml', webp: 'image/webp' } as Record<string, string>)[ext];
           if (!mime) { warnings.add(`Image au format ${ext.toUpperCase()} non prise en charge`); break; }
           const cm = (v: string | null) => { if (!v) return undefined; const n = parseFloat(v); return Math.round(v.endsWith('cm') ? n * 37.8 : v.endsWith('mm') ? n * 3.78 : v.endsWith('in') ? n * 96 : n); };
-          blocksOut.push({ type: 'image', attrs: { src: `data:${mime};base64,${await file.async('base64')}`, width: cm(a(c, 'svg:width')), height: cm(a(c, 'svg:height')) } });
+          const src = `data:${mime};base64,${await file.async('base64')}`;
+          const alt = c.getElementsByTagName('svg:desc')[0]?.textContent ?? '';
+          const meta = readMeta(c.getElementsByTagName('svg:title')[0]?.textContent);
+          const width = cm(a(c, 'svg:width'));
+          let attrs: Record<string, unknown>;
+          if (meta) {
+            const of = meta.orig ? zip.file(`Pictures/${meta.orig}`) : null;
+            const oext = meta.orig?.split('.').pop()?.toLowerCase() ?? '';
+            const omime = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp' } as Record<string, string>)[oext];
+            attrs = attrsFromMeta(meta, src, of && omime ? `data:${omime};base64,${await of.async('base64')}` : null, alt, width);
+          } else {
+            attrs = { src, alt, width, height: cm(a(c, 'svg:height')), ...odfWrap(c, cm) };
+          }
+          blocksOut.push({ type: 'image', attrs });
           break;
         }
         case 'soft-page-break': case 'bookmark': case 'bookmark-start': case 'bookmark-end': break;

@@ -3,6 +3,7 @@
 // format et marges de la page.
 // SPDX-License-Identifier: MPL-2.0
 import JSZip from 'jszip';
+import { anchorWrap, attrsFromMeta, drawingMlFx, readMeta } from './picture-io';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
 import type { TabStop } from './editor';
@@ -273,7 +274,22 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
       const rid = blip?.getAttribute('r:embed') ?? blip?.getAttribute('r:id') ?? null;
       const src = await image(rid, docRels);
       if (!src) { if (!blip) warnings.add('Formes ou zones de texte Word simplifiées'); return; }
-      const img: JSONContent = { type: 'image', attrs: { src, alt: docPr?.getAttribute('descr') ?? '', width: w, height: h } };
+      const alt = docPr?.getAttribute('descr') ?? '';
+      const anchor = c.getElementsByTagName('wp:anchor')[0];
+      const meta = readMeta(docPr?.getAttribute('title'));
+      let attrs: Record<string, unknown>;
+      if (meta) {
+        // Image enregistrée par Texte : on retrouve l'image d'origine et ses réglages.
+        const orig = meta.orig ? await zip.file(`word/media/${meta.orig}`)?.async('base64') : undefined;
+        const ext = meta.orig?.split('.').pop()?.toLowerCase() ?? '';
+        attrs = attrsFromMeta(meta, src, orig && MIME[ext] ? `data:${MIME[ext]};base64,${orig}` : null, alt, w);
+      } else {
+        // Image de Word : rognage, rotation, couleurs et habillage repris tels quels.
+        const fx = drawingMlFx(c);
+        const turned = !!fx?.rot && fx.rot % 180 !== 0;
+        attrs = { src, alt, width: turned ? h : w, fx, ...(anchor ? anchorWrap(anchor) : {}) };
+      }
+      const img: JSONContent = { type: 'image', attrs };
       cur = block();
       blocks.push(img, cur);
     };

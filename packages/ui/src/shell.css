@@ -258,3 +258,35 @@ button, select, input { font: inherit; color: inherit; }
 .app-closed h1 { font-size: 22px; margin: 0 0 8px; }
 .app-closed p { max-width: 440px; margin: 4px 0; color: var(--text-muted); }
 .app-closed-btn { margin-top: 18px; padding: 10px 20px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 600; cursor: pointer; }
+
+/* ---------- Rogner, Format de l'image ---------- */
+.ui-dialog:has(.crop-dlg), .ui-dialog:has(.pf-dlg) { width: min(640px, 100%); }
+.crop-help { margin: 0 0 10px; color: var(--muted, #666); font-size: 13px; }
+.crop-stage { position: relative; margin: 0 auto; touch-action: none; user-select: none; background: #222; }
+.crop-stage img { display: block; width: 100%; height: 100%; pointer-events: none; }
+.crop-box { position: absolute; outline: 2px solid #fff; box-shadow: 0 0 0 9999px rgba(0,0,0,.55); cursor: move; }
+.crop-stage { overflow: hidden; }
+.crop-h { position: absolute; width: 16px; height: 16px; background: #fff; border: 1px solid #333; border-radius: 3px; }
+.crop-nw { left: -8px; top: -8px; cursor: nwse-resize; } .crop-ne { right: -8px; top: -8px; cursor: nesw-resize; }
+.crop-sw { left: -8px; bottom: -8px; cursor: nesw-resize; } .crop-se { right: -8px; bottom: -8px; cursor: nwse-resize; }
+.crop-n { left: calc(50% - 8px); top: -8px; cursor: ns-resize; } .crop-s { left: calc(50% - 8px); bottom: -8px; cursor: ns-resize; }
+.crop-w { top: calc(50% - 8px); left: -8px; cursor: ew-resize; } .crop-e { top: calc(50% - 8px); right: -8px; cursor: ew-resize; }
+@media (pointer: coarse) { .crop-h { width: 26px; height: 26px; } .crop-nw, .crop-sw, .crop-w { left: -13px; } .crop-ne, .crop-se, .crop-e { right: -13px; }
+  .crop-nw, .crop-ne, .crop-n { top: -13px; } .crop-sw, .crop-se, .crop-s { bottom: -13px; } .crop-n, .crop-s { left: calc(50% - 13px); } .crop-w, .crop-e { top: calc(50% - 13px); } }
+.crop-ratios { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; justify-content: center; }
+.crop-ratio.active { background: var(--accent, #0F9D7A); color: #fff; border-color: transparent; }
+.pf-dlg { display: flex; gap: 18px; align-items: flex-start; }
+.pf-preview { flex: 0 0 240px; min-height: 200px; display: flex; align-items: center; justify-content: center; background: repeating-conic-gradient(#eee 0 25%, #fff 0 50%) 0 0 / 16px 16px; border-radius: 6px; padding: 10px; }
+.pf-fields { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.pf-title { font-weight: 600; margin-top: 8px; }
+.pf-row { display: flex; align-items: center; gap: 8px; }
+.pf-row > span:first-child { flex: 0 0 110px; }
+.pf-row input[type=range] { flex: 1; min-width: 0; }
+.pf-row output { width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.pf-row select { flex: 1; }
+.pf-alt { width: 100%; resize: vertical; box-sizing: border-box; font: inherit; }
+@media (max-width: 600px) { .pf-dlg { flex-direction: column; } .pf-preview { flex: none; width: 100%; box-sizing: border-box; } }
+/* Onglet contextuel (Format de l'image) : couleur d'accent, comme dans Office. */
+.ribbon-tab.contextual { color: var(--accent-strong); background: var(--accent-soft); border-radius: 4px 4px 0 0; }
+.ribbon-tab[hidden] { display: none; }
+:root[data-theme="dark"] .ribbon-tab.contextual { color: var(--text); background: color-mix(in srgb, var(--accent) 35%, transparent); }

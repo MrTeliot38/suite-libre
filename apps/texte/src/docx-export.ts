@@ -1,8 +1,10 @@
 // Conversion du document Texte vers Microsoft Word (.docx).
 // SPDX-License-Identifier: MPL-2.0
+import JSZip from 'jszip';
+import { PIC_MARK, preparePicture, type PicMeta } from './picture-io';
 import {
   AlignmentType, Document, ExternalHyperlink, FootnoteReferenceRun, Footer, Header, HeadingLevel, ImageRun, LevelFormat,
-  Packer, PageBreak, PageNumber, PageOrientation, Paragraph, ShadingType, Table, TableCell, TableRow, TabStopType, TextRun, WidthType,
+  HorizontalPositionAlign, HorizontalPositionRelativeFrom, type IFloating, Packer, PageBreak, TextWrappingSide, TextWrappingType, VerticalPositionRelativeFrom, PageNumber, PageOrientation, Paragraph, ShadingType, Table, TableCell, TableRow, TabStopType, TextRun, WidthType,
   type IParagraphOptions, type ParagraphChild,
   Tab,
 } from 'docx';
@@ -52,14 +54,42 @@ export async function toRaster(src: string): Promise<string> {
   });
 }
 
-interface Ctx { toc: TocEntry[]; notes: Record<number, { children: Paragraph[] }>; noteId: number; textW: number }
+interface Ctx {
+  toc: TocEntry[]; notes: Record<number, { children: Paragraph[] }>; noteId: number; textW: number;
+  /** Images flottantes à ancrer dans le paragraphe suivant. */
+  float: ImageRun[];
+  /** Images d'origine à joindre (pour pouvoir annuler le rognage, la rotation…). */
+  origs: { name: string; data: Uint8Array }[];
+}
 
-async function image(src: string, w: number, h: number, alt?: string): Promise<ImageRun | null> {
+async function image(src: string, w: number, h: number, alt?: string, opts: { title?: string; floating?: IFloating } = {}): Promise<ImageRun | null> {
   const img = dataUrlBytes(await toRaster(src));
   if (!img) return null;
   return new ImageRun({ type: img.type, data: img.data, transformation: { width: Math.round(w), height: Math.round(h) },
-    altText: alt ? { name: 'objet', title: 'objet', description: alt } : undefined });
+    altText: alt || opts.title ? { name: 'Image', title: opts.title ?? '', description: alt ?? '' } : undefined, floating: opts.floating });
 }
+
+const EMU = 9525;
+/** Habillage Word correspondant à celui de Texte. */
+function floatingOf(meta: PicMeta): IFloating | undefined {
+  const gap = { left: 114300, right: 114300, top: 0, bottom: 57150 };
+  const H = { relative: HorizontalPositionRelativeFrom.COLUMN } as const;
+  const V = { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 } as const;
+  switch (meta.wrap) {
+    case 'left': case 'right':
+      return { horizontalPosition: { ...H, align: meta.wrap === 'right' ? HorizontalPositionAlign.RIGHT : HorizontalPositionAlign.LEFT }, verticalPosition: V,
+        wrap: { type: TextWrappingType.SQUARE, side: TextWrappingSide.BOTH_SIDES }, margins: gap, allowOverlap: false };
+    case 'top':
+      return { horizontalPosition: { ...H, align: meta.align === 'center' ? HorizontalPositionAlign.CENTER : meta.align === 'right' ? HorizontalPositionAlign.RIGHT : HorizontalPositionAlign.LEFT },
+        verticalPosition: V, wrap: { type: TextWrappingType.TOP_AND_BOTTOM }, margins: gap, allowOverlap: false };
+    case 'behind': case 'front':
+      return { horizontalPosition: { ...H, offset: Math.round((meta.x ?? 0) * EMU) }, verticalPosition: { ...V, offset: Math.round((meta.y ?? 0) * EMU) },
+        wrap: { type: TextWrappingType.NONE }, behindDocument: meta.wrap === 'behind', allowOverlap: true };
+    default: return undefined;
+  }
+}
+/** Paragraphe minuscule qui ne sert qu'à ancrer des images flottantes. */
+const anchorPara = (ctx: Ctx) => new Paragraph({ children: ctx.float.splice(0), spacing: { before: 0, after: 0, line: 20, lineRule: 'exact' } });
 
 async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild[]> {
   const out: ParagraphChild[] = [];
@@ -121,12 +151,14 @@ async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParag
       indent: indentOf(n.attrs),
       tabStops: parseTabs(n.attrs?.tabs).map((t) => ({ type: t.align, position: twip(t.pos), leader: t.leader && t.leader !== 'none' ? t.leader : undefined })),
     };
+    // Une image flottante s'ancre au paragraphe qui la suit ; sinon dans un paragraphe à elle.
+    if (ctx.float.length && !['paragraph', 'heading', 'image', 'blockquote', 'bulletList', 'orderedList'].includes(n.type ?? '')) out.push(anchorPara(ctx));
     switch (n.type) {
       case 'paragraph':
-        out.push(new Paragraph({ ...para, ...extra, children: await runs(n.content, ctx) }));
+        out.push(new Paragraph({ ...para, ...extra, children: [...ctx.float.splice(0), ...await runs(n.content, ctx)] }));
         break;
       case 'heading':
-        out.push(new Paragraph({ ...para, heading: HEADINGS[n.attrs?.level ?? 1], children: await runs(n.content, ctx) }));
+        out.push(new Paragraph({ ...para, heading: HEADINGS[n.attrs?.level ?? 1], children: [...ctx.float.splice(0), ...await runs(n.content, ctx)] }));
         break;
       case 'blockquote':
         out.push(...await blocks(n.content, ctx, { style: 'Quote' }));
@@ -165,11 +197,18 @@ async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParag
         break;
       }
       case 'image': {
-        const src = n.attrs?.src as string;
-        const nat = await imageSize(src);
-        const w = Math.min(n.attrs?.width ?? nat.w, ctx.textW);
-        const r = await image(src, w, (w * nat.h) / nat.w, n.attrs?.alt);
-        if (r) out.push(new Paragraph({ children: [r] }));
+        const p = await preparePicture(n.attrs ?? {}, ctx.textW);
+        let title: string | undefined;
+        if (p.meta) {
+          const orig = p.original ? dataUrlBytes(await toRaster(p.original)) : null;
+          if (orig) { p.meta.orig = `texte-orig-${ctx.origs.length + 1}.${orig.type}`; ctx.origs.push({ name: p.meta.orig, data: orig.data }); }
+          title = PIC_MARK + JSON.stringify(p.meta);
+        }
+        const floating = p.meta ? floatingOf(p.meta) : undefined;
+        const r = await image(p.url, p.w, p.h, n.attrs?.alt ?? undefined, { title, floating });
+        if (!r) break;
+        if (floating) ctx.float.push(r);
+        else out.push(new Paragraph({ children: [r], alignment: ALIGN[(n.attrs?.align as string) ?? 'left'] }));
         break;
       }
       case 'ink': {
@@ -211,11 +250,12 @@ export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntr
   const theme = DOC_THEMES[page.theme];
   const color = hex(theme.color);
   const textWmm = (page.landscape ? page.height : page.width) - m.left - m.right;
-  const ctx: Ctx = { toc, notes: {}, noteId: 0, textW: Math.round(textWmm * 96 / 25.4) };
+  const ctx: Ctx = { toc, notes: {}, noteId: 0, textW: Math.round(textWmm * 96 / 25.4), float: [], origs: [] };
   const levels = (format: (typeof LevelFormat)[keyof typeof LevelFormat], texts: string[]) =>
     texts.map((text, level) => ({ level, format, text, alignment: AlignmentType.LEFT,
       style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } } }));
   const children = await blocks(json.content, ctx);
+  if (ctx.float.length) children.push(anchorPara(ctx));
   const hfW = textWmm * MM;
   const empty = () => new Paragraph('');
   const headers = hfIsEmpty(page.header) ? undefined : { default: new Header({ children: [hfParagraph(page.header, title, hfW)] }), ...(page.differentFirst ? { first: new Header({ children: [empty()] }) } : {}) };
@@ -258,5 +298,20 @@ export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntr
       children,
     }],
   });
-  return Packer.toBlob(doc);
+  const blob = await Packer.toBlob(doc);
+  return ctx.origs.length ? withOriginals(blob, ctx.origs) : blob;
+}
+
+/** Joint les images d'origine au .docx (Word les ignore ; Texte s'en sert pour annuler les retouches). */
+async function withOriginals(blob: Blob, origs: Ctx['origs']): Promise<Blob> {
+  const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+  let types = await zip.file('[Content_Types].xml')!.async('string');
+  for (const o of origs) {
+    zip.file(`word/media/${o.name}`, o.data);
+    const ext = o.name.split('.').pop()!;
+    if (!new RegExp(`Extension="${ext}"`, 'i').test(types))
+      types = types.replace('<Default ', `<Default Extension="${ext}" ContentType="image/${ext === 'jpg' ? 'jpeg' : ext}"/><Default `);
+  }
+  zip.file('[Content_Types].xml', types);
+  return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', compression: 'DEFLATE' });
 }

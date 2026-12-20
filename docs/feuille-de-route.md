@@ -22,6 +22,7 @@
 - [x] Notes de bas de page (numérotation automatique, placées en bas de la bonne page)
 - [x] Lecteur .docx maison (polices, couleurs, alignements, listes, tableaux fusionnés, images, sections, en-têtes et pieds)
 - [x] .odt et .rtf (ouverture et enregistrement), export en images PNG / JPEG (archive .zip si plusieurs pages)
+- [x] Images comme dans Word : rogner, habillage (aligné, encadré, haut et bas, derrière, devant), rotation et miroir, bordure, ombre, coins arrondis, couleurs, compression, texte de remplacement, légende ; onglet « Format de l’image » et menu à l’appui long ; conservé en .docx et .odt
 - [x] Polices embarquées métriquement compatibles : Carlito, Caladea, Arimo, Tinos, Cousine
 - [x] Formes (remplissage, contour, texte) et zones de dessin au doigt, au stylet ou à la souris (onglet Dessin)
 - [x] Correcteur Hunspell français et anglais intégré, suggestions, « Ajouter au dictionnaire »

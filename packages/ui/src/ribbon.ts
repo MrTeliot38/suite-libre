@@ -67,7 +67,7 @@ export interface RibbonGroup {
 export interface RibbonCommand { label: string; path: string; icon?: IconNode; shortcut?: string; action: () => void; isEnabled?: () => boolean }
 
 interface GroupView { group: RibbonGroup; el: HTMLElement; controls: HTMLElement; toggle: HTMLButtonElement }
-export interface RibbonTab { id: string; label: string; groups: RibbonGroup[] }
+export interface RibbonTab { id: string; label: string; groups: RibbonGroup[]; /** Onglet contextuel (ex. « Format de l'image ») : visible seulement quand la fonction renvoie vrai. */ contextual?: () => boolean }
 
 export interface RibbonOptions {
   tabs: RibbonTab[];
@@ -90,7 +90,8 @@ export class Ribbon {
     const tabsBar = h('div', { class: 'ribbon-tabs', role: 'tablist' },
       h('button', { class: 'ribbon-tab file', onclick: () => opts.onFile() }, 'Fichier'),
       ...opts.tabs.map((t) => {
-        const b = h('button', { class: 'ribbon-tab', role: 'tab', onclick: () => this.select(t.id) }, t.label);
+        const b = h('button', { class: `ribbon-tab${t.contextual ? ' contextual' : ''}`, role: 'tab', onclick: () => this.select(t.id) }, t.label);
+        if (t.contextual) b.hidden = true;
         this.tabButtons.set(t.id, b);
         return b;
       }),
@@ -186,6 +187,14 @@ export class Ribbon {
 
   /** Rafraîchit l'état (actif, désactivé, valeurs) des contrôles visibles. */
   update(): void {
+    for (const t of this.opts.tabs) {
+      if (!t.contextual) continue;
+      const on = t.contextual(), b = this.tabButtons.get(t.id)!;
+      if (b.hidden === !on) continue;
+      b.hidden = !on;
+      // L'onglet contextuel disparaît : on revient au premier onglet.
+      if (!on && this.active === t.id) { this.select(this.opts.tabs[0].id); return; }
+    }
     for (const u of this.updaters) u();
   }
 

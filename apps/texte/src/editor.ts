@@ -6,7 +6,7 @@ import { TextStyle, Color, FontFamily, FontSize } from '@tiptap/extension-text-s
 import TextAlign from '@tiptap/extension-text-align';
 import Highlight from '@tiptap/extension-highlight';
 import { TableKit } from '@tiptap/extension-table';
-import Image from '@tiptap/extension-image';
+import { Picture } from './picture-node';
 import Subscript from '@tiptap/extension-subscript';
 import Superscript from '@tiptap/extension-superscript';
 import { CharacterCount, Placeholder } from '@tiptap/extensions';
@@ -221,7 +221,7 @@ export function createEditor(mount: HTMLElement, extra: AnyExtension[] = []): Ed
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       Highlight.configure({ multicolor: true }),
       TableKit.configure({ table: { resizable: true } }),
-      Image.configure({ allowBase64: true, resize: { enabled: true, alwaysPreserveAspectRatio: true, minWidth: 30, minHeight: 20 } }),
+      Picture.configure({ allowBase64: true }),
       Subscript, Superscript, CharacterCount,
       Placeholder.configure({ placeholder: 'Commencez à écrire…' }),
       PageBreak, TableOfContents, Footnote, Shape, Ink, PaginationExtension, ...extra,

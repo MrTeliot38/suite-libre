@@ -10,7 +10,7 @@ import {
 import { openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 import * as I from 'lucide';
-import type { JSONContent } from '@tiptap/core';
+import { generateHTML, type JSONContent } from '@tiptap/core';
 import { EditorState, NodeSelection } from '@tiptap/pm/state';
 import { DocTabs } from '@suite/ui';
 import { createEditor, formatPainter, headings } from './editor';
@@ -31,6 +31,8 @@ import { SpellChecker, type Lang } from './spell';
 import { TEMPLATES } from './templates';
 import { CASE_MODES, changeCase } from './textcase';
 import { createMiniBar } from './minibar';
+import { createPictureTools } from './picture-ui';
+import { flattenDocImages } from './picture-io';
 import { NavPane, SearchHighlight } from './navpane';
 import { installShortcuts, shortcutsDialog } from './keyboard';
 import { TabLayout, relayoutTabs } from './tabs';
@@ -442,6 +444,8 @@ const tabs: RibbonTab[] = [
   ] },
 ];
 
+const pictureTools = createPictureTools(editor);
+tabs.push(pictureTools.tab);
 const ribbon = new Ribbon({ tabs, onFile: () => backstage() });
 shell.ribbonSlot.append(ribbon.el);
 
@@ -674,6 +678,9 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
 const docCss = () => `body{font-family:${FONT_STACKS[DOC_THEMES[state.page.theme].body]};max-width:800px;margin:2em auto;line-height:1.4}` +
   `h1,h2,h3{color:${DOC_THEMES[state.page.theme].color}}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}sup.fn-ref{color:#555}`;
 
+/** Largeur du texte (px) d'après la page et les marges. */
+const textWidthPx = () => ((state.page.landscape ? state.page.height : state.page.width) - state.page.margins.left - state.page.margins.right) * 96 / 25.4;
+
 async function save(saveAs = false, format: SaveFormat = state.format): Promise<boolean> {
   const json = editor.getJSON();
   const toc = headings(editor);
@@ -681,9 +688,9 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
   try {
     if (format === 'docx') blob = await toDocx(json, state.page, toc, state.name);
     else if (format === 'odt') blob = await toOdt(json, state.page, toc, state.name);
-    else if (format === 'rtf') blob = await toRtf(json, state.page, toc, state.name);
+    else if (format === 'rtf') blob = await toRtf(await flattenDocImages(json, textWidthPx()), state.page, toc, state.name);
     else if (format === 'txt') blob = new Blob([editor.getText({ blockSeparator: '\n' })], { type: 'text/plain;charset=utf-8' });
-    else blob = new Blob([htmlDocument(state.name, editor.getHTML(), docCss())], { type: 'text/html;charset=utf-8' });
+    else blob = new Blob([htmlDocument(state.name, generateHTML(await flattenDocImages(json, textWidthPx()), editor.extensionManager.extensions), docCss())], { type: 'text/html;charset=utf-8' });
   } catch (e) {
     console.error(e);
     toast('L’enregistrement a échoué.');
