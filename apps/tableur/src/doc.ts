@@ -1,11 +1,12 @@
 // Document ouvert : classeur, feuille active, sélection, calcul et historique (Annuler / Rétablir).
 // Toutes les modifications passent par ici, ce qui permet de les annuler.
 // SPDX-License-Identifier: MPL-2.0
-import { Sheet, Workbook, norm, shiftRange, type Cell, type Range, type Style, type AutoFilter, type FilterCrit, type CondRule, type Validation, type Chart, isEmptyStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
+import { Sheet, Workbook, norm, shiftRange, type Cell, type Range, type Style, type AutoFilter, type FilterCrit, type CondRule, type Validation, type Chart, type Picture, type Pivot, isEmptyStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { Engine } from './calc';
 import { adjustFormula, fromLocal, renameSheetInFormula, shiftFormula, FormulaError } from './formula';
 import { parseInput, isDateFormat, dateToSerial, serialToParts, formatValue } from './numfmt';
 import { matchCrit } from './cond';
+import { computePivot, pivotSource, pivotWidths } from './pivot';
 
 type CellPatch = { sheet: Sheet; key: number; before?: Cell; after?: Cell };
 interface Step {
@@ -64,10 +65,13 @@ export class SpreadDoc {
   }
 
   /** Écrit une cellule (undefined l'efface) en mémorisant l'état précédent. */
-  write(sheet: Sheet, r: number, c: number, cell: Cell | undefined): void {
+  write(sheet: Sheet, r: number, c: number, cell: Cell | undefined, note: 'keep' | 'replace' = 'keep'): void {
     const key = Sheet.key(r, c);
     const before = sheet.cells.get(key);
-    if (cell && cell.v === null && cell.f === undefined && isEmptyStyle(cell.s)) cell = undefined;
+    // Le commentaire reste sur la cellule quand on change sa valeur ou son format (sauf si la cellule entière est remplacée).
+    if (note === 'keep' && before?.n !== undefined && !(cell && 'n' in cell)) cell = { ...(cell ?? { v: null }), n: before.n };
+    if (cell && cell.n === undefined) delete cell.n;
+    if (cell && cell.v === null && cell.f === undefined && isEmptyStyle(cell.s) && cell.n === undefined) cell = undefined;
     if (this.tx && !this.tx.sheets && !this.tx.sheetState?.some((s) => s.sheet === sheet)) {
       const prev = this.tx.cells.find((p) => p.sheet === sheet && p.key === key);
       if (prev) prev.after = cloneCell(cell);
@@ -184,7 +188,7 @@ export class SpreadDoc {
         const r = Math.floor(key / 16384), c = key % 16384;
         if (r < g.r1 || r > g.r2 || c < g.c1 || c > g.c2) continue;
         const cell = s.cells.get(key)!;
-        if (what === 'all') this.write(s, r, c, undefined);
+        if (what === 'all') this.write(s, r, c, undefined, 'replace');
         else if (what === 'contents') this.write(s, r, c, cell.s ? { v: null, s: { ...cell.s } } : undefined);
         else this.write(s, r, c, { v: cell.v, f: cell.f });
       }
@@ -287,6 +291,7 @@ export class SpreadDoc {
         for (const cell of s.cells.values()) if (cell.f !== undefined) cell.f = adjustFormula(cell.f, s.name, target.name, axis, at, count);
         for (const ch of s.charts) ch.data = adjustFormula(ch.data, s.name, target.name, axis, at, count);
         for (const v of s.validations) if (v.source) v.source = adjustFormula(v.source, s.name, target.name, axis, at, count);
+        for (const p of s.pivots) p.source = adjustFormula(p.source, s.name, target.name, axis, at, count);
       }
       // Règles, listes et filtre de la feuille suivent les lignes ou colonnes.
       const move = <T extends { range: Range }>(list: T[]) => list.flatMap((x) => { const g = shiftRange(x.range, axis, at, count); return g ? [{ ...x, range: g }] : []; });
@@ -354,7 +359,12 @@ export class SpreadDoc {
     if (other && other !== this.wb.sheets[i]) return 'Une autre feuille porte déjà ce nom.';
     const old = this.wb.sheets[i].name;
     this.change('Renommer la feuille', () => this.allSheets(() => {
-      for (const s of this.wb.sheets) for (const cell of s.cells.values()) if (cell.f !== undefined) cell.f = renameSheetInFormula(cell.f, old, name);
+      for (const s of this.wb.sheets) {
+        for (const cell of s.cells.values()) if (cell.f !== undefined) cell.f = renameSheetInFormula(cell.f, old, name);
+        for (const ch of s.charts) ch.data = renameSheetInFormula(ch.data, old, name);
+        for (const v of s.validations) if (v.source) v.source = renameSheetInFormula(v.source, old, name);
+        for (const p of s.pivots) p.source = renameSheetInFormula(p.source, old, name);
+      }
       this.wb.sheets[i].name = name;
     }));
     return null;
@@ -429,7 +439,7 @@ export class SpreadDoc {
         const old = s.get(r, c);
         if (mode === 'values') this.write(s, r, c, src ? { v: src.v, s: old?.s } : old?.s ? { v: null, s: old.s } : undefined);
         else if (mode === 'formats') this.write(s, r, c, { v: old?.v ?? null, f: old?.f, s: src?.s ? { ...src.s } : undefined });
-        else this.write(s, r, c, src ? { ...cloneCell(src)!, f: src.f !== undefined ? shiftFormula(src.f, r - p.srcR, c - p.srcC) : undefined } : undefined);
+        else this.write(s, r, c, src ? { ...cloneCell(src)!, f: src.f !== undefined ? shiftFormula(src.f, r - p.srcR, c - p.srcC) : undefined } : undefined, 'replace');
       }
     });
   }
@@ -512,15 +522,88 @@ export class SpreadDoc {
     const s = this.sheet;
     this.change('Insérer un graphique', () => this.structural(s, () => { s.charts.push(structuredClone(ch)); }));
   }
-  updateChart(id: string, patch: Partial<Chart>, label = 'Modifier le graphique'): void {
+  /** Modifie un graphique ou une image (position, taille, réglages). */
+  updateChart(id: string, patch: Partial<Chart> | Partial<Picture>, label = 'Modifier le graphique'): void {
     const s = this.sheet;
-    const ch = s.charts.find((x) => x.id === id);
-    if (!ch) return;
-    this.change(label, () => this.structural(s, () => { Object.assign(ch, structuredClone(patch)); }));
+    const obj = s.charts.find((x) => x.id === id) ?? s.images.find((x) => x.id === id);
+    if (!obj) return;
+    this.change(label, () => this.structural(s, () => { Object.assign(obj, structuredClone(patch)); }));
   }
   removeChart(id: string): void {
     const s = this.sheet;
-    this.change('Supprimer le graphique', () => this.structural(s, () => { s.charts = s.charts.filter((x) => x.id !== id); }));
+    const pic = s.images.some((x) => x.id === id);
+    this.change(pic ? 'Supprimer l’image' : 'Supprimer le graphique', () => this.structural(s, () => {
+      s.charts = s.charts.filter((x) => x.id !== id);
+      s.images = s.images.filter((x) => x.id !== id);
+    }));
+  }
+  addImage(p: Picture): void {
+    const s = this.sheet;
+    this.change('Insérer une image', () => this.structural(s, () => { s.images.push({ ...p }); }));
+  }
+
+  // ---------- Tableaux croisés dynamiques ----------
+  /** Crée ou met à jour un tableau croisé sur la feuille donnée (la feuille active par défaut). Renvoie un message d'erreur ou null. */
+  applyPivot(p: Pivot, target = this.sheet, label = 'Tableau croisé dynamique'): string | null {
+    const src = pivotSource(p, target, this.engine);
+    if (!src) return 'La source doit comporter une ligne de titres et au moins une ligne de données.';
+    const out = computePivot(p, src);
+    const g: Range = { r1: p.r, c1: p.c, r2: p.r + out.length - 1, c2: p.c + Math.max(...out.map((r) => r.length)) - 1 };
+    // Le résultat ne doit pas recouvrir la source (sur la même feuille).
+    const a = this.engine.areaOf(p.source, target);
+    if (a && a.sheet === target && !(g.r2 < a.r1 || g.r1 > a.r2 || g.c2 < a.c1 || g.c1 > a.c2)) return 'Le tableau croisé recouvrirait les données source : choisissez un autre emplacement.';
+    const other = target.pivots.find((x) => x.id !== p.id && x.area && !(g.r2 < x.area.r1 || g.r1 > x.area.r2 || g.c2 < x.area.c1 || g.c1 > x.area.c2));
+    if (other) return 'Un autre tableau croisé occupe déjà cet emplacement.';
+    this.change(label, () => this.structural(target, () => {
+      const old = target.pivots.find((x) => x.id === p.id);
+      if (old?.area) for (let r = old.area.r1; r <= old.area.r2; r++) for (let c = old.area.c1; c <= old.area.c2; c++) target.cells.delete(Sheet.key(r, c));
+      out.forEach((row, i) => row.forEach((cell, j) => {
+        const key = Sheet.key(p.r + i, p.c + j);
+        if (cell.v === null && isEmptyStyle(cell.s)) target.cells.delete(key);
+        else target.cells.set(key, { v: cell.v, ...(cell.s && !isEmptyStyle(cell.s) ? { s: { ...cell.s } } : {}) });
+      }));
+      // Colonnes élargies au besoin (jamais rétrécies).
+      pivotWidths(out).forEach((w, j) => { if (w > target.colWidth(p.c + j)) target.colW.set(p.c + j, Math.round(w)); });
+      const next = { ...structuredClone(p), area: g };
+      target.pivots = old ? target.pivots.map((x) => (x.id === p.id ? next : x)) : [...target.pivots, next];
+    }));
+    return null;
+  }
+  /** Recalcule tous les tableaux croisés du classeur (après modification des données source). */
+  refreshPivots(): number {
+    let n = 0;
+    this.change('Actualiser les tableaux croisés', () => {
+      for (const s of this.wb.sheets) for (const p of [...s.pivots]) if (!this.applyPivot(p, s)) n++;
+    });
+    return n;
+  }
+  removePivot(id: string, target = this.sheet): void {
+    this.change('Supprimer le tableau croisé', () => this.structural(target, () => {
+      const p = target.pivots.find((x) => x.id === id);
+      if (p?.area) for (let r = p.area.r1; r <= p.area.r2; r++) for (let c = p.area.c1; c <= p.area.c2; c++) target.cells.delete(Sheet.key(r, c));
+      target.pivots = target.pivots.filter((x) => x.id !== id);
+    }));
+  }
+  pivotAt(r: number, c: number, s = this.sheet): Pivot | undefined {
+    return s.pivots.find((p) => p.area && r >= p.area.r1 && r <= p.area.r2 && c >= p.area.c1 && c <= p.area.c2);
+  }
+
+  // ---------- Commentaires ----------
+  setNote(r: number, c: number, text: string | null): void {
+    const s = this.sheet;
+    const old = s.get(r, c);
+    const t = text?.replace(/\s+$/, '') || undefined;
+    if ((old?.n ?? undefined) === t) return;
+    this.change(t ? (old?.n ? 'Modifier le commentaire' : 'Nouveau commentaire') : 'Supprimer le commentaire', () => this.write(s, r, c, { v: old?.v ?? null, f: old?.f, s: old?.s, n: t }));
+  }
+  clearNotes(range: Range): void {
+    const g = norm(range), s = this.sheet;
+    this.change('Supprimer les commentaires', () => {
+      for (const [k, cell] of [...s.cells]) {
+        const r = Math.floor(k / 16384), c = k % 16384;
+        if (cell.n !== undefined && r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2) this.write(s, r, c, { ...cell, n: undefined });
+      }
+    });
   }
 
   // ---------- Données ----------
@@ -549,7 +632,7 @@ export class SpreadDoc {
         const r = r1 + i;
         row.cells.forEach((cell, j) => {
           const c = g.c1 + j;
-          this.write(s, r, c, cell ? { ...cell, f: cell.f !== undefined ? shiftFormula(cell.f, r - row.r, 0) : undefined } : undefined);
+          this.write(s, r, c, cell ? { ...cell, f: cell.f !== undefined ? shiftFormula(cell.f, r - row.r, 0) : undefined } : undefined, 'replace');
         });
       });
     });
@@ -575,7 +658,7 @@ export class SpreadDoc {
       const start = g.r1 + (header ? 1 : 0);
       for (let r = start; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
         const row = keep[r - start];
-        this.write(s, r, c, row ? row[c - g.c1] : undefined);
+        this.write(s, r, c, row ? row[c - g.c1] : undefined, 'replace');
       }
     });
     return removed;
@@ -587,7 +670,7 @@ function restoreSheet(ref: Sheet, data: Sheet, withName = true): void {
   const c = data.clone();
   ref.cells = c.cells; ref.colW = c.colW; ref.rowH = c.rowH; ref.merges = c.merges;
   ref.frozenRows = c.frozenRows; ref.frozenCols = c.frozenCols; ref.gridlines = c.gridlines;
-  ref.autoFilter = c.autoFilter; ref.filtered = c.filtered; ref.cond = c.cond; ref.validations = c.validations; ref.charts = c.charts;
+  ref.autoFilter = c.autoFilter; ref.filtered = c.filtered; ref.cond = c.cond; ref.validations = c.validations; ref.charts = c.charts; ref.images = c.images; ref.pivots = c.pivots;
   if (withName) ref.name = c.name;
 }
 

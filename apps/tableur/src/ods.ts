@@ -3,6 +3,9 @@
 import JSZip from 'jszip';
 import { Sheet, Workbook, CellError, colName, colIndex, styleKey, parseCellName, type Cell, type Style, type Border, type BorderStyle, type Validation, type ValidKind, type CondOp, type FilterCrit, type Range, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { applyFilter } from './doc';
+import { pivotsToJson, pivotsFromJson } from './pivot';
+import { condXml, condStyleXml, readCond, chartObjectXml, readChartObject } from './ods-extra';
+import { engineFor } from './xlsx-extra';
 import { quoteSheet } from './formula';
 import { esc, parseXml, kids, kid, all } from './xlsx';
 import { dateToSerial, serialToParts, isDateFormat } from './numfmt';
@@ -12,6 +15,8 @@ const NS = {
   table: 'urn:oasis:names:tc:opendocument:xmlns:table:1.0', office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0',
   style: 'urn:oasis:names:tc:opendocument:xmlns:style:1.0', fo: 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0',
   text: 'urn:oasis:names:tc:opendocument:xmlns:text:1.0', number: 'urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0',
+  svg: 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0', xlink: 'http://www.w3.org/1999/xlink',
+  draw: 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0',
 };
 const a = (el: Element | undefined, ns: keyof typeof NS, name: string) => el?.getAttributeNS(NS[ns], name) ?? null;
 
@@ -25,6 +30,12 @@ function lengthPx(v: string | null): number | null {
   return Math.round(n * f);
 }
 const pxToCm = (px: number) => `${(px * 2.54 / 96).toFixed(3)}cm`;
+/** Position d'un cadre en pixels de feuille (cellule d'ancrage éventuelle + décalage). */
+function frameBox(s: Sheet, el: Element, r: number, c: number): { x: number; y: number; w: number; h: number } {
+  let x = lengthPx(a(el, 'svg', 'x')) ?? 0, y = lengthPx(a(el, 'svg', 'y')) ?? 0;
+  if (r >= 0) { for (let i = 0; i < c; i++) x += s.colWidth(i); for (let i = 0; i < r; i++) y += s.rowH.get(i) ?? DEFAULT_ROW_H; }
+  return { x, y, w: Math.max(4, lengthPx(a(el, 'svg', 'width')) ?? 200), h: Math.max(4, lengthPx(a(el, 'svg', 'height')) ?? 150) };
+}
 
 function parseBorder(v: string | null): Border | undefined {
   if (!v || v === 'none') return undefined;
@@ -129,6 +140,7 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
     validations.set(name, parsed);
   }
   const wb = new Workbook(false);
+  let unsupported = 0;
   for (const t of all(doc, 'table')) {
     if (t.parentElement?.localName !== 'spreadsheet') continue;
     const sheet = new Sheet((a(t, 'table', 'name') ?? `Feuil${wb.sheets.length + 1}`).slice(0, 31));
@@ -151,6 +163,8 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       }
       c0 += n;
     }
+    // Images et objets : dans <table:shapes> (position absolue) ou ancrés à une cellule (position relative).
+    const frames: { el: Element; r: number; c: number }[] = kids(kid(t, 'shapes'), 'frame').map((el) => ({ el, r: -1, c: -1 }));
     let r = 0;
     const rows = all(t, 'table-row');
     for (const row of rows) {
@@ -163,7 +177,7 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       for (let k = 0; k < times; k++) {
         if (a(row, 'table', 'visibility') === 'collapse') sheet.rowH.set(r + k, 0);
         else if (h !== undefined && Math.abs(h - DEFAULT_ROW_H) > 1 && (hasContent || repeat < 100)) sheet.rowH.set(r + k, h);
-        if (hasContent) readRow(cells, sheet, r + k, colStyles, resolve, mark);
+        if (hasContent) readRow(cells, sheet, r + k, colStyles, resolve, mark, k === 0 ? frames : null);
       }
       r += repeat;
       if (r > 1_048_576) break;
@@ -185,9 +199,38 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       }
       for (const g of runs) sheet.validations.push({ ...structuredClone(v), range: g });
     }
+    // Mise en forme conditionnelle (extension de LibreOffice).
+    try { readCond(t, sheet, resolve); } catch { warnings.push(`certaines règles de la feuille « ${sheet.name} » n’ont pas pu être lues`); }
+    for (const f of frames) {
+      // Graphique : objet intégré (l'image qui l'accompagne n'est qu'un aperçu).
+      const obj = kid(f.el, 'object');
+      if (obj) {
+        const dir = (a(obj, 'xlink', 'href') ?? '').replace(/^\.\//, '').replace(/\/$/, '');
+        const xml = dir ? await zip.file(`${dir}/content.xml`)?.async('string') : undefined;
+        const ch = xml ? readChartObject(xml, sheet.name) : null;
+        if (!ch) { unsupported++; continue; }
+        const box = frameBox(sheet, f.el, f.r, f.c);
+        sheet.charts.push({ ...ch, id: `ch${sheet.charts.length + 1}${Math.random().toString(36).slice(2, 6)}`, ...box, w: Math.max(120, box.w), h: Math.max(90, box.h) });
+        continue;
+      }
+      const img = kid(f.el, 'image');
+      const href = img ? a(img, 'xlink', 'href') : null;
+      if (!href) { unsupported++; continue; }
+      const path = href.replace(/^\.\//, '');
+      const ext = path.split('.').pop()?.toLowerCase() ?? '';
+      const type = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : '';
+      const data = type ? await zip.file(path)?.async('base64') : undefined;
+      if (!data) { unsupported++; continue; }
+      const box = frameBox(sheet, f.el, f.r, f.c);
+      const title = kid(f.el, 'title')?.textContent || kid(f.el, 'desc')?.textContent || undefined;
+      sheet.images.push({ id: `img${sheet.images.length + 1}${Math.random().toString(36).slice(2, 6)}`, src: `data:${type};base64,${data}`, name: title, ...box });
+    }
     wb.sheets.push(sheet);
   }
   if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
+  const metaXml = await zip.file('meta.xml')?.async('string');
+  const tcdMeta = metaXml ? all(parseXml(metaXml), 'user-defined').find((e) => e.getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:meta:1.0', 'name') === 'TableurTCD') : undefined;
+  if (tcdMeta?.textContent) pivotsFromJson(wb.sheets, tcdMeta.textContent);
   // Filtres automatiques (plages de base de données avec boutons).
   for (const dr of all(doc, 'database-range')) {
     if (a(dr, 'table', 'display-filter-buttons') !== 'true') continue;
@@ -215,16 +258,17 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
     sh.autoFilter = { range, cols };
     applyFilter(sh);
   }
-  if (all(doc, 'object').length || content.includes('chart:')) warnings.push('les graphiques ne sont pas encore affichés (ouvrez le fichier .xlsx pour les retrouver)');
-  if (content.includes('calcext:conditional-format')) warnings.push('la mise en forme conditionnelle n’est pas encore lue dans les fichiers .ods');
-  if (all(doc, 'image').length) warnings.push('les images ne sont pas encore affichées');
+  if (unsupported) warnings.push(`${unsupported} objet${unsupported > 1 ? 's' : ''} (forme, image d’un format non pris en charge…) ne ${unsupported > 1 ? 'sont' : 'est'} pas affiché${unsupported > 1 ? 's' : ''}`);
   return { wb, warnings, active: 0 };
 }
 
 function readRow(cells: Element[], sheet: Sheet, r: number, colStyles: (string | null)[], resolve: (n: string | null) => Style | undefined,
-  mark: (name: string, r: number, c: number, n: number) => void): void {
+  mark: (name: string, r: number, c: number, n: number) => void, frames: { el: Element; r: number; c: number }[] | null): void {
   let c = 0;
   for (const e of cells) {
+    if (frames) for (const fr of kids(e, 'frame')) frames.push({ el: fr, r, c });
+    const ann = kid(e, 'annotation');
+    const note = ann ? kids(ann, 'p').map(paraText).join('\n').replace(/\s+$/, '') : '';
     const repeat = Math.min(+(a(e, 'table', 'number-columns-repeated') ?? 1), 16384 - c);
     const dv = a(e, 'table', 'content-validation-name');
     if (dv) mark(dv, r, c, Math.min(repeat, 256));
@@ -247,11 +291,12 @@ function readRow(cells: Element[], sheet: Sheet, r: number, colStyles: (string |
       if (typeof v === 'string' && formula && /^(Err:|#)/.test(v)) v = new CellError('#VALUE!');
     }
     const f = formula && !covered ? odfFormulaToEn(formula) : undefined;
-    const content = v !== null || f !== undefined || (style && repeat < 50);
-    if (content) for (let k = 0; k < (v !== null || f !== undefined ? Math.min(repeat, 1000) : repeat); k++) {
+    const content = v !== null || f !== undefined || note || (style && repeat < 50);
+    if (content) for (let k = 0; k < (v !== null || f !== undefined || note ? Math.min(repeat, 1000) : repeat); k++) {
       const cell: Cell = { v };
       if (f !== undefined) cell.f = f;
       if (style) cell.s = { ...style };
+      if (note) cell.n = note;
       sheet.cells.set(Sheet.key(r, c + k), cell);
     }
     const cs = +(a(e, 'table', 'number-columns-spanned') ?? 1), rs = +(a(e, 'table', 'number-rows-spanned') ?? 1);
@@ -486,6 +531,37 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
     const filter = conds.length ? `<table:filter>${conds.length > 1 ? `<table:filter-and>${conds.join('')}</table:filter-and>` : conds[0]}</table:filter>` : '';
     dbXml.push(`<table:database-range table:name="__Anonymous_Sheet_DB__${i}" table:target-range-address="${esc(odfAddr(s.name, af.range))}" table:display-filter-buttons="true">${filter}</table:database-range>`);
   });
+  // Images : enregistrées dans Pictures/ et posées sur la feuille (<table:shapes>).
+  const pictures: { path: string; type: string; data: string }[] = [];
+  const objects: { dir: string; xml: string }[] = [];
+  const engine = wb.sheets.some((s) => s.charts.length) ? engineFor(wb) : null;
+  // Styles nommés de la mise en forme conditionnelle (dans styles.xml).
+  const cfStyles = new Map<string, string>();
+  const cfStyle = (st: Style) => {
+    const key = styleKey(st);
+    let n = cfStyles.get(key);
+    if (!n) { n = `TableurCF${cfStyles.size + 1}`; cfStyles.set(key, n); cfXml.push(condStyleXml(n, st)); }
+    return n;
+  };
+  const cfXml: string[] = [];
+  const shapesOf = (s: Sheet) => {
+    const frames = s.images.map((p, k) => {
+      const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(p.src);
+      if (!m) return '';
+      const type = m[1], ext = type === 'image/jpeg' ? 'jpg' : type === 'image/gif' ? 'gif' : type === 'image/svg+xml' ? 'svg' : type === 'image/webp' ? 'webp' : 'png';
+      const path = `Pictures/image${pictures.length + 1}.${ext}`;
+      pictures.push({ path, type, data: m[2] ? m[3] : btoa(unescape(encodeURIComponent(decodeURIComponent(m[3])))) });
+      return `<draw:frame draw:z-index="${k}" draw:name="${esc(p.name || `Image ${k + 1}`)}" svg:width="${pxToCm(p.w)}" svg:height="${pxToCm(p.h)}" svg:x="${pxToCm(p.x)}" svg:y="${pxToCm(p.y)}">` +
+        `<draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${p.name ? `<svg:title>${esc(p.name)}</svg:title>` : ''}</draw:frame>`;
+    }).join('') + s.charts.map((ch, k) => {
+      // Graphique : objet OpenDocument intégré, relié aux cellules de la feuille.
+      const dir = `Object ${objects.length + 1}`;
+      objects.push({ dir, xml: chartObjectXml(ch, s, engine!) });
+      return `<draw:frame draw:z-index="${s.images.length + k}" draw:name="${esc(ch.title || `Graphique ${k + 1}`)}" svg:width="${pxToCm(ch.w)}" svg:height="${pxToCm(ch.h)}" svg:x="${pxToCm(ch.x)}" svg:y="${pxToCm(ch.y)}">` +
+        `<draw:object xlink:href="./${dir}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
+    }).join('');
+    return frames ? `<table:shapes>${frames}</table:shapes>` : '';
+  };
   const tables = wb.sheets.map((s) => {
     const u = s.used();
     // Les plages validées et filtrées sont écrites même vides (elles portent l'attribut de validation).
@@ -515,17 +591,23 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
         const span = m ? ` table:number-columns-spanned="${m.c2 - m.c1 + 1}" table:number-rows-spanned="${m.r2 - m.r1 + 1}"` : '';
         const v = s.validationAt(r, c);
         const dv = v && dvName.get(v) ? ` table:content-validation-name="${dvName.get(v)}"` : '';
-        cells.push(cellXml(cell, cellStyle(cell?.s), span + dv));
+        let x = cellXml(cell, cellStyle(cell?.s), span + dv);
+        if (cell?.n !== undefined) {
+          const ann = `<office:annotation>${cell.n.split('\n').map((l) => `<text:p>${esc(l)}</text:p>`).join('')}</office:annotation>`;
+          x = x.endsWith('/>') ? `${x.slice(0, -2)}>${ann}</table:table-cell>` : x.replace(/^(<table:table-cell[^>]*>)/, `$1${ann}`);
+        }
+        cells.push(x);
       }
       const vis = s.filtered.has(r) ? ' table:visibility="filter"' : h === 0 ? ' table:visibility="collapse"' : '';
       rowsXml.push(`<table:table-row table:style-name="${rn}"${vis}>${cells.join('')}</table:table-row>`);
     }
     if (!rowsXml.length) rowsXml.push('<table:table-row><table:table-cell/></table:table-row>');
-    return `<table:table table:name="${esc(s.name)}">${colsXml.join('')}${rowsXml.join('')}</table:table>`;
+    return `<table:table table:name="${esc(s.name)}">${shapesOf(s)}${colsXml.join('')}${rowsXml.join('')}${condXml(s, cfStyle)}</table:table>`;
   });
   const ns = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ' +
     'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
     'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" ' +
+    'xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" ' +
     'xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"';
   // Configuration : volets figés et quadrillage (lus par LibreOffice).
   const settings = '<?xml version="1.0" encoding="UTF-8"?>\n<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
@@ -541,13 +623,22 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
     `<office:automatic-styles>${auto.join('')}</office:automatic-styles><office:body><office:spreadsheet>${dvXml.length ? `<table:content-validations>${dvXml.join('')}</table:content-validations>` : ''}${tables.join('')}${dbXml.length ? `<table:database-ranges>${dbXml.join('')}</table:database-ranges>` : ''}</office:spreadsheet></office:body></office:document-content>`);
   zip.file('styles.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ${ns}><office:styles>` +
     '<style:default-style style:family="table-cell"><style:text-properties style:font-name="Calibri" fo:font-family="Calibri" fo:font-size="11pt"/></style:default-style>' +
-    '<style:style style:name="Default" style:family="table-cell"/></office:styles></office:document-styles>');
+    '<style:style style:name="Default" style:family="table-cell"/>' + cfXml.join('') + '</office:styles></office:document-styles>');
   zip.file('settings.xml', settings);
+  const tcd = pivotsToJson(wb.sheets);
+  for (const p of pictures) zip.file(p.path, p.data, { base64: true });
+  for (const o of objects) {
+    zip.file(`${o.dir}/content.xml`, o.xml);
+    zip.file(`${o.dir}/styles.xml`, '<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"><office:styles/></office:document-styles>');
+  }
   zip.file('meta.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
-    'xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>Tableur</meta:generator></office:meta></office:document-meta>');
+    'xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>Tableur</meta:generator>' + (tcd ? `<meta:user-defined meta:name="TableurTCD" meta:value-type="string">${esc(tcd)}</meta:user-defined>` : '') + '</office:meta></office:document-meta>');
   zip.file('META-INF/manifest.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">' +
     '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>' +
     ['content.xml', 'styles.xml', 'meta.xml', 'settings.xml'].map((p) => `<manifest:file-entry manifest:full-path="${p}" manifest:media-type="text/xml"/>`).join('') +
+    pictures.map((p) => `<manifest:file-entry manifest:full-path="${p.path}" manifest:media-type="${p.type}"/>`).join('') +
+    objects.map((o) => `<manifest:file-entry manifest:full-path="${o.dir}/" manifest:media-type="application/vnd.oasis.opendocument.chart"/>` +
+      `<manifest:file-entry manifest:full-path="${o.dir}/content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="${o.dir}/styles.xml" manifest:media-type="text/xml"/>`).join('') +
     '</manifest:manifest>');
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.oasis.opendocument.spreadsheet', compression: 'DEFLATE' });
 }

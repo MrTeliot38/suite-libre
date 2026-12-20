@@ -214,24 +214,81 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine): string {
 }
 
 /** Dessin (ancrage des graphiques) d'une feuille ; firstChart = numéro du premier graphique. */
-export function drawingXml(s: Sheet, firstChart: number): { xml: string; rels: string } {
-  const anchors = s.charts.map((ch, i) => {
-    const a = anchorOf(s, ch.x, ch.y), b = anchorOf(s, ch.x + ch.w, ch.y + ch.h);
-    return '<xdr:twoCellAnchor editAs="oneCell">' +
-      `<xdr:from><xdr:col>${a.col}</xdr:col><xdr:colOff>${a.colOff}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${a.rowOff}</xdr:rowOff></xdr:from>` +
-      `<xdr:to><xdr:col>${b.col}</xdr:col><xdr:colOff>${b.colOff}</xdr:colOff><xdr:row>${b.row}</xdr:row><xdr:rowOff>${b.rowOff}</xdr:rowOff></xdr:to>` +
+/** Extension et type d'une image « data: ». */
+export function pictureFile(src: string): { ext: string; type: string; data: string } {
+  const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(src);
+  const type = m?.[1] ?? 'image/png';
+  const ext = type === 'image/jpeg' ? 'jpeg' : type === 'image/gif' ? 'gif' : type === 'image/svg+xml' ? 'svg' : type === 'image/webp' ? 'webp' : 'png';
+  const data = m ? (m[2] ? m[3] : btoa(unescape(encodeURIComponent(decodeURIComponent(m[3]))))) : '';
+  return { ext, type, data };
+}
+
+/** Dessin d'une feuille : graphiques (rId1…) puis images (à la suite). */
+export function drawingXml(s: Sheet, firstChart: number, media: string[]): { xml: string; rels: string } {
+  const from = (x: number, y: number, w: number, hh: number) => {
+    const a = anchorOf(s, x, y), b = anchorOf(s, x + w, y + hh);
+    return `<xdr:from><xdr:col>${a.col}</xdr:col><xdr:colOff>${a.colOff}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${a.rowOff}</xdr:rowOff></xdr:from>` +
+      `<xdr:to><xdr:col>${b.col}</xdr:col><xdr:colOff>${b.colOff}</xdr:colOff><xdr:row>${b.row}</xdr:row><xdr:rowOff>${b.rowOff}</xdr:rowOff></xdr:to>`;
+  };
+  const charts = s.charts.map((ch, i) => '<xdr:twoCellAnchor editAs="oneCell">' + from(ch.x, ch.y, ch.w, ch.h) +
       `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="Graphique ${i + 1}"${ch.title ? ` descr="${esc(ch.title)}"` : ''}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
       '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>' +
       `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId${i + 1}"/></a:graphicData></a:graphic>` +
-      '</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>';
-  }).join('');
+      '</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>');
+  const pics = s.images.map((p, k) => {
+    const id = s.charts.length + k + 2, rid = `rId${s.charts.length + k + 1}`;
+    return '<xdr:twoCellAnchor editAs="oneCell">' + from(p.x, p.y, p.w, p.h) +
+      `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${id}" name="Image ${k + 1}"${p.name ? ` descr="${esc(p.name)}"` : ''}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
+      `<xdr:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
+      `<xdr:spPr><a:xfrm><a:off x="${Math.round(p.x * EMU)}" y="${Math.round(p.y * EMU)}"/><a:ext cx="${Math.round(p.w * EMU)}" cy="${Math.round(p.h * EMU)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>` +
+      '</xdr:pic><xdr:clientData/></xdr:twoCellAnchor>';
+  });
   const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
-    anchors + '</xdr:wsDr>';
+    charts.join('') + pics.join('') + '</xdr:wsDr>';
   const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     s.charts.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${firstChart + i}.xml"/>`).join('') +
+    media.map((m, k) => `<Relationship Id="rId${s.charts.length + k + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${m}"/>`).join('') +
     '</Relationships>';
   return { xml, rels };
+}
+
+/** Commentaires d'une feuille : la partie « comments » et le dessin VML qu'Excel utilise pour les afficher. */
+export function commentsXml(s: Sheet): { xml: string; vml: string } | null {
+  const notes = [...s.cells].filter(([, c]) => c.n !== undefined).sort((a, b) => a[0] - b[0]);
+  if (!notes.length) return null;
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><authors><author>Tableur</author></authors><commentList>' +
+    notes.map(([k, c]) => `<comment ref="${colName(k % 16384)}${Math.floor(k / 16384) + 1}" authorId="0"><text><t xml:space="preserve">${esc(c.n!)}</t></text></comment>`).join('') +
+    '</commentList></comments>';
+  const vml = '<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">' +
+    '<o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="1"/></o:shapelayout>' +
+    '<v:shapetype id="_x0000_t202" coordsize="21600,21600" o:spt="202" path="m,l,21600r21600,l21600,xe"><v:stroke joinstyle="miter"/><v:path gradientshapeok="t" o:connecttype="rect"/></v:shapetype>' +
+    notes.map(([k], i) => {
+      const r = Math.floor(k / 16384), c = k % 16384;
+      return `<v:shape id="_x0000_s${1025 + i}" type="#_x0000_t202" style="position:absolute;margin-left:59.25pt;margin-top:1.5pt;width:108pt;height:59.25pt;z-index:${i + 1};visibility:hidden" fillcolor="#ffffe1" o:insetmode="auto">` +
+        '<v:fill color2="#ffffe1"/><v:shadow on="t" color="black" obscured="t"/><v:path o:connecttype="none"/><v:textbox style="mso-direction-alt:auto"><div style="text-align:left"></div></v:textbox>' +
+        `<x:ClientData ObjectType="Note"><x:MoveWithCells/><x:SizeWithCells/><x:Anchor>${c + 1}, 15, ${r}, 2, ${c + 3}, 15, ${r + 4}, 16</x:Anchor><x:AutoFill>False</x:AutoFill><x:Row>${r}</x:Row><x:Column>${c}</x:Column></x:ClientData></v:shape>`;
+    }).join('') + '</xml>';
+  return { xml, vml };
+}
+
+/** Lit les commentaires (anciens « notes » et fils de discussion récents, gardés comme texte). */
+export function readComments(s: Sheet, xml: string): void {
+  const doc = parseXml(xml);
+  const authors = kids(kid(doc.documentElement, 'authors'), 'author').map((a) => a.textContent ?? '');
+  for (const cm of all(doc, 'comment')) {
+    const p = parseCellName(attr(cm, 'ref') ?? '');
+    if (!p) continue;
+    const t = kid(cm, 'text');
+    let text = t ? (kid(t, 't')?.textContent ?? kids(t, 'r').map((r) => kid(r, 't')?.textContent ?? '').join('')) : '';
+    // Excel préfixe souvent le texte du nom de l'auteur (« Marie : ») ; on le garde tel quel sauf la ligne vide finale.
+    text = text.replace(/\s+$/, '');
+    // Commentaires « à fil » d'Excel 365 : texte de remplacement « [Commentaire à thread]… » ; on garde le texte.
+    void authors;
+    if (!text) continue;
+    const old = s.get(p.r, p.c);
+    s.cells.set(Sheet.key(p.r, p.c), { ...(old ?? { v: null }), n: text });
+  }
 }
 
 /** Noms définis requis par Excel pour les filtres automatiques. */
@@ -357,7 +414,7 @@ function readRule(el: Element, dxfs: Style[]): Omit<CondRule, 'range'> | null {
 }
 
 /** Graphiques d'une feuille, à partir de son dessin. Renvoie le nombre d'images ignorées. */
-export async function readCharts(s: Sheet, drawingPath: string, text: (p: string) => Promise<string | null>): Promise<{ images: number; unsupported: number }> {
+export async function readCharts(s: Sheet, drawingPath: string, text: (p: string) => Promise<string | null>, bin?: (p: string) => Promise<string | null>): Promise<{ images: number; unsupported: number }> {
   const xml = await text(drawingPath);
   if (!xml) return { images: 0, unsupported: 0 };
   const dir = drawingPath.replace(/[^/]+$/, '');
@@ -371,25 +428,41 @@ export async function readCharts(s: Sheet, drawingPath: string, text: (p: string
     return p + off / EMU;
   };
   for (const anchor of [...kids(doc.documentElement, 'twoCellAnchor'), ...kids(doc.documentElement, 'oneCellAnchor'), ...kids(doc.documentElement, 'absoluteAnchor')]) {
-    if (kid(anchor, 'pic')) { images++; continue; }
+    const from = kid(anchor, 'from'), to = kid(anchor, 'to');
+    const pos = (el: Element | undefined) => ({
+      x: px('col', Number(kid(el, 'col')?.textContent ?? 0), Number(kid(el, 'colOff')?.textContent ?? 0)),
+      y: px('row', Number(kid(el, 'row')?.textContent ?? 0), Number(kid(el, 'rowOff')?.textContent ?? 0)),
+    });
+    const box = () => {
+      const pa = anchor.localName === 'absoluteAnchor' ? { x: Number(attr(kid(anchor, 'pos'), 'x') ?? 0) / EMU, y: Number(attr(kid(anchor, 'pos'), 'y') ?? 0) / EMU } : pos(from);
+      let pb = to ? pos(to) : { x: pa.x + 480, y: pa.y + 290 };
+      const ext = kid(anchor, 'ext');
+      if (!to && ext) pb = { x: pa.x + Number(attr(ext, 'cx') ?? 0) / EMU, y: pa.y + Number(attr(ext, 'cy') ?? 0) / EMU };
+      return { x: Math.round(pa.x), y: Math.round(pa.y), w: Math.max(4, Math.round(pb.x - pa.x)), h: Math.max(4, Math.round(pb.y - pa.y)) };
+    };
+    const pic = kid(anchor, 'pic');
+    if (pic) {
+      const blip = all(pic, 'blip')[0];
+      const rid = blip && Array.from(blip.attributes).find((a) => a.localName === 'embed')?.value;
+      const path = rid ? rels.get(rid) : undefined;
+      const ext = path?.split('.').pop()?.toLowerCase() ?? '';
+      const type = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : '';
+      const data = path && type && bin ? await bin(path) : null;
+      if (!data) { images++; continue; }
+      const descr = attr(all(pic, 'cNvPr')[0], 'descr') ?? undefined;
+      s.images.push({ id: `img${s.images.length + 1}${Math.random().toString(36).slice(2, 6)}`, src: `data:${type};base64,${data}`, name: descr, ...box() });
+      continue;
+    }
     const chartEl = all(anchor, 'chart')[0];
     const rid = chartEl && Array.from(chartEl.attributes).find((a) => a.localName === 'id')?.value;
     if (!rid) { if (kid(anchor, 'graphicFrame')) unsupported++; continue; }
     const path = rels.get(rid);
     const cx = path ? await text(path) : null;
     if (!cx) { unsupported++; continue; }
-    const from = kid(anchor, 'from'), to = kid(anchor, 'to');
-    const pos = (el: Element | undefined) => ({
-      x: px('col', Number(kid(el, 'col')?.textContent ?? 0), Number(kid(el, 'colOff')?.textContent ?? 0)),
-      y: px('row', Number(kid(el, 'row')?.textContent ?? 0), Number(kid(el, 'rowOff')?.textContent ?? 0)),
-    });
-    const a = pos(from);
-    let b = to ? pos(to) : { x: a.x + 480, y: a.y + 290 };
-    const ext = kid(anchor, 'ext');
-    if (!to && ext) b = { x: a.x + Number(attr(ext, 'cx') ?? 0) / EMU, y: a.y + Number(attr(ext, 'cy') ?? 0) / EMU };
     const ch = parseChart(cx, s);
     if (!ch) { unsupported++; continue; }
-    s.charts.push({ ...ch, id: `ch${s.charts.length + 1}${Math.random().toString(36).slice(2, 6)}`, x: Math.round(a.x), y: Math.round(a.y), w: Math.max(120, Math.round(b.x - a.x)), h: Math.max(90, Math.round(b.y - a.y)) });
+    const bx = box();
+    s.charts.push({ ...ch, id: `ch${s.charts.length + 1}${Math.random().toString(36).slice(2, 6)}`, x: bx.x, y: bx.y, w: Math.max(120, bx.w), h: Math.max(90, bx.h) });
   }
   return { images, unsupported };
 }

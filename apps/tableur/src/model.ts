@@ -29,6 +29,8 @@ export interface Cell {
   /** Formule en notation anglaise, sans le signe = (ex. « SUM(A1:A3) »). */
   f?: string;
   s?: Style;
+  /** Commentaire (note) attaché à la cellule. */
+  n?: string;
 }
 
 export const DEFAULT_COL_W = 72;
@@ -86,6 +88,31 @@ export interface Chart {
   x: number; y: number; w: number; h: number;
 }
 
+/** Image posée sur la feuille (logo, photo…). */
+export interface Picture {
+  id: string;
+  /** Image en adresse « data: » (PNG, JPEG, GIF, WebP ou SVG). */
+  src: string;
+  name?: string;
+  x: number; y: number; w: number; h: number;
+}
+
+// ---------- Tableaux croisés dynamiques ----------
+export type PivotFn = 'sum' | 'count' | 'average' | 'max' | 'min';
+/** Champ en ligne ou en colonne (index de colonne dans la source), avec regroupement des dates. */
+export interface PivotField { col: number; group?: 'year' | 'quarter' | 'month' }
+export interface PivotValue { col: number; fn: PivotFn }
+export interface Pivot {
+  id: string;
+  /** Source : référence anglaise avec la feuille, la première ligne porte les noms des champs. */
+  source: string;
+  rows: PivotField[]; cols: PivotField[]; values: PivotValue[];
+  /** Cellule de départ du résultat (sur la feuille qui porte le tableau). */
+  r: number; c: number;
+  /** Zone occupée par le dernier résultat (effacée avant chaque actualisation). */
+  area?: Range;
+}
+
 export class Sheet {
   name: string;
   cells = new Map<number, Cell>();
@@ -102,6 +129,8 @@ export class Sheet {
   cond: CondRule[] = [];
   validations: Validation[] = [];
   charts: Chart[] = [];
+  images: Picture[] = [];
+  pivots: Pivot[] = [];
   constructor(name: string) { this.name = name; }
 
   static key(r: number, c: number): number { return r * 16384 + c; }
@@ -143,6 +172,8 @@ export class Sheet {
     s.cond = structuredClone(this.cond);
     s.validations = structuredClone(this.validations);
     s.charts = structuredClone(this.charts);
+    s.images = this.images.map((p) => ({ ...p }));
+    s.pivots = structuredClone(this.pivots);
     return s;
   }
 }

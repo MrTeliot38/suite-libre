@@ -4,7 +4,8 @@
 import JSZip from 'jszip';
 import { Sheet, Workbook, CellError, colName, parseCellName, styleKey, type Cell, type Style, type Border, type BorderStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { shiftFormula } from './formula';
-import { sheetExtras, dxfXml, chartXml, drawingXml, filterNames, readDxfs, readSheetExtras, readCharts, engineFor } from './xlsx-extra';
+import { pivotsToJson, pivotsFromJson } from './pivot';
+import { sheetExtras, dxfXml, chartXml, drawingXml, filterNames, readDxfs, readSheetExtras, readCharts, engineFor, pictureFile, commentsXml, readComments } from './xlsx-extra';
 
 // ---------- Outils XML ----------
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -87,6 +88,7 @@ export interface ReadResult { wb: Workbook; warnings: string[]; active: number }
 export async function readXlsx(data: ArrayBuffer): Promise<ReadResult> {
   const zip = await JSZip.loadAsync(data);
   const text = async (p: string) => { const f = zip.file(p.replace(/^\//, '')); return f ? f.async('string') : null; };
+  const bin = async (p: string) => { const f = zip.file(p.replace(/^\//, '')); return f ? f.async('base64') : null; };
   const warnings: string[] = [];
   const wbXml = parseXml((await text('xl/workbook.xml')) ?? '');
   const rels = parseXml((await text('xl/_rels/workbook.xml.rels')) ?? '<Relationships/>');
@@ -169,24 +171,30 @@ export async function readXlsx(data: ArrayBuffer): Promise<ReadResult> {
     const sheetDoc = parseXml(xml);
     readSheet(sheetDoc, sheet, shared, xfs, date1904);
     try { readSheetExtras(sheetDoc.documentElement, sheet, dxfs); } catch { warnings.push(`certaines règles de la feuille « ${name} » n’ont pas pu être lues`); }
-    // Graphiques : dessin relié à la feuille.
+    // Graphiques et images (dessin relié à la feuille), commentaires.
+    const dir = target.replace(/[^/]+$/, '');
+    const srelsXml = await text(`${dir}_rels/${target.split('/').pop()}.rels`);
+    const srels = srelsXml ? all(parseXml(srelsXml), 'Relationship') : [];
+    const pathOf = (t: string) => t.startsWith('/') ? t.slice(1) : (dir + t).split('/').reduce<string[]>((acc, p) => { if (p === '..') acc.pop(); else if (p !== '.') acc.push(p); return acc; }, []).join('/');
     const drawingEl = kid(sheetDoc.documentElement, 'drawing');
     const drawingRid = drawingEl && Array.from(drawingEl.attributes).find((a) => a.localName === 'id')?.value;
-    if (drawingRid) {
-      const dir = target.replace(/[^/]+$/, '');
-      const srels = await text(`${dir}_rels/${target.split('/').pop()}.rels`);
-      const rel = srels ? all(parseXml(srels), 'Relationship').find((r) => attr(r, 'Id') === drawingRid) : undefined;
-      const t = rel && attr(rel, 'Target');
-      if (t) {
-        const path = t.startsWith('/') ? t.slice(1) : (dir + t).split('/').reduce<string[]>((acc, p) => { if (p === '..') acc.pop(); else if (p !== '.') acc.push(p); return acc; }, []).join('/');
-        try { const r = await readCharts(sheet, path, text); images += r.images; unsupported += r.unsupported; } catch { unsupported++; }
-      }
+    const drawingRel = drawingRid ? srels.find((r) => attr(r, 'Id') === drawingRid) : undefined;
+    if (drawingRel && attr(drawingRel, 'Target')) {
+      try { const r = await readCharts(sheet, pathOf(attr(drawingRel, 'Target')!), text, bin); images += r.images; unsupported += r.unsupported; } catch { unsupported++; }
+    }
+    for (const rel of srels) {
+      if (!/\/comments$/.test(attr(rel, 'Type') ?? '')) continue;
+      const cx = await text(pathOf(attr(rel, 'Target') ?? ''));
+      if (cx) try { readComments(sheet, cx); } catch { warnings.push(`les commentaires de la feuille « ${name} » n’ont pas pu être lus`); }
     }
     wb.sheets.push(sheet);
   }
   if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
+  const custom = await text('docProps/custom.xml');
+  const tcdProp = custom ? all(parseXml(custom), 'property').find((p) => attr(p, 'name') === 'TableurTCD') : undefined;
+  if (tcdProp?.textContent) pivotsFromJson(wb.sheets, tcdProp.textContent);
   if (unsupported) warnings.push(`${unsupported} objet${unsupported > 1 ? 's' : ''} (graphique d’un type non pris en charge, forme…) ne ${unsupported > 1 ? 'sont' : 'est'} pas affiché${unsupported > 1 ? 's' : ''}`);
-  if (images) warnings.push('les images ne sont pas encore affichées');
+  if (images) warnings.push(`${images} image${images > 1 ? 's' : ''} d’un format non pris en charge ne ${images > 1 ? 'sont' : 'est'} pas affichée${images > 1 ? 's' : ''}`);
   if (zip.file(/^xl\/pivotTables\//).length) warnings.push('les tableaux croisés dynamiques sont gardés comme simples valeurs');
   active = Math.min(Math.max(0, active), wb.sheets.length - 1);
   return { wb, warnings, active };
@@ -316,18 +324,26 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
   const prio = { n: 1 };
   // Graphiques : un dessin par feuille qui en contient, numérotés à la suite.
   const engine = wb.sheets.some((s) => s.charts.length) ? engineFor(wb) : null;
-  let chartNo = 1, drawingNo = 1;
+  let chartNo = 1, drawingNo = 1, imageNo = 1, commentNo = 1;
   const parts: string[] = [];
+  const mediaTypes = new Map<string, string>();
   wb.sheets.forEach((s, i) => {
     let drawing = '';
-    if (s.charts.length && engine) {
-      const d = drawingXml(s, chartNo);
+    const srels: string[] = [];
+    if ((s.charts.length && engine) || s.images.length) {
+      const media = s.images.map((p) => {
+        const f = pictureFile(p.src);
+        const name = `image${imageNo++}.${f.ext}`;
+        zip.file(`xl/media/${name}`, f.data, { base64: true });
+        mediaTypes.set(f.ext, f.type);
+        return name;
+      });
+      const d = drawingXml(s, chartNo, media);
       zip.file(`xl/drawings/drawing${drawingNo}.xml`, d.xml);
       zip.file(`xl/drawings/_rels/drawing${drawingNo}.xml.rels`, d.rels);
-      zip.file(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
-        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${drawingNo}.xml"/></Relationships>`);
+      srels.push(`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${drawingNo}.xml"/>`);
       parts.push(`<Override PartName="/xl/drawings/drawing${drawingNo}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
-      for (const ch of s.charts) {
+      if (engine) for (const ch of s.charts) {
         zip.file(`xl/charts/chart${chartNo}.xml`, chartXml(ch, s, engine));
         parts.push(`<Override PartName="/xl/charts/chart${chartNo}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
         chartNo++;
@@ -335,13 +351,27 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
       drawingNo++;
       drawing = '<drawing r:id="rId1"/>';
     }
+    const cm = commentsXml(s);
+    if (cm) {
+      zip.file(`xl/comments${commentNo}.xml`, cm.xml);
+      zip.file(`xl/drawings/vmlDrawing${commentNo}.vml`, cm.vml);
+      srels.push(`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="../comments${commentNo}.xml"/>`,
+        `<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/vmlDrawing" Target="../drawings/vmlDrawing${commentNo}.vml"/>`);
+      parts.push(`<Override PartName="/xl/comments${commentNo}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml"/>`);
+      mediaTypes.set('vml', 'application/vnd.openxmlformats-officedocument.vmlDrawing');
+      commentNo++;
+      drawing += '<legacyDrawing r:id="rId3"/>';
+    }
+    if (srels.length) zip.file(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + srels.join('') + '</Relationships>');
     zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s, i === active, xfIndex, strIdx, sheetExtras(s, dxfId, prio), drawing));
   });
 
+  const tcd = pivotsToJson(wb.sheets);
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
     '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
     '<Default Extension="xml" ContentType="application/xml"/>' +
+    [...mediaTypes].map(([ext, type]) => `<Default Extension="${ext}" ContentType="${type}"/>`).join('') +
     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
     wb.sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
     parts.join('') +
@@ -349,13 +379,17 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
     '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>' +
     '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
     '<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>' +
+    (tcd ? '<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/>' : '') +
     '</Types>');
   zip.file('_rels/.rels', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
     '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>' +
     '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>' +
     '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml"/>' +
+    (tcd ? '<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/>' : '') +
     '</Relationships>');
+  if (tcd) zip.file('docProps/custom.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes">' +
+    `<property fmtid="{D5CDD505-2E9C-101B-9397-08002B2CF9AE}" pid="2" name="TableurTCD"><vt:lpwstr>${esc(tcd)}</vt:lpwstr></property></Properties>`);
   const now = new Date().toISOString().replace(/\.\d+Z$/, 'Z');
   zip.file('docProps/core.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" ' +

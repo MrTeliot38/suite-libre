@@ -479,3 +479,66 @@ export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Ra
     } },
   ]);
 }
+
+// ---------- Images ----------
+/** Choisit une image sur l'appareil (PNG, JPEG, GIF, WebP, SVG). */
+export function pickImage(): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml', style: 'display:none' }) as HTMLInputElement;
+    input.addEventListener('change', () => { resolve(input.files?.[0] ?? null); input.remove(); });
+    input.addEventListener('cancel', () => { resolve(null); input.remove(); });
+    document.body.append(input);
+    input.click();
+  });
+}
+const readAsDataUrl = (b: Blob) => new Promise<string>((ok, ko) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => ko(r.error); r.readAsDataURL(b); });
+/** Image prête à poser : les très grandes photos sont réduites (2000 px au plus) pour garder des classeurs légers. */
+export async function loadPicture(file: Blob): Promise<{ src: string; w: number; h: number }> {
+  let src = await readAsDataUrl(file);
+  const img = new Image();
+  img.src = src;
+  await img.decode();
+  let w = img.naturalWidth || 200, hh = img.naturalHeight || 150;
+  const max = 2000;
+  // SVG et WebP sont convertis en PNG (lisibles par toutes les versions d'Excel et de LibreOffice) ; SVG en double définition.
+  const vector = file.type === 'image/svg+xml', webp = file.type === 'image/webp';
+  if (vector || webp || (file.type !== 'image/gif' && Math.max(w, hh) > max)) {
+    const k = Math.min(vector ? 2 : 1, max / Math.max(w, hh));
+    const cv = h('canvas', { width: String(Math.round(w * k)), height: String(Math.round(hh * k)) }) as HTMLCanvasElement;
+    cv.getContext('2d')!.drawImage(img, 0, 0, cv.width, cv.height);
+    src = cv.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.88);
+    if (!vector) { w = cv.width; hh = cv.height; }
+  }
+  return { src, w, h: hh };
+}
+/** Insère une image à la cellule active, à une taille raisonnable (400 px de large au plus). */
+export async function insertImage(doc: SpreadDoc, file?: Blob | null, name?: string): Promise<void> {
+  const f = file ?? await pickImage();
+  if (!f) return;
+  try {
+    const p = await loadPicture(f);
+    const k = Math.min(1, 400 / p.w, 300 / p.h);
+    const s = doc.sheet;
+    doc.addImage({ id: `img${Date.now().toString(36)}`, src: p.src, name: name ?? (f instanceof File ? f.name.replace(/\.[^.]+$/, '') : undefined),
+      x: sheetX(s, doc.sel.c), y: sheetY(s, doc.sel.r), w: Math.round(p.w * k), h: Math.round(p.h * k) });
+  } catch (e) {
+    console.error(e);
+    toast('Cette image n’a pas pu être lue.');
+  }
+}
+
+// ---------- Commentaires ----------
+export function noteDialog(doc: SpreadDoc, r: number, c: number, done?: () => void): void {
+  const m = doc.sheet.mergeAt(r, c);
+  if (m) { r = m.r1; c = m.c1; }
+  const old = doc.sheet.get(r, c)?.n;
+  const area = h('textarea', { class: 'ui-input note-area', rows: '5', 'aria-label': 'Commentaire' }) as HTMLTextAreaElement;
+  area.value = old ?? '';
+  area.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doc.setNote(r, c, area.value); close(); } });
+  const close = openDialog(`${old ? 'Modifier le commentaire' : 'Nouveau commentaire'} (${colName(c)}${r + 1})`, h('div', {}, area), [
+    ...(old ? [{ label: 'Supprimer', action: () => doc.setNote(r, c, null) }] : []),
+    { label: 'Annuler' },
+    { label: 'OK', primary: true, action: () => doc.setNote(r, c, area.value) },
+  ], done);
+  area.focus();
+}

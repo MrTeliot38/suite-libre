@@ -21,8 +21,9 @@ import { toData, fromData, type WorkbookData } from './persist';
 import { TEMPLATES } from './templates';
 import { FUNC_HELP } from './funchelp';
 import { formatCellsDialog, findDialog, insertFunctionDialog, sortDialog, shortcutsDialog } from './dialogs';
-import { toggleFilter, filterPopup, listPopup, validateInput, validationDialog, condMenuItems, condManager, chartDialog } from './features';
+import { toggleFilter, filterPopup, listPopup, validateInput, validationDialog, condMenuItems, condManager, chartDialog, insertImage, loadPicture, noteDialog } from './features';
 import type { ChartKind } from './model';
+import { pivotDialog } from './pivot-ui';
 import { evalCond, type CondLook } from './cond';
 import { chartData, renderChart } from './charts';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
@@ -302,11 +303,7 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
   let blob: Blob;
   try {
     if (format === 'xlsx') blob = await writeXlsx(d.doc.wb, d.doc.active);
-    else if (format === 'ods') {
-      blob = await writeOds(d.doc.wb);
-      const lost = [d.doc.wb.sheets.some((s) => s.charts.length) && 'les graphiques', d.doc.wb.sheets.some((s) => s.cond.length) && 'la mise en forme conditionnelle'].filter(Boolean);
-      if (lost.length) toast(`Format .ods : ${lost.join(' et ')} ne sont gardés qu’au format Excel (.xlsx) pour le moment.`, 7000);
-    }
+    else if (format === 'ods') blob = await writeOds(d.doc.wb);
     else {
       blob = writeCsv(d.doc.sheet);
       if (d.doc.wb.sheets.length > 1) toast('Le format CSV ne garde que la feuille active, sans mise en forme ni formules.', 5000);
@@ -371,6 +368,7 @@ function print(what: 'sheet' | 'all' | 'sel' = 'sheet', orient: 'portrait' | 'la
     for (let c = g.c1; c <= g.c2; c++) w += s.colWidth(c);
     const wrap = h('div', { class: 'print-sheet' }, table);
     // Graphiques de la feuille, sous le tableau.
+    if (what !== 'sel') for (const p of s.images) wrap.append(h('img', { class: 'print-pic', src: p.src, alt: p.name ?? '', style: `width:${p.w}px;height:${p.h}px` }));
     if (what !== 'sel') for (const ch of s.charts) {
       const box = h('div', { class: 'print-chart' });
       box.innerHTML = renderChart(ch, chartData(ch, s, d.engine));
@@ -510,6 +508,9 @@ document.addEventListener('cut', (e) => { if (!gridHasFocus()) return; e.prevent
 document.addEventListener('paste', (e) => {
   if (!gridHasFocus()) return;
   e.preventDefault();
+  // Image copiée depuis une autre application : elle est posée sur la feuille.
+  const img = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith('image/'));
+  if (img && !e.clipboardData?.getData('text/plain')) { void insertImage(cur.doc, img); return; }
   const t = e.clipboardData?.getData('text/plain') ?? '';
   if (clip && (t === clip.text || !t)) pasteClip(); else if (t) pasteText(t);
 });
@@ -731,6 +732,39 @@ function insertNow(kind: 'date' | 'time'): void {
   const d = cur.doc;
   d.input(d.sel.r, d.sel.c, kind === 'date' ? formatValue(todaySerial(), 'dd/mm/yyyy').text : formatValue(nowSerial() % 1, 'hh:mm').text);
 }
+/** Nouveau tableau croisé, ou modification de celui qui contient la cellule active. */
+function openPivot(): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const d = cur.doc, p = d.pivotAt(d.sel.r, d.sel.c);
+  pivotDialog(d, currentRegion, p ? { pivot: p, sheet: d.sheet } : undefined, () => { renderSheets(); grid.layoutAxes(); grid.refresh(); updateUI(); grid.el.focus(); });
+}
+function refreshPivots(): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const n = cur.doc.refreshPivots();
+  grid.layoutAxes(); grid.refresh(); updateUI();
+  toast(n ? `${n} tableau${n > 1 ? 'x' : ''} croisé${n > 1 ? 's' : ''} actualisé${n > 1 ? 's' : ''}.` : 'Aucun tableau croisé dans ce classeur.');
+}
+/** Ouvre le commentaire de la cellule active (ou d'une cellule donnée). */
+function editNote(r = cur.doc.sel.r, c = cur.doc.sel.c): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  noteDialog(cur.doc, r, c, () => grid.el.focus());
+}
+/** Va au commentaire suivant ou précédent (ordre de lecture). */
+function jumpNote(dir: 1 | -1): void {
+  const d = cur.doc;
+  const keys = [...d.sheet.cells].filter(([, c]) => c.n !== undefined).map(([k]) => k).sort((a, b) => a - b);
+  if (!keys.length) { toast('Aucun commentaire dans cette feuille.'); return; }
+  const here = Sheet.key(d.sel.r, d.sel.c);
+  const k = dir > 0 ? keys.find((x) => x > here) ?? keys[0] : [...keys].reverse().find((x) => x < here) ?? keys[keys.length - 1];
+  grid.select(Math.floor(k / 16384), k % 16384);
+}
+const dataBlob = (src: string): Blob => {
+  const [head, body] = src.split(',');
+  const type = /data:([^;,]+)/.exec(head)?.[1] ?? 'image/png';
+  if (!head.includes(';base64')) return new Blob([decodeURIComponent(body)], { type });
+  const bin = atob(body);
+  return new Blob([Uint8Array.from(bin, (ch) => ch.charCodeAt(0))], { type });
+};
 /** Insère un graphique à partir de la sélection (ou du tableau autour de la cellule). */
 function insertChart(kind: ChartKind): void {
   if (grid.edit && !grid.commitEdit()) return;
@@ -744,6 +778,11 @@ function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row' | 'chart
   if (area === 'chart') {
     const id = grid.chartSel;
     const ch = cur.doc.sheet.charts.find((c) => c.id === id);
+    const pic = cur.doc.sheet.images.find((c) => c.id === id);
+    if (pic) openMenu(anchor, [
+      { label: 'Taille d’origine', action: () => void loadPicture(dataBlob(pic.src)).then((p) => cur.doc.updateChart(pic.id, { w: p.w, h: p.h }, 'Taille de l’image')) },
+      { label: 'Supprimer l’image', action: () => { grid.selectChart(null); cur.doc.removeChart(pic.id); } },
+    ]);
     if (ch) openMenu(anchor, [
       { label: 'Modifier le graphique…', action: () => chartDialog(cur.doc, currentRegion, ch) },
       { label: 'Supprimer le graphique', action: () => { grid.selectChart(null); cur.doc.removeChart(ch.id); } },
@@ -765,7 +804,14 @@ function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row' | 'chart
       { label: area === 'col' ? 'Largeur de colonne…' : 'Hauteur de ligne…', action: () => void askSize(area) },
       { label: 'Masquer', action: () => hideLines(area, true) }, { label: 'Afficher', action: () => hideLines(area, false) },
     ]),
+    ...(area === 'cell' && cur.doc.pivotAt(cur.doc.sel.r, cur.doc.sel.c) ? [
+      { label: 'Modifier le tableau croisé…', action: () => openPivot() },
+      { label: 'Actualiser', action: refreshPivots },
+    ] : []),
     { label: 'Effacer le contenu', action: () => cur.doc.clear(cur.doc.sel.range) },
+    ...(area === 'cell' ? [cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c)?.n !== undefined
+      ? { label: 'Modifier le commentaire…', action: () => editNote() } : { label: 'Nouveau commentaire…', action: () => editNote() }] : []),
+    ...(area === 'cell' && cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c)?.n !== undefined ? [{ label: 'Supprimer le commentaire', action: () => cur.doc.clearNotes(cur.doc.sel.range) }] : []),
     { label: 'Trier de A à Z', action: () => quickSort(true) },
     { label: cur.doc.sheet.autoFilter ? 'Retirer le filtre' : 'Filtrer', action: () => toggleFilter(cur.doc, currentRegion) },
     ...(area === 'cell' && cur.doc.sheet.validationAt(cur.doc.sel.r, cur.doc.sel.c)?.kind === 'list'
@@ -897,7 +943,11 @@ const tabs: RibbonTab[] = [
   ] },
   { id: 'insert', label: 'Insertion', groups: [
     { label: 'Tableaux', controls: [
+      { type: 'button', label: 'Tableau croisé dynamique', icon: I.TableProperties, size: 'large', action: () => openPivot() },
       { type: 'button', label: 'Mettre sous forme de tableau', icon: I.Table, size: 'large', action: formatAsTable },
+    ] },
+    { label: 'Illustrations', controls: [
+      { type: 'button', label: 'Image', icon: I.ImagePlus, size: 'large', action: () => { if (!grid.edit || grid.commitEdit()) void insertImage(cur.doc); } },
     ] },
     { label: 'Graphiques', controls: [
       { type: 'button', label: 'Graphiques recommandés', icon: I.ChartColumnBig, size: 'large', action: () => insertChart('col') },
@@ -911,6 +961,9 @@ const tabs: RibbonTab[] = [
     { label: 'Fonctions', controls: [
       { type: 'button', label: 'Insérer une fonction', icon: I.SquareFunction, size: 'large', action: insertFunction },
       { type: 'button', label: 'Somme automatique', icon: I.Sigma, size: 'large', shortcut: 'Alt+=', action: () => autoSum('SUM') },
+    ] },
+    { label: 'Commentaires', controls: [
+      { type: 'button', label: 'Commentaire', icon: I.MessageSquarePlus, size: 'large', shortcut: 'Maj+F2', action: () => editNote() },
     ] },
     { label: 'Date et heure', controls: [
       { type: 'button', label: 'Date du jour', icon: I.CalendarDays, shortcut: 'Ctrl+;', action: () => insertNow('date') },
@@ -949,10 +1002,25 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: 'Effacer', icon: I.FunnelX, action: () => cur.doc.clearFilters() },
       { type: 'button', label: 'Réappliquer', icon: I.RefreshCw, action: () => cur.doc.reapplyFilter() },
     ] },
+    { label: 'Tableaux croisés', controls: [
+      { type: 'button', label: 'Tableau croisé dynamique', icon: I.TableProperties, size: 'large', action: () => openPivot() },
+      { type: 'button', label: 'Actualiser tout', icon: I.RefreshCw, size: 'large', action: refreshPivots },
+    ] },
     { label: 'Outils de données', controls: [
       { type: 'button', label: 'Validation des données', icon: I.ListChecks, size: 'large', action: () => validationDialog(cur.doc, cur.doc.sel.range) },
       { type: 'button', label: 'Supprimer les doublons', icon: I.CopyMinus, size: 'large', action: removeDuplicates },
       { type: 'button', label: 'Importer un CSV', icon: I.FileInput, size: 'large', action: () => void open() },
+    ] },
+  ] },
+  { id: 'review', label: 'Révision', groups: [
+    { label: 'Commentaires', controls: [
+      { type: 'button', label: 'Nouveau commentaire', icon: I.MessageSquarePlus, size: 'large', shortcut: 'Maj+F2', action: () => editNote() },
+      { type: 'button', label: 'Supprimer', icon: I.MessageSquareX, size: 'large', action: () => cur.doc.clearNotes(cur.doc.sel.range) },
+      { type: 'button', label: 'Précédent', icon: I.ChevronLeft, action: () => jumpNote(-1) },
+      { type: 'button', label: 'Suivant', icon: I.ChevronRight, action: () => jumpNote(1) },
+    ] },
+    { label: 'Vérification', controls: [
+      { type: 'button', label: 'Rechercher', icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => find(false) },
     ] },
   ] },
   { id: 'view', label: 'Affichage', groups: [
@@ -1015,6 +1083,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'F1' && !mod) return run(shortcutsDialog);
   if (e.key === 'F12') return run(() => void save(true));
   if (e.key === 'F11' && e.shiftKey) return run(() => addSheet(cur.doc.active + 1));
+  if (e.key === 'F2' && e.shiftKey && !grid.edit) return run(() => editNote());
   if (e.key === 'F9') return run(() => { cur.doc.engine.recalc(); grid.schedule(); });
   if (e.altKey && (e.key === '=' || e.code === 'Equal') && !mod) return run(() => autoSum('SUM'));
   if (e.altKey && k === 'q') return run(() => cmdSearch.focus());

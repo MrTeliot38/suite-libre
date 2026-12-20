@@ -47,8 +47,9 @@
 - [x] Validation des données : listes déroulantes, nombres, dates, longueur du texte, message d'arrêt ou d'avertissement
 - [x] Graphiques : histogramme, barres, courbes, aires, secteurs, anneau, nuage de points ; déplacer, redimensionner, modifier ; imprimés avec la feuille
 - [x] Tout cela enregistré en .xlsx ; filtres et listes aussi en .ods
-- [ ] Graphiques et mise en forme conditionnelle au format .ods
-- [ ] Images dans les feuilles, commentaires
+- [x] Graphiques et mise en forme conditionnelle au format .ods
+- [x] Images dans les feuilles (déplacer, redimensionner, coller depuis une autre application), commentaires sur les cellules
+- [x] Tableaux croisés dynamiques (lignes, colonnes, sommes/nombres/moyennes, regroupement des dates par mois, trimestre ou année, sous-totaux, actualisation)
 - [ ] Applications Windows et Android du Tableur
 
 ## Lot 3 — Diapo

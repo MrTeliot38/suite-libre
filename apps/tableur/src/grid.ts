@@ -95,6 +95,10 @@ export class Grid {
   /** Graphique sélectionné. */
   chartSel: string | null = null;
   private chartKey = '';
+  private noteTip: HTMLElement;
+  /** Cellule survolée à la souris (pour afficher son commentaire). */
+  private hover: { r: number; c: number } | null = null;
+  private lastTouch = false;
   private condCache: { sheet: Sheet | null; rev: number; map: Map<number, CondLook> } = { sheet: null, rev: -1, map: new Map() };
   private popupIndex = 0;
 
@@ -113,8 +117,9 @@ export class Grid {
     this.listBtn = h('button', { class: 'grid-dd', type: 'button', tabindex: '-1', 'aria-label': 'Ouvrir la liste', title: 'Choisir dans la liste (Alt+Bas)', hidden: true });
     this.listBtn.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
     this.chartLayer = h('div', { class: 'grid-charts' });
+    this.noteTip = h('div', { class: 'grid-note', role: 'note', hidden: true });
     this.el = h('div', { class: 'grid', tabindex: '0', role: 'grid', 'aria-label': 'Feuille de calcul' },
-      this.scroller, this.chartLayer, this.colStrip, this.rowStrip, this.corner, this.handle, this.listBtn, this.editor, this.popup, this.hint);
+      this.scroller, this.chartLayer, this.colStrip, this.rowStrip, this.corner, this.handle, this.listBtn, this.noteTip, this.editor, this.popup, this.hint);
     this.layoutAxes();
     this.bind();
     new ResizeObserver(() => this.schedule()).observe(this.scroller);
@@ -285,6 +290,7 @@ export class Grid {
     this.placeHandle();
     this.placeListButton();
     this.placeCharts(W, H);
+    this.placeNote();
     this.placeStrips(W, H);
   }
 
@@ -387,6 +393,16 @@ export class Grid {
       if (st.br) line(st.br, x + w, y, x + w, y + hgt);
     }
     g.setLineDash([]);
+    // Commentaires : petit triangle rouge dans le coin supérieur droit.
+    g.fillStyle = '#d93025';
+    for (const r of rowsV) for (const c of colsV) {
+      if (s.get(r, c)?.n === undefined) continue;
+      const m = s.mergeAt(r, c);
+      const rc = m ? this.cellRect(r, c) : { x: xs.get(c)!, y: ys.get(r)!, w: ws.get(c)!, h: hs.get(r)! };
+      if (rc.h < 4) continue;
+      const t = Math.max(5, 6 * z), x = rc.x + rc.w - 1, y = rc.y;
+      g.beginPath(); g.moveTo(x - t, y); g.lineTo(x, y); g.lineTo(x, y + t); g.closePath(); g.fill();
+    }
     // 5. Boutons du filtre automatique.
     const af = s.autoFilter;
     if (af && rowsV.includes(af.range.r1)) {
@@ -408,6 +424,25 @@ export class Grid {
       }
     }
   }
+  /** Commentaire de la cellule survolée (souris) ou active (écran tactile), dans une bulle à droite. */
+  private placeNote(): void {
+    const s = this.sheet, d = this.doc;
+    const at = this.edit || this.chartSel ? null : this.hover ?? (this.lastTouch ? { r: d.sel.r, c: d.sel.c } : null);
+    const m = at ? s.mergeAt(at.r, at.c) : undefined;
+    const r = m ? m.r1 : at?.r ?? 0, c = m ? m.c1 : at?.c ?? 0;
+    const text = at ? s.get(r, c)?.n : undefined;
+    if (!text) { this.noteTip.hidden = true; return; }
+    const b = this.cellRect(r, c);
+    if (b.x + b.w < this.hw || b.y + b.h < this.hh || b.x > this.viewW() || b.y > this.viewH()) { this.noteTip.hidden = true; return; }
+    if (this.noteTip.textContent !== text) this.noteTip.textContent = text;
+    this.noteTip.hidden = false;
+    const tw = this.noteTip.offsetWidth, th = this.noteTip.offsetHeight;
+    let x = b.x + b.w + 8, y = b.y;
+    if (x + tw > this.viewW()) x = Math.max(this.hw, b.x - tw - 8);
+    if (y + th > this.viewH()) y = Math.max(this.hh, this.viewH() - th - 4);
+    Object.assign(this.noteTip.style, { left: `${x}px`, top: `${y}px` });
+  }
+
   /** Bouton ▾ du filtre, à droite de la cellule d'en-tête. */
   filterButtonRect(c: number): { x: number; y: number; w: number; h: number } {
     const af = this.sheet.autoFilter!;
@@ -446,10 +481,16 @@ export class Grid {
   private placeCharts(W: number, H: number): void {
     const s = this.sheet, z = this.zoom, layer = this.chartLayer;
     Object.assign(layer.style, { left: `${this.hw}px`, top: `${this.hh}px`, width: `${W - this.hw}px`, height: `${H - this.hh}px` });
-    const key = `${this.doc.rev}|${s.name}|${s.charts.map((c) => c.id).join(',')}|${this.chartSel}`;
+    const key = `${this.doc.rev}|${s.name}|${s.charts.map((c) => c.id).join(',')}|${s.images.map((c) => c.id).join(',')}|${this.chartSel}`;
     if (key !== this.chartKey) {
       this.chartKey = key;
-      layer.replaceChildren(...s.charts.map((ch) => {
+      const handles = (box: HTMLElement, id: string) => { if (id === this.chartSel) for (const k of ['nw', 'ne', 'sw', 'se']) box.append(h('div', { class: `grid-chart-h ${k}`, 'data-h': k })); };
+      layer.replaceChildren(...s.images.map((p) => {
+        const box = h('div', { class: `grid-chart grid-pic${p.id === this.chartSel ? ' on' : ''}`, 'data-id': p.id, role: 'img', 'aria-label': p.name || 'Image' },
+          h('img', { src: p.src, alt: p.name ?? '', draggable: 'false' }));
+        handles(box, p.id);
+        return box;
+      }), ...s.charts.map((ch) => {
         const box = h('div', { class: `grid-chart${ch.id === this.chartSel ? ' on' : ''}`, 'data-id': ch.id, role: 'img', 'aria-label': ch.title || 'Graphique' });
         box.innerHTML = renderChart(ch, chartData(ch, s, this.doc.engine));
         const svg = box.firstElementChild as SVGElement;
@@ -461,7 +502,7 @@ export class Grid {
     }
     const sx = this.scroller.scrollLeft, sy = this.scroller.scrollTop;
     for (const box of layer.children as HTMLCollectionOf<HTMLElement>) {
-      const ch = s.charts.find((c) => c.id === box.dataset.id);
+      const ch = s.charts.find((c) => c.id === box.dataset.id) ?? s.images.find((c) => c.id === box.dataset.id);
       if (!ch) continue;
       Object.assign(box.style, { left: `${ch.x * z - sx}px`, top: `${ch.y * z - sy}px`, width: `${ch.w * z}px`, height: `${ch.h * z}px` });
     }
@@ -482,8 +523,11 @@ export class Grid {
     const id = box.dataset.id!;
     this.selectChart(id);
     this.el.focus({ preventScroll: true });
-    const ch = this.sheet.charts.find((c) => c.id === id)!;
+    const pic = this.sheet.images.find((c) => c.id === id);
+    const ch = pic ?? this.sheet.charts.find((c) => c.id === id)!;
     const handle = (e.target as HTMLElement).dataset.h;
+    // Image : taille minimale réduite, proportions gardées par les poignées d'angle (sauf Maj).
+    const minW = pic ? 16 : 120, minH = pic ? 16 : 90, ratio = ch.w / ch.h;
     const x0 = e.clientX, y0 = e.clientY, start = { x: ch.x, y: ch.y, w: ch.w, h: ch.h };
     const z = this.zoom;
     let moved = false;
@@ -498,11 +542,18 @@ export class Grid {
       moved = true;
       next = { ...start };
       if (!handle) { next.x = Math.max(0, start.x + dx); next.y = Math.max(0, start.y + dy); }
-      else {
-        if (handle.includes('e')) next.w = Math.max(120, start.w + dx);
-        if (handle.includes('s')) next.h = Math.max(90, start.h + dy);
-        if (handle.includes('w')) { const w = Math.max(120, start.w - dx); next.x = Math.max(0, start.x + start.w - w); next.w = w; }
-        if (handle.includes('n')) { const hh = Math.max(90, start.h - dy); next.y = Math.max(0, start.y + start.h - hh); next.h = hh; }
+      else if (pic && !ev.shiftKey) {
+        // Proportions gardées : la largeur suit le déplacement horizontal.
+        const w = Math.max(minW, start.w + (handle.includes('e') ? dx : -dx));
+        const hh = w / ratio;
+        next.w = w; next.h = hh;
+        if (handle.includes('w')) next.x = Math.max(0, start.x + start.w - w);
+        if (handle.includes('n')) next.y = Math.max(0, start.y + start.h - hh);
+      } else {
+        if (handle.includes('e')) next.w = Math.max(minW, start.w + dx);
+        if (handle.includes('s')) next.h = Math.max(minH, start.h + dy);
+        if (handle.includes('w')) { const w = Math.max(minW, start.w - dx); next.x = Math.max(0, start.x + start.w - w); next.w = w; }
+        if (handle.includes('n')) { const hh = Math.max(minH, start.h - dy); next.y = Math.max(0, start.y + start.h - hh); next.h = hh; }
       }
       Object.assign(el.style, { left: `${next.x * z - sx}px`, top: `${next.y * z - sy}px`, width: `${next.w * z}px`, height: `${next.h * z}px` });
     };
@@ -510,7 +561,8 @@ export class Grid {
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', up);
       target.removeEventListener('pointercancel', up);
-      if (moved) this.doc.updateChart(id, { x: Math.round(next.x), y: Math.round(next.y), w: Math.round(next.w), h: Math.round(next.h) }, handle ? 'Redimensionner le graphique' : 'Déplacer le graphique');
+      const what = pic ? 'l’image' : 'le graphique';
+      if (moved) this.doc.updateChart(id, { x: Math.round(next.x), y: Math.round(next.y), w: Math.round(next.w), h: Math.round(next.h) }, handle ? `Redimensionner ${what}` : `Déplacer ${what}`);
     };
     target.addEventListener('pointermove', move);
     target.addEventListener('pointerup', up);
@@ -989,7 +1041,19 @@ export class Grid {
     sc.addEventListener('scroll', () => { this.grow(); this.schedule(); this.placeEditor(); }, { passive: true });
     // Molette sur les en-têtes : on fait défiler la grille.
     for (const strip of [this.colStrip, this.rowStrip]) strip.addEventListener('wheel', (e) => { sc.scrollBy(e.deltaX, e.deltaY); e.preventDefault(); }, { passive: false });
-    this.canvas.addEventListener('pointerdown', (e) => this.cellDown(e));
+    this.canvas.addEventListener('pointerdown', (e) => { this.lastTouch = e.pointerType === 'touch'; if (this.lastTouch) this.hover = null; this.cellDown(e); });
+    // Survol : bulle du commentaire.
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch' || e.buttons) return;
+      this.lastTouch = false;
+      const p = this.local(e);
+      const cell = p.x > this.hw && p.y > this.hh ? this.hit(p.x, p.y) : null;
+      const m = cell ? this.sheet.mergeAt(cell.r, cell.c) : undefined;
+      const at = cell ? (m ? { r: m.r1, c: m.c1 } : cell) : null;
+      const next = at && this.sheet.get(at.r, at.c)?.n !== undefined ? at : null;
+      if (next?.r !== this.hover?.r || next?.c !== this.hover?.c) { this.hover = next; this.placeNote(); }
+    });
+    this.canvas.addEventListener('pointerleave', () => { if (this.hover) { this.hover = null; this.placeNote(); } });
     this.chartLayer.addEventListener('pointerdown', (e) => this.chartDown(e));
     this.chartLayer.addEventListener('contextmenu', (e) => {
       const box = (e.target as HTMLElement).closest<HTMLElement>('.grid-chart');
@@ -1356,7 +1420,7 @@ export class Grid {
         this.select(Math.max(0, sel.r + (e.key === 'PageDown' ? n : -n)), sel.c, e.shiftKey);
         return;
       }
-      case 'F2': e.preventDefault(); this.startEdit(null, 'edit'); return;
+      case 'F2': if (e.shiftKey) return; e.preventDefault(); this.startEdit(null, 'edit'); return;
       case 'Delete': e.preventDefault(); d.clear(g); return;
       case 'Backspace': e.preventDefault(); d.clear({ r1: sel.r, c1: sel.c, r2: sel.r, c2: sel.c }); this.startEdit('', 'enter'); return;
       case 'Escape': if (this.marquee) { this.marquee = null; this.schedule(); } return;
