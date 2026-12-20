@@ -5,6 +5,8 @@ import JSZip from 'jszip';
 import { Sheet, Workbook, CellError, colName, parseCellName, styleKey, type Cell, type Style, type Border, type BorderStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { shiftFormula } from './formula';
 import { pivotsToJson, pivotsFromJson } from './pivot';
+import { bakePicture, hasFx } from '@suite/ui';
+import { PIC_MARK, type PicExtra } from './xlsx-extra';
 import { sheetExtras, dxfXml, chartXml, drawingXml, filterNames, readDxfs, readSheetExtras, readCharts, engineFor, pictureFile, commentsXml, readComments } from './xlsx-extra';
 
 // ---------- Outils XML ----------
@@ -324,6 +326,10 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
   const prio = { n: 1 };
   // Graphiques : un dessin par feuille qui en contient, numérotés à la suite.
   const engine = wb.sheets.some((s) => s.charts.length) ? engineFor(wb) : null;
+  // Images retouchées : effets appliqués aux pixels pour Excel et LibreOffice ; réglages et image d'origine gardés à part.
+  const baked = new Map<string, { url: string; w: number; h: number }>();
+  for (const s of wb.sheets) for (const p of s.images) if (hasFx(p.fx)) baked.set(p.id, await bakePicture(p.src, p.fx, p.w, p.h));
+  let origNo = 1;
   let chartNo = 1, drawingNo = 1, imageNo = 1, commentNo = 1;
   const parts: string[] = [];
   const mediaTypes = new Map<string, string>();
@@ -331,14 +337,25 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
     let drawing = '';
     const srels: string[] = [];
     if ((s.charts.length && engine) || s.images.length) {
+      const extra: PicExtra[] = [];
       const media = s.images.map((p) => {
-        const f = pictureFile(p.src);
+        const b = baked.get(p.id);
+        const f = pictureFile(b?.url ?? p.src);
         const name = `image${imageNo++}.${f.ext}`;
         zip.file(`xl/media/${name}`, f.data, { base64: true });
         mediaTypes.set(f.ext, f.type);
+        let title: string | undefined;
+        if (b) {
+          const o = pictureFile(p.src);
+          const orig = `tableur-orig-${origNo++}.${o.ext}`;
+          zip.file(`xl/media/${orig}`, o.data, { base64: true });
+          mediaTypes.set(o.ext, o.type);
+          title = PIC_MARK + JSON.stringify({ fx: p.fx, w: p.w, h: p.h, orig });
+        }
+        extra.push({ w: b?.w ?? p.w, h: b?.h ?? p.h, title });
         return name;
       });
-      const d = drawingXml(s, chartNo, media);
+      const d = drawingXml(s, chartNo, media, extra);
       zip.file(`xl/drawings/drawing${drawingNo}.xml`, d.xml);
       zip.file(`xl/drawings/_rels/drawing${drawingNo}.xml.rels`, d.rels);
       srels.push(`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${drawingNo}.xml"/>`);

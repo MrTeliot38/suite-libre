@@ -95,6 +95,7 @@ class PictureView {
   private natW = 0;
   private renderKey = '';
   private longPress = 0;
+  private pressedAt = 0;
 
   constructor(private node: PMNode, private editor: Editor, private getPos: () => number | undefined) {
     this.img = document.createElement('img');

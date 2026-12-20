@@ -1,5 +1,6 @@
 // Modèle du classeur : feuilles, cellules, styles. Indépendant de l'affichage et des formats de fichier.
 // SPDX-License-Identifier: MPL-2.0
+import type { PicFx } from '@suite/ui';
 
 /** Erreur de calcul, avec son code anglais (celui des fichiers) ; l'affichage la traduit. */
 export class CellError {
@@ -93,8 +94,13 @@ export interface Picture {
   id: string;
   /** Image en adresse « data: » (PNG, JPEG, GIF, WebP ou SVG). */
   src: string;
+  /** Texte de remplacement (lu par les lecteurs d'écran). */
   name?: string;
   x: number; y: number; w: number; h: number;
+  /** Retouches : rognage, rotation, couleurs, bordure, ombre… (l'image d'origine reste intacte). */
+  fx?: PicFx | null;
+  /** « move » (par défaut) : suit sa cellule quand on insère ou redimensionne des lignes ou colonnes ; « fixed » : reste en place. */
+  anchor?: 'move' | 'fixed';
 }
 
 // ---------- Tableaux croisés dynamiques ----------

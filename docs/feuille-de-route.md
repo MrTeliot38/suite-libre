@@ -50,6 +50,7 @@
 - [x] Tout cela enregistré en .xlsx ; filtres et listes aussi en .ods
 - [x] Graphiques et mise en forme conditionnelle au format .ods
 - [x] Images dans les feuilles (déplacer, redimensionner, coller depuis une autre application), commentaires sur les cellules
+- [x] Images retouchables comme dans Excel : rogner, rotation et miroir, couleurs, bordure, ombre, coins arrondis, compression, texte de remplacement, « déplacer avec les cellules » ou fixe ; onglet « Format de l’image » et menu à l’appui long ; conservé en .xlsx et .ods
 - [x] Tableaux croisés dynamiques (lignes, colonnes, sommes/nombres/moyennes, regroupement des dates par mois, trimestre ou année, sous-totaux, actualisation)
 - [ ] Applications Windows et Android du Tableur
 

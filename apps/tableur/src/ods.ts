@@ -1,5 +1,7 @@
 // Classeurs OpenDocument (.ods, LibreOffice) : lecture et écriture.
 // SPDX-License-Identifier: MPL-2.0
+import { bakePicture, hasFx, type PicFx } from '@suite/ui';
+import { PIC_MARK } from './xlsx-extra';
 import JSZip from 'jszip';
 import { Sheet, Workbook, CellError, colName, colIndex, styleKey, parseCellName, type Cell, type Style, type Border, type BorderStyle, type Validation, type ValidKind, type CondOp, type FilterCrit, type Range, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { applyFilter } from './doc';
@@ -222,8 +224,20 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       const data = type ? await zip.file(path)?.async('base64') : undefined;
       if (!data) { unsupported++; continue; }
       const box = frameBox(sheet, f.el, f.r, f.c);
-      const title = kid(f.el, 'title')?.textContent || kid(f.el, 'desc')?.textContent || undefined;
-      sheet.images.push({ id: `img${sheet.images.length + 1}${Math.random().toString(36).slice(2, 6)}`, src: `data:${type};base64,${data}`, name: title, ...box });
+      const t = kid(f.el, 'title')?.textContent ?? '', desc = kid(f.el, 'desc')?.textContent || undefined;
+      const id = `img${sheet.images.length + 1}${Math.random().toString(36).slice(2, 6)}`;
+      let meta: { fx?: PicFx; w?: number; h?: number; orig?: string; anchor?: 'fixed' } | null = null;
+      if (t.startsWith(PIC_MARK)) { try { meta = JSON.parse(t.slice(PIC_MARK.length)); } catch { /* titre ordinaire */ } }
+      const orig = meta?.orig ? await zip.file(`Pictures/${meta.orig}`)?.async('base64') : undefined;
+      if (meta && orig) {
+        // Image retouchée par le Tableur : image d'origine et réglages.
+        const otype = /\.jpe?g$/.test(meta.orig!) ? 'image/jpeg' : meta.orig!.endsWith('.gif') ? 'image/gif' : 'image/png';
+        sheet.images.push({ id, src: `data:${otype};base64,${orig}`, name: desc, ...box, w: meta.w ?? box.w, h: meta.h ?? box.h, fx: meta.fx ?? null, ...(meta.anchor ? { anchor: meta.anchor } : {}) });
+      } else {
+        // Image de LibreOffice : ancrée à la cellule (elle suit) ou à la page (elle reste fixe).
+        const fixed = meta ? meta.anchor === 'fixed' : f.r < 0;
+        sheet.images.push({ id, src: `data:${type};base64,${data}`, name: meta ? desc : desc ?? (t || undefined), ...box, ...(fixed ? { anchor: 'fixed' as const } : {}) });
+      }
     }
     wb.sheets.push(sheet);
   }
@@ -544,15 +558,28 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
     return n;
   };
   const cfXml: string[] = [];
+  // Images retouchées : effets appliqués aux pixels ; réglages et image d'origine gardés pour le Tableur.
+  const baked = new Map<string, { url: string; w: number; h: number }>();
+  for (const s of wb.sheets) for (const p of s.images) if (hasFx(p.fx)) baked.set(p.id, await bakePicture(p.src, p.fx, p.w, p.h));
+  const addPicture = (src: string, base: string) => {
+    const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(src);
+    if (!m) return null;
+    const type = m[1], ext = type === 'image/jpeg' ? 'jpg' : type === 'image/gif' ? 'gif' : type === 'image/svg+xml' ? 'svg' : type === 'image/webp' ? 'webp' : 'png';
+    const path = `Pictures/${base}${pictures.length + 1}.${ext}`;
+    pictures.push({ path, type, data: m[2] ? m[3] : btoa(unescape(encodeURIComponent(decodeURIComponent(m[3])))) });
+    return path;
+  };
   const shapesOf = (s: Sheet) => {
     const frames = s.images.map((p, k) => {
-      const m = /^data:([^;,]+)(;base64)?,(.*)$/s.exec(p.src);
-      if (!m) return '';
-      const type = m[1], ext = type === 'image/jpeg' ? 'jpg' : type === 'image/gif' ? 'gif' : type === 'image/svg+xml' ? 'svg' : type === 'image/webp' ? 'webp' : 'png';
-      const path = `Pictures/image${pictures.length + 1}.${ext}`;
-      pictures.push({ path, type, data: m[2] ? m[3] : btoa(unescape(encodeURIComponent(decodeURIComponent(m[3])))) });
-      return `<draw:frame draw:z-index="${k}" draw:name="${esc(p.name || `Image ${k + 1}`)}" svg:width="${pxToCm(p.w)}" svg:height="${pxToCm(p.h)}" svg:x="${pxToCm(p.x)}" svg:y="${pxToCm(p.y)}">` +
-        `<draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${p.name ? `<svg:title>${esc(p.name)}</svg:title>` : ''}</draw:frame>`;
+      const b = baked.get(p.id);
+      const path = addPicture(b?.url ?? p.src, 'image');
+      if (!path) return '';
+      const orig = b ? addPicture(p.src, 'tableur-orig-') : null;
+      // Le titre garde aussi l'ancrage : LibreOffice place ces images sur la page, le Tableur sait qu'elles suivent leurs cellules.
+      const title = PIC_MARK + JSON.stringify(orig ? { fx: p.fx, w: p.w, h: p.h, orig: orig.slice(9), anchor: p.anchor } : { anchor: p.anchor });
+      const w = b?.w ?? p.w, hh = b?.h ?? p.h;
+      return `<draw:frame draw:z-index="${k}" draw:name="${esc(`Image ${k + 1}`)}" svg:width="${pxToCm(w)}" svg:height="${pxToCm(hh)}" svg:x="${pxToCm(p.x)}" svg:y="${pxToCm(p.y)}">` +
+        `<draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>${title ? `<svg:title>${esc(title)}</svg:title>` : ''}${p.name ? `<svg:desc>${esc(p.name)}</svg:desc>` : ''}</draw:frame>`;
     }).join('') + s.charts.map((ch, k) => {
       // Graphique : objet OpenDocument intégré, relié aux cellules de la feuille.
       const dir = `Object ${objects.length + 1}`;

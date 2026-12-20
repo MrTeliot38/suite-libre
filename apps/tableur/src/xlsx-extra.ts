@@ -1,5 +1,6 @@
 // Fichiers Excel : filtre automatique, mise en forme conditionnelle, validation des données et graphiques.
 // SPDX-License-Identifier: MPL-2.0
+import { drawingMlFx, type PicFx } from '@suite/ui';
 import {
   Sheet, colName, parseCellName, norm, type Range, type Style, type CondRule, type CondOp, type FilterCrit,
   type Validation, type ValidKind, type Chart, type ChartKind,
@@ -224,7 +225,11 @@ export function pictureFile(src: string): { ext: string; type: string; data: str
 }
 
 /** Dessin d'une feuille : graphiques (rId1…) puis images (à la suite). */
-export function drawingXml(s: Sheet, firstChart: number, media: string[]): { xml: string; rels: string } {
+/** Préfixe du titre d'une image retouchée par le Tableur (réglages et image d'origine). */
+export const PIC_MARK = 'tableur-img:';
+/** Taille réelle (avec l'ombre) et titre de chaque image du dessin. */
+export interface PicExtra { w: number; h: number; title?: string }
+export function drawingXml(s: Sheet, firstChart: number, media: string[], extra: PicExtra[] = []): { xml: string; rels: string } {
   const from = (x: number, y: number, w: number, hh: number) => {
     const a = anchorOf(s, x, y), b = anchorOf(s, x + w, y + hh);
     return `<xdr:from><xdr:col>${a.col}</xdr:col><xdr:colOff>${a.colOff}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${a.rowOff}</xdr:rowOff></xdr:from>` +
@@ -237,10 +242,12 @@ export function drawingXml(s: Sheet, firstChart: number, media: string[]): { xml
       '</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>');
   const pics = s.images.map((p, k) => {
     const id = s.charts.length + k + 2, rid = `rId${s.charts.length + k + 1}`;
-    return '<xdr:twoCellAnchor editAs="oneCell">' + from(p.x, p.y, p.w, p.h) +
-      `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${id}" name="Image ${k + 1}"${p.name ? ` descr="${esc(p.name)}"` : ''}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
+    const e = extra[k], w = e?.w ?? p.w, hh = e?.h ?? p.h;
+    // « Déplacer avec les cellules » (oneCell) ou « Ne pas déplacer » (absolute), comme dans Excel.
+    return `<xdr:twoCellAnchor editAs="${p.anchor === 'fixed' ? 'absolute' : 'oneCell'}">` + from(p.x, p.y, w, hh) +
+      `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${id}" name="Image ${k + 1}"${p.name ? ` descr="${esc(p.name)}"` : ''}${e?.title ? ` title="${esc(e.title)}"` : ''}/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
       `<xdr:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>` +
-      `<xdr:spPr><a:xfrm><a:off x="${Math.round(p.x * EMU)}" y="${Math.round(p.y * EMU)}"/><a:ext cx="${Math.round(p.w * EMU)}" cy="${Math.round(p.h * EMU)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>` +
+      `<xdr:spPr><a:xfrm><a:off x="${Math.round(p.x * EMU)}" y="${Math.round(p.y * EMU)}"/><a:ext cx="${Math.round(w * EMU)}" cy="${Math.round(hh * EMU)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>` +
       '</xdr:pic><xdr:clientData/></xdr:twoCellAnchor>';
   });
   const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
@@ -449,8 +456,26 @@ export async function readCharts(s: Sheet, drawingPath: string, text: (p: string
       const type = ext === 'png' ? 'image/png' : ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'gif' ? 'image/gif' : ext === 'webp' ? 'image/webp' : ext === 'svg' ? 'image/svg+xml' : '';
       const data = path && type && bin ? await bin(path) : null;
       if (!data) { images++; continue; }
-      const descr = attr(all(pic, 'cNvPr')[0], 'descr') ?? undefined;
-      s.images.push({ id: `img${s.images.length + 1}${Math.random().toString(36).slice(2, 6)}`, src: `data:${type};base64,${data}`, name: descr, ...box() });
+      const nv = all(pic, 'cNvPr')[0];
+      const descr = attr(nv, 'descr') ?? undefined;
+      const id = `img${s.images.length + 1}${Math.random().toString(36).slice(2, 6)}`;
+      const fixed = anchor.localName === 'absoluteAnchor' || attr(anchor, 'editAs') === 'absolute' ? { anchor: 'fixed' as const } : {};
+      const title = attr(nv, 'title') ?? '';
+      let meta: { fx?: PicFx; w?: number; h?: number; orig?: string } | null = null;
+      if (title.startsWith(PIC_MARK)) { try { meta = JSON.parse(title.slice(PIC_MARK.length)); } catch { /* titre ordinaire */ } }
+      const orig = meta?.orig && bin ? await bin(`xl/media/${meta.orig}`) : null;
+      const otype = meta?.orig?.endsWith('jpeg') || meta?.orig?.endsWith('jpg') ? 'image/jpeg' : meta?.orig?.endsWith('gif') ? 'image/gif' : 'image/png';
+      if (meta && orig) {
+        // Image retouchée par le Tableur : on reprend l'image d'origine et ses réglages.
+        const b = box();
+        s.images.push({ id, src: `data:${otype};base64,${orig}`, name: descr, ...b, w: meta.w ?? b.w, h: meta.h ?? b.h, fx: meta.fx ?? null, ...fixed });
+      } else {
+        // Image d'Excel : rognage, rotation et couleurs repris ; un quart de tour échange largeur et hauteur.
+        const fx = drawingMlFx(pic);
+        let b = box();
+        if (fx?.rot === 90 || fx?.rot === 270) b = { x: Math.max(0, Math.round(b.x + (b.w - b.h) / 2)), y: Math.max(0, Math.round(b.y + (b.h - b.w) / 2)), w: b.h, h: b.w };
+        s.images.push({ id, src: `data:${type};base64,${data}`, name: descr, ...b, fx, ...fixed });
+      }
       continue;
     }
     const chartEl = all(anchor, 'chart')[0];

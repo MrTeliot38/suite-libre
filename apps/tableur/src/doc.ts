@@ -265,11 +265,11 @@ export class SpreadDoc {
 
   setColWidth(cols: number[], w: number): void {
     const s = this.sheet;
-    this.change('Largeur de colonne', () => this.structural(s, () => { for (const c of cols) { if (w === DEFAULT_COL_W) s.colW.delete(c); else s.colW.set(c, Math.max(0, Math.round(w))); } }));
+    this.change('Largeur de colonne', () => this.structural(s, () => { const repin = pinPictures(s); for (const c of cols) { if (w === DEFAULT_COL_W) s.colW.delete(c); else s.colW.set(c, Math.max(0, Math.round(w))); } repin(); }));
   }
   setRowHeight(rows: number[], h: number): void {
     const s = this.sheet;
-    this.change('Hauteur de ligne', () => this.structural(s, () => { for (const r of rows) { if (h === DEFAULT_ROW_H) s.rowH.delete(r); else s.rowH.set(r, Math.max(0, Math.round(h))); } }));
+    this.change('Hauteur de ligne', () => this.structural(s, () => { const repin = pinPictures(s); for (const r of rows) { if (h === DEFAULT_ROW_H) s.rowH.delete(r); else s.rowH.set(r, Math.max(0, Math.round(h))); } repin(); }));
   }
   freeze(rows: number, cols: number): void {
     const s = this.sheet;
@@ -286,6 +286,7 @@ export class SpreadDoc {
   private shiftLines(axis: 'row' | 'col', at: number, count: number, label: string): void {
     const target = this.sheet;
     this.change(label, () => this.allSheets(() => {
+      const repin = pinPictures(target);
       // Toutes les formules du classeur qui visent cette feuille suivent.
       for (const s of this.wb.sheets) {
         for (const cell of s.cells.values()) if (cell.f !== undefined) cell.f = adjustFormula(cell.f, s.name, target.name, axis, at, count);
@@ -339,6 +340,7 @@ export class SpreadDoc {
         if (nb < na) return [];
         return [axis === 'row' ? { ...m, r1: na, r2: nb } : { ...m, c1: na, c2: nb }];
       });
+      repin({ axis, at, count });
     }));
   }
 
@@ -535,6 +537,12 @@ export class SpreadDoc {
     this.change(pic ? 'Supprimer l’image' : 'Supprimer le graphique', () => this.structural(s, () => {
       s.charts = s.charts.filter((x) => x.id !== id);
       s.images = s.images.filter((x) => x.id !== id);
+    }));
+  }
+  /** Modifie des images de tout le classeur en une seule étape (compression). */
+  updatePictures(patches: Map<string, Partial<Picture>>, label: string): void {
+    this.change(label, () => this.allSheets(() => {
+      for (const s of this.wb.sheets) s.images = s.images.map((p) => (patches.has(p.id) ? { ...p, ...structuredClone(patches.get(p.id)!) } : p));
     }));
   }
   addImage(p: Picture): void {
@@ -735,3 +743,31 @@ export function applyFilter(s: Sheet): void {
 }
 
 export { FormulaError };
+
+/**
+ * Images « déplacées avec les cellules » : on note la cellule sous leur coin haut gauche,
+ * puis on les y replace après l'insertion, la suppression ou le redimensionnement de lignes ou colonnes.
+ */
+function pinPictures(s: Sheet): (shift?: { axis: 'row' | 'col'; at: number; count: number }) => void {
+  const locate = (x: number, size: (i: number) => number) => { let i = 0, p = 0; while (i < 1_048_575 && p + size(i) <= x) { p += size(i); i++; } return { i, off: x - p }; };
+  const pins = s.images.filter((p) => p.anchor !== 'fixed').map((p) => {
+    const c = locate(p.x, (i) => s.colWidth(i)), r = locate(p.y, (i) => s.rowHeight(i));
+    return { id: p.id, col: c.i, dx: c.off, row: r.i, dy: r.off };
+  });
+  return (shift) => {
+    if (!pins.length) return;
+    const sum = (n: number, size: (i: number) => number) => { let t = 0; for (let i = 0; i < n; i++) t += size(i); return t; };
+    const byId = new Map(pins.map((a) => {
+      if (shift) {
+        const k = shift.axis === 'row' ? 'row' : 'col', off = shift.axis === 'row' ? 'dy' : 'dx';
+        const v = a[k];
+        if (v >= shift.at) {
+          // Ligne ou colonne de l'image supprimée : elle se pose au début de la zone supprimée.
+          if (shift.count < 0 && v < shift.at - shift.count) { a[k] = shift.at; a[off] = 0; } else a[k] = v + shift.count;
+        }
+      }
+      return [a.id, { x: Math.round(sum(a.col, (i) => s.colWidth(i)) + Math.min(a.dx, s.colWidth(a.col))), y: Math.round(sum(a.row, (i) => s.rowHeight(i)) + Math.min(a.dy, s.rowHeight(a.row))) }] as const;
+    }));
+    s.images = s.images.map((p) => { const n = byId.get(p.id); return n ? { ...p, ...n } : p; });
+  };
+}

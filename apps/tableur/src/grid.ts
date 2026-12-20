@@ -1,7 +1,7 @@
 // Grille du tableur : dessin sur un canevas (rapide, même avec des milliers de cellules), sélection,
 // saisie dans la cellule et dans la barre de formule, poignée de recopie, souris, clavier et écran tactile.
 // SPDX-License-Identifier: MPL-2.0
-import { h } from '@suite/ui';
+import { displayPicture, h, pictureStyle } from '@suite/ui';
 import { Sheet, colName, cellName, norm, rangeName, DEFAULT_FONT, DEFAULT_SIZE, type Range, type Style, type Cell } from './model';
 import { formatValue, editValue } from './numfmt';
 import { toLocal, refsOf, toFrName, FR_NAMES, FormulaError } from './formula';
@@ -94,6 +94,7 @@ export class Grid {
   private chartLayer: HTMLElement;
   /** Graphique sélectionné. */
   chartSel: string | null = null;
+  private pressedAt = 0;
   private chartKey = '';
   private noteTip: HTMLElement;
   /** Cellule survolée à la souris (pour afficher son commentaire). */
@@ -486,8 +487,10 @@ export class Grid {
       this.chartKey = key;
       const handles = (box: HTMLElement, id: string) => { if (id === this.chartSel) for (const k of ['nw', 'ne', 'sw', 'se']) box.append(h('div', { class: `grid-chart-h ${k}`, 'data-h': k })); };
       layer.replaceChildren(...s.images.map((p) => {
-        const box = h('div', { class: `grid-chart grid-pic${p.id === this.chartSel ? ' on' : ''}`, 'data-id': p.id, role: 'img', 'aria-label': p.name || 'Image' },
-          h('img', { src: p.src, alt: p.name ?? '', draggable: 'false' }));
+        const img = h('img', { src: p.src, alt: p.name ?? '', draggable: 'false' }) as HTMLImageElement;
+        const box = h('div', { class: `grid-chart grid-pic${p.id === this.chartSel ? ' on' : ''}`, 'data-id': p.id, role: 'img', 'aria-label': p.name || 'Image' }, img);
+        // Retouches (rognage, rotation, couleurs…) calculées à part, puis bordure, coins et ombre en CSS.
+        if (p.fx) void displayPicture(p.src, p.fx).then((r) => { img.src = r.url; Object.assign(img.style, pictureStyle(p.fx, p.w, p.h)); });
         handles(box, p.id);
         return box;
       }), ...s.charts.map((ch) => {
@@ -533,13 +536,23 @@ export class Grid {
     let moved = false;
     const target = e.target as HTMLElement;
     try { target.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    // Appui long au doigt : menu de l'image ou du graphique (comme le clic droit).
+    let pressed = false;
+    const press = e.pointerType === 'mouse' ? 0 : window.setTimeout(() => {
+      if (moved) return;
+      pressed = true;
+      this.pressedAt = Date.now();
+      try { target.releasePointerCapture(e.pointerId); } catch { /* déjà relâché */ }
+      this.hooks.onContextMenu(x0, y0, 'chart');
+    }, 520);
     const el = this.chartLayer.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
     const sx = this.scroller.scrollLeft, sy = this.scroller.scrollTop;
     let next = { ...start };
     const move = (ev: PointerEvent) => {
       const dx = (ev.clientX - x0) / z, dy = (ev.clientY - y0) / z;
-      if (!moved && Math.hypot(dx, dy) < 3) return;
+      if (pressed || (!moved && Math.hypot(dx, dy) < (e.pointerType === 'mouse' ? 3 : 8))) return;
       moved = true;
+      clearTimeout(press);
       next = { ...start };
       if (!handle) { next.x = Math.max(0, start.x + dx); next.y = Math.max(0, start.y + dy); }
       else if (pic && !ev.shiftKey) {
@@ -558,6 +571,7 @@ export class Grid {
       Object.assign(el.style, { left: `${next.x * z - sx}px`, top: `${next.y * z - sy}px`, width: `${next.w * z}px`, height: `${next.h * z}px` });
     };
     const up = () => {
+      clearTimeout(press);
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', up);
       target.removeEventListener('pointercancel', up);
@@ -1059,6 +1073,8 @@ export class Grid {
       const box = (e.target as HTMLElement).closest<HTMLElement>('.grid-chart');
       if (!box) return;
       e.preventDefault();
+      // Android envoie aussi « contextmenu » après un appui long : le menu est déjà ouvert.
+      if (Date.now() - this.pressedAt < 1000) return;
       this.selectChart(box.dataset.id!);
       this.hooks.onContextMenu(e.clientX, e.clientY, 'chart');
     });

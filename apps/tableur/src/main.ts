@@ -5,7 +5,7 @@ import './fonts';
 import './tableur.css';
 import {
   Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
-  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode,
+  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode,
 } from '@suite/ui';
 import { openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
@@ -21,7 +21,8 @@ import { toData, fromData, type WorkbookData } from './persist';
 import { TEMPLATES } from './templates';
 import { FUNC_HELP } from './funchelp';
 import { formatCellsDialog, findDialog, insertFunctionDialog, sortDialog, shortcutsDialog } from './dialogs';
-import { toggleFilter, filterPopup, listPopup, validateInput, validationDialog, condMenuItems, condManager, chartDialog, insertImage, loadPicture, noteDialog } from './features';
+import { createPictureTools } from './picture-tools';
+import { toggleFilter, filterPopup, listPopup, validateInput, validationDialog, condMenuItems, condManager, chartDialog, insertImage, noteDialog } from './features';
 import type { ChartKind } from './model';
 import { pivotDialog } from './pivot-ui';
 import { evalCond, type CondLook } from './cond';
@@ -369,7 +370,11 @@ function print(what: 'sheet' | 'all' | 'sel' = 'sheet', orient: 'portrait' | 'la
     for (let c = g.c1; c <= g.c2; c++) w += s.colWidth(c);
     const wrap = h('div', { class: 'print-sheet' }, table);
     // Graphiques de la feuille, sous le tableau.
-    if (what !== 'sel') for (const p of s.images) wrap.append(h('img', { class: 'print-pic', src: p.src, alt: p.name ?? '', style: `width:${p.w}px;height:${p.h}px` }));
+    if (what !== 'sel') for (const p of s.images) {
+      const img = h('img', { class: 'print-pic', src: p.src, alt: p.name ?? '', style: `width:${p.w}px;height:${p.h}px` }) as HTMLImageElement;
+      if (p.fx) void displayPicture(p.src, p.fx).then((r) => { img.src = r.url; Object.assign(img.style, pictureStyle(p.fx, p.w, p.h)); });
+      wrap.append(img);
+    }
     if (what !== 'sel') for (const ch of s.charts) {
       const box = h('div', { class: 'print-chart' });
       box.innerHTML = renderChart(ch, chartData(ch, s, d.engine));
@@ -765,13 +770,6 @@ function jumpNote(dir: 1 | -1): void {
   const k = dir > 0 ? keys.find((x) => x > here) ?? keys[0] : [...keys].reverse().find((x) => x < here) ?? keys[keys.length - 1];
   grid.select(Math.floor(k / 16384), k % 16384);
 }
-const dataBlob = (src: string): Blob => {
-  const [head, body] = src.split(',');
-  const type = /data:([^;,]+)/.exec(head)?.[1] ?? 'image/png';
-  if (!head.includes(';base64')) return new Blob([decodeURIComponent(body)], { type });
-  const bin = atob(body);
-  return new Blob([Uint8Array.from(bin, (ch) => ch.charCodeAt(0))], { type });
-};
 /** Insère un graphique à partir de la sélection (ou du tableau autour de la cellule). */
 function insertChart(kind: ChartKind): void {
   if (grid.edit && !grid.commitEdit()) return;
@@ -786,10 +784,7 @@ function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row' | 'chart
     const id = grid.chartSel;
     const ch = cur.doc.sheet.charts.find((c) => c.id === id);
     const pic = cur.doc.sheet.images.find((c) => c.id === id);
-    if (pic) openMenu(anchor, [
-      { label: 'Taille d’origine', action: () => void loadPicture(dataBlob(pic.src)).then((p) => cur.doc.updateChart(pic.id, { w: p.w, h: p.h }, 'Taille de l’image')) },
-      { label: 'Supprimer l’image', action: () => { grid.selectChart(null); cur.doc.removeChart(pic.id); } },
-    ]);
+    if (pic) openMenu(anchor, pictureTools.menu());
     if (ch) openMenu(anchor, [
       { label: 'Modifier le graphique…', action: () => chartDialog(cur.doc, currentRegion, ch) },
       { label: 'Supprimer le graphique', action: () => { grid.selectChart(null); cur.doc.removeChart(ch.id); } },
@@ -1051,6 +1046,14 @@ const tabs: RibbonTab[] = [
   ] },
 ];
 for (const t of tabs) for (const g of t.groups) for (const c of g.controls) if (c.type === 'button' && !c.isEnabled) c.isEnabled = enabled;
+const pictureTools = createPictureTools({
+  pic: () => cur.doc.sheet.images.find((p) => p.id === grid.chartSel),
+  update: (id, patch, label) => cur.doc.updateChart(id, patch, label),
+  remove: (id) => { grid.selectChart(null); cur.doc.removeChart(id); },
+  workbook: () => cur.doc.wb,
+  replaceAll: (patches, label) => cur.doc.updatePictures(patches, label),
+});
+tabs.push(pictureTools.tab);
 const ribbon = new Ribbon({ tabs, onFile: () => backstage() });
 shell.ribbonSlot.append(ribbon.el);
 shell.workspace.classList.add('ta-workspace');
