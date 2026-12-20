@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "vite --port 5174",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "desktop": "tauri build"
   },
   "dependencies": {
     "@fontsource/arimo": "^5.3.1",
@@ -23,6 +25,7 @@
   "devDependencies": {
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
-    "vite-plugin-pwa": "^2.0.0"
+    "vite-plugin-pwa": "^2.0.0",
+    "@tauri-apps/cli": "^2.13.1"
   }
 }

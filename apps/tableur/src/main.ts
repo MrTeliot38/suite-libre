@@ -48,7 +48,8 @@ let nextId = 1, counter = 1;
 const docs: DocRec[] = [];
 let cur: DocRec;
 let showFormulas = false;
-const android = (window as unknown as { TableurAndroid?: { quit?(): void } }).TableurAndroid;
+/** Pont vers l'application Android (MainActivity.kt) ; absent ailleurs. */
+const android = (window as unknown as { TableurAndroid?: { quit?(): void; takeFile?(): string; print?(title: string): void } }).TableurAndroid;
 
 const shell = new Shell({
   appName: 'Tableur', badge: 'Ta', accent: APP_COLORS.tableur,
@@ -382,6 +383,12 @@ function print(what: 'sheet' | 'all' | 'sel' = 'sheet', orient: 'portrait' | 'la
   document.body.append(root, pageStyle);
   document.documentElement.classList.add('printing');
   const done = () => { root.remove(); pageStyle.remove(); document.documentElement.classList.remove('printing'); };
+  // La vue web d'Android n'a pas window.print() : on passe par son service d'impression (qui propose aussi le PDF).
+  if (android?.print) {
+    (window as unknown as { __tableurPrintDone?: () => void }).__tableurPrintDone = done;
+    setTimeout(() => android.print!(cur.name), 100);
+    return;
+  }
   window.addEventListener('afterprint', done, { once: true });
   setTimeout(() => { window.print(); setTimeout(() => { if (document.contains(root) && !matchMedia('print').matches) done(); }, 1000); }, 50);
 }
@@ -1231,6 +1238,24 @@ offerUpdates('Tableur', async () => { await writeDraft(); leaving = true; });
 (window as unknown as { launchQueue?: { setConsumer(fn: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue?.setConsumer(async (p) => {
   for (const fh of p.files) { const file = await fh.getFile(); await openData(file.name, await file.arrayBuffer(), fh); }
 });
+// Android : classeur reçu par « Ouvrir avec » ou « Partager ».
+async function receiveAndroidFile(): Promise<void> {
+  const raw = android?.takeFile?.();
+  if (!raw) return;
+  const f = JSON.parse(raw) as { name?: string; mime?: string; data?: string; error?: string };
+  if (f.error || !f.data) {
+    openDialog('Impossible d’ouvrir le fichier', h('p', {}, 'Le classeur reçu n’a pas pu être lu. Enregistrez-le d’abord dans Fichiers, puis ouvrez-le depuis Fichier › Ouvrir.'));
+    return;
+  }
+  let name = f.name || 'Classeur';
+  const ext = ({ 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx', 'application/vnd.oasis.opendocument.spreadsheet': 'ods', 'text/csv': 'csv', 'text/comma-separated-values': 'csv' } as Record<string, string>)[f.mime ?? ''];
+  if (ext && !/\.(xlsx|ods|csv)$/i.test(name)) name += `.${ext}`;
+  const bin = atob(f.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  await openData(name, bytes.buffer);
+}
+Object.assign(window as object, { __tableurIncoming: () => void receiveAndroidFile() });
 // Clavier virtuel : la cellule active reste visible.
 window.addEventListener('app-viewport', () => requestAnimationFrame(() => { grid.refresh(); if (grid.edit) grid.scrollToCell(grid.edit.r, grid.edit.c); }));
 
@@ -1248,6 +1273,7 @@ window.addEventListener('app-viewport', () => requestAnimationFrame(() => { grid
   } else { shell.setTitle(cur.name); restoreView(); updateUI(); }
   grid.el.focus({ preventScroll: true });
   if (innerWidth < 600) setZoom(0.9);
+  await receiveAndroidFile();
 })();
 
 // Pour les tests automatisés et le débogage.
