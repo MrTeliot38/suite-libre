@@ -1,6 +1,6 @@
 [package]
 name = "tableur"
-version = "0.1.0"
+version = "0.1.1"
 description = "Tableur — tableur libre et hors ligne"
 license = "MPL-2.0"
 edition = "2021"
