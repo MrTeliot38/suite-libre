@@ -21,6 +21,10 @@ import { toData, fromData, type WorkbookData } from './persist';
 import { TEMPLATES } from './templates';
 import { FUNC_HELP } from './funchelp';
 import { formatCellsDialog, findDialog, insertFunctionDialog, sortDialog, shortcutsDialog } from './dialogs';
+import { toggleFilter, filterPopup, listPopup, validateInput, validationDialog, condMenuItems, condManager, chartDialog } from './features';
+import type { ChartKind } from './model';
+import { evalCond, type CondLook } from './cond';
+import { chartData, renderChart } from './charts';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 
 type SaveFormat = 'xlsx' | 'ods' | 'csv';
@@ -71,6 +75,11 @@ const grid = new Grid({
   onContextMenu: (x, y, area) => contextMenu(x, y, area),
   onError: (m) => openDialog('Tableur', h('p', {}, m)),
   showFormulas: () => showFormulas,
+  onFilterButton: (c, anchor) => { if (grid.edit && !grid.commitEdit()) return; filterPopup(cur.doc, c, anchor, currentRegion); },
+  onListButton: (r, c, anchor) => listPopup(cur.doc, r, c, anchor, () => grid.el.focus()),
+  validate: (r, c, text) => validateInput(cur.doc, r, c, text, () => { grid.cancelEdit(); grid.el.focus(); }, () => grid.focusEditor()),
+  onChartSelect: () => ribbon.update(),
+  onChartEdit: (id) => { const ch = cur.doc.sheet.charts.find((x) => x.id === id); if (ch) chartDialog(cur.doc, currentRegion, ch); },
 }, formulaInput);
 
 // ---------- Onglets des feuilles ----------
@@ -124,6 +133,7 @@ function setSheet(i: number): void {
   if (i === d.active || i < 0 || i >= d.wb.sheets.length) return;
   if (grid.edit && !grid.commitEdit()) return;
   saveView();
+  grid.selectChart(null);
   d.active = i;
   restoreView();
   updateUI();
@@ -292,7 +302,11 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
   let blob: Blob;
   try {
     if (format === 'xlsx') blob = await writeXlsx(d.doc.wb, d.doc.active);
-    else if (format === 'ods') blob = await writeOds(d.doc.wb);
+    else if (format === 'ods') {
+      blob = await writeOds(d.doc.wb);
+      const lost = [d.doc.wb.sheets.some((s) => s.charts.length) && 'les graphiques', d.doc.wb.sheets.some((s) => s.cond.length) && 'la mise en forme conditionnelle'].filter(Boolean);
+      if (lost.length) toast(`Format .ods : ${lost.join(' et ')} ne sont gardés qu’au format Excel (.xlsx) pour le moment.`, 7000);
+    }
     else {
       blob = writeCsv(d.doc.sheet);
       if (d.doc.wb.sheets.length > 1) toast('Le format CSV ne garde que la feuille active, sans mise en forme ni formules.', 5000);
@@ -352,10 +366,16 @@ function print(what: 'sheet' | 'all' | 'sel' = 'sheet', orient: 'portrait' | 'la
     : what === 'sel' ? [{ s: d.sheet, g: clampToUsed(norm(d.sel.range)) }] : [{ s: d.sheet, g: { r1: 0, c1: 0, r2: d.sheet.used().rows, c2: d.sheet.used().cols } }];
   for (const { s, g } of parts) {
     if (g.r2 < 0 || g.c2 < 0) continue;
-    const table = sheetTable(s, g, lines);
+    const table = sheetTable(s, g, lines, evalCond(s, d.engine));
     let w = 0;
     for (let c = g.c1; c <= g.c2; c++) w += s.colWidth(c);
     const wrap = h('div', { class: 'print-sheet' }, table);
+    // Graphiques de la feuille, sous le tableau.
+    if (what !== 'sel') for (const ch of s.charts) {
+      const box = h('div', { class: 'print-chart' });
+      box.innerHTML = renderChart(ch, chartData(ch, s, d.engine));
+      wrap.append(box);
+    }
     if (fit && w > pageW) (wrap.style as CSSStyleDeclaration & { zoom: string }).zoom = String(Math.max(0.3, pageW / w));
     root.append(wrap);
   }
@@ -372,7 +392,7 @@ function clampToUsed(g: Range): Range {
   return { r1: g.r1, c1: g.c1, r2: Math.min(g.r2, Math.max(u.rows, g.r1)), c2: Math.min(g.c2, Math.max(u.cols, g.c1)) };
 }
 /** Feuille en tableau HTML (impression, copie vers d'autres applications). */
-function sheetTable(s: Sheet, g: Range, lines: boolean): HTMLTableElement {
+function sheetTable(s: Sheet, g: Range, lines: boolean, looks?: Map<number, CondLook>): HTMLTableElement {
   const table = h('table', { class: `print-table${lines ? ' lines' : ''}` });
   const cg = h('colgroup');
   for (let c = g.c1; c <= g.c2; c++) cg.append(h('col', { style: `width:${s.colWidth(c)}px` }));
@@ -388,7 +408,7 @@ function sheetTable(s: Sheet, g: Range, lines: boolean): HTMLTableElement {
       const m = s.merges.find((x) => x.r1 === r && x.c1 === c);
       const td = h('td', m ? { colspan: String(m.c2 - m.c1 + 1), rowspan: String(m.r2 - m.r1 + 1) } : {});
       if (cell) {
-        const st = cell.s ?? {};
+        const st = { ...(cell.s ?? {}), ...(looks?.get(Sheet.key(r, c))?.style ?? {}) };
         const f = formatValue(cell.v, st.fmt);
         td.textContent = f.text;
         const b = (x?: Style['bt']) => (x ? `${x.style === 'thick' ? 3 : x.style === 'medium' ? 2 : 1}px ${x.style === 'dashed' ? 'dashed' : x.style === 'dotted' ? 'dotted' : x.style === 'double' ? 'double' : 'solid'} ${x.color}` : '');
@@ -711,11 +731,26 @@ function insertNow(kind: 'date' | 'time'): void {
   const d = cur.doc;
   d.input(d.sel.r, d.sel.c, kind === 'date' ? formatValue(todaySerial(), 'dd/mm/yyyy').text : formatValue(nowSerial() % 1, 'hh:mm').text);
 }
+/** Insère un graphique à partir de la sélection (ou du tableau autour de la cellule). */
+function insertChart(kind: ChartKind): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  chartDialog(cur.doc, currentRegion, undefined, kind);
+}
 const toggleRibbon = () => { shell.root.classList.toggle('ribbon-min'); ribbon.update(); };
 
-function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row'): void {
+function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row' | 'chart'): void {
   const anchor = h('div', { style: `position:fixed;left:${x}px;top:${y}px;width:0;height:0` });
   document.body.append(anchor);
+  if (area === 'chart') {
+    const id = grid.chartSel;
+    const ch = cur.doc.sheet.charts.find((c) => c.id === id);
+    if (ch) openMenu(anchor, [
+      { label: 'Modifier le graphique…', action: () => chartDialog(cur.doc, currentRegion, ch) },
+      { label: 'Supprimer le graphique', action: () => { grid.selectChart(null); cur.doc.removeChart(ch.id); } },
+    ]);
+    setTimeout(() => anchor.remove(), 0);
+    return;
+  }
   const lines = area === 'col' ? 'colonnes' : 'lignes';
   openMenu(anchor, [
     { label: 'Couper', action: () => void ribbonCopy(true) },
@@ -732,6 +767,9 @@ function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row'): void {
     ]),
     { label: 'Effacer le contenu', action: () => cur.doc.clear(cur.doc.sel.range) },
     { label: 'Trier de A à Z', action: () => quickSort(true) },
+    { label: cur.doc.sheet.autoFilter ? 'Retirer le filtre' : 'Filtrer', action: () => toggleFilter(cur.doc, currentRegion) },
+    ...(area === 'cell' && cur.doc.sheet.validationAt(cur.doc.sel.r, cur.doc.sel.c)?.kind === 'list'
+      ? [{ label: 'Choisir dans la liste…', action: () => { const b = grid.el.querySelector<HTMLElement>('.grid-dd'); if (b && !b.hidden) b.click(); } }] : []),
     { label: 'Format de cellule…', action: () => formatCellsDialog(cur.doc) },
   ]);
   setTimeout(() => anchor.remove(), 0);
@@ -821,6 +859,10 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: 'Ajouter une décimale', icon: I.ArrowRightToLine, action: () => stepDecimals(1) },
       { type: 'button', label: 'Réduire les décimales', icon: I.ArrowLeftToLine, action: () => stepDecimals(-1) },
     ] },
+    { label: 'Styles', controls: [
+      { type: 'menu', label: 'Mise en forme conditionnelle', icon: I.Highlighter, size: 'large', items: condMenuItems(() => cur.doc, () => norm(cur.doc.sel.range), () => condManager(cur.doc)) },
+      { type: 'button', label: 'Mettre sous forme de tableau', icon: I.Table, size: 'large', action: formatAsTable },
+    ] },
     { label: 'Cellules', controls: [
       { type: 'menu', label: 'Insérer', icon: I.Rows3, items: [
         { label: 'Insérer des lignes', action: () => insertLines('row') }, { label: 'Insérer des colonnes', action: () => insertLines('col') },
@@ -856,6 +898,15 @@ const tabs: RibbonTab[] = [
   { id: 'insert', label: 'Insertion', groups: [
     { label: 'Tableaux', controls: [
       { type: 'button', label: 'Mettre sous forme de tableau', icon: I.Table, size: 'large', action: formatAsTable },
+    ] },
+    { label: 'Graphiques', controls: [
+      { type: 'button', label: 'Graphiques recommandés', icon: I.ChartColumnBig, size: 'large', action: () => insertChart('col') },
+      { type: 'menu', label: 'Histogramme', icon: I.ChartColumn, items: [
+        { label: 'Histogramme groupé', action: () => insertChart('col') }, { label: 'Barres groupées', action: () => insertChart('bar') }] },
+      { type: 'menu', label: 'Courbes', icon: I.ChartLine, items: [
+        { label: 'Courbes', action: () => insertChart('line') }, { label: 'Aires', action: () => insertChart('area') }, { label: 'Nuage de points', action: () => insertChart('scatter') }] },
+      { type: 'menu', label: 'Secteurs', icon: I.ChartPie, items: [
+        { label: 'Secteurs', action: () => insertChart('pie') }, { label: 'Anneau', action: () => insertChart('doughnut') }] },
     ] },
     { label: 'Fonctions', controls: [
       { type: 'button', label: 'Insérer une fonction', icon: I.SquareFunction, size: 'large', action: insertFunction },
@@ -893,7 +944,13 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: 'Trier de Z à A', icon: I.ArrowDownZA, size: 'large', action: () => quickSort(false) },
       { type: 'button', label: 'Trier…', icon: I.ListFilter, size: 'large', action: () => { const g = norm(cur.doc.sel.range); sortDialog(cur.doc, g.r1 === g.r2 && g.c1 === g.c2 ? currentRegion(g.r1, g.c1) : clampToUsed(g)); } },
     ] },
+    { label: 'Filtrer', controls: [
+      { type: 'button', label: 'Filtrer', icon: I.Funnel, size: 'large', shortcut: 'Ctrl+Maj+L', isActive: () => !!cur.doc.sheet.autoFilter, action: () => toggleFilter(cur.doc, currentRegion) },
+      { type: 'button', label: 'Effacer', icon: I.FunnelX, action: () => cur.doc.clearFilters() },
+      { type: 'button', label: 'Réappliquer', icon: I.RefreshCw, action: () => cur.doc.reapplyFilter() },
+    ] },
     { label: 'Outils de données', controls: [
+      { type: 'button', label: 'Validation des données', icon: I.ListChecks, size: 'large', action: () => validationDialog(cur.doc, cur.doc.sel.range) },
       { type: 'button', label: 'Supprimer les doublons', icon: I.CopyMinus, size: 'large', action: removeDuplicates },
       { type: 'button', label: 'Importer un CSV', icon: I.FileInput, size: 'large', action: () => void open() },
     ] },
@@ -963,6 +1020,7 @@ document.addEventListener('keydown', (e) => {
   if (e.altKey && k === 'q') return run(() => cmdSearch.focus());
   if (!mod) return;
   if (e.key === 'F1') return run(toggleRibbon);
+  if (e.shiftKey && k === 'l' && !editing) return run(() => toggleFilter(cur.doc, currentRegion));
   switch (k) {
     case 's': return run(() => void save());
     case 'o': return run(() => void open());

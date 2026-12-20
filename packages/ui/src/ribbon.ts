@@ -274,6 +274,9 @@ export function openMenu(anchor: HTMLElement, items: MenuControl["items"]): void
   document.body.append(menu);
   const mw = menu.offsetWidth, mh = menu.offsetHeight;
   menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - mw - 4))}px`;
-  menu.style.top = `${r.bottom + mh + 4 > innerHeight ? r.top - mh - 4 : r.bottom + 4}px`;
+  // Sous le bouton si la place suffit, sinon au-dessus, sinon le plus haut possible (le menu défile).
+  const below = innerHeight - r.bottom - 8, above = r.top - 8;
+  const top = mh <= below ? r.bottom + 4 : mh <= above ? r.top - mh - 4 : Math.max(4, innerHeight - mh - 4);
+  menu.style.top = `${top}px`;
   setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }));
 }

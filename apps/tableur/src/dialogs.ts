@@ -299,6 +299,7 @@ export function shortcutsDialog(): void {
     ['Ctrl++ / Ctrl+-', 'Insérer / supprimer des cellules'], ['Ctrl+Page suiv. / préc.', 'Feuille suivante / précédente'], ['Maj+F11', 'Nouvelle feuille'],
     ['Ctrl+F / Ctrl+H', 'Rechercher / remplacer'], ['Ctrl+N / Ctrl+O / Ctrl+S', 'Nouveau / ouvrir / enregistrer'], ['F12', 'Enregistrer sous'],
     ['Ctrl+P', 'Imprimer ou PDF'], ['Ctrl+W', 'Fermer le classeur'], ['Ctrl+`', 'Afficher les formules'], ['F4 (pendant la saisie)', 'Basculer les $ d’une référence'],
+    ['Ctrl+Maj+L', 'Activer ou retirer le filtre'], ['Alt+Bas', 'Ouvrir la liste déroulante de la cellule'], ['Suppr (graphique sélectionné)', 'Supprimer le graphique'],
   ];
   openDialog('Raccourcis clavier', h('div', { class: 'kbd-list' }, h('p', {}, 'Les mêmes que dans Excel. Sur iPad, ⌘ remplace Ctrl.'),
     h('table', {}, ...rows.map(([k, d]) => h('tr', {}, h('td', {}, h('kbd', {}, k)), h('td', {}, d))))));

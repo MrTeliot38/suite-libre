@@ -4,6 +4,7 @@
 import JSZip from 'jszip';
 import { Sheet, Workbook, CellError, colName, parseCellName, styleKey, type Cell, type Style, type Border, type BorderStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { shiftFormula } from './formula';
+import { sheetExtras, dxfXml, chartXml, drawingXml, filterNames, readDxfs, readSheetExtras, readCharts, engineFor } from './xlsx-extra';
 
 // ---------- Outils XML ----------
 export const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
@@ -16,7 +17,7 @@ export const kids = (el: Element | Document | null | undefined, name: string): E
 export const kid = (el: Element | Document | null | undefined, name: string) => kids(el, name)[0];
 /** Tous les descendants portant ce nom local. */
 export const all = (el: Element | Document, name: string): Element[] => Array.from(el.getElementsByTagNameNS('*', name));
-const attr = (el: Element | undefined, name: string) => el?.getAttribute(name) ?? null;
+export const attr = (el: Element | undefined, name: string) => el?.getAttribute(name) ?? null;
 
 // Palette du thème Office par défaut (lt1, dk1, lt2, dk2, accent1 à 6, lien, lien visité).
 const THEME = ['FFFFFF', '000000', 'E7E6E6', '44546A', '4472C4', 'ED7D31', 'A5A5A5', 'FFC000', '5B9BD5', '70AD47', '0563C1', '954F72'];
@@ -30,7 +31,7 @@ function tint(hex: string, t: number): string {
   const out = ch.map((v) => Math.round(t < 0 ? v * (1 + t) : v + (255 - v) * t));
   return out.map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
-function readColor(el: Element | undefined): string | undefined {
+export function readColor(el: Element | undefined): string | undefined {
   if (!el) return undefined;
   let hex: string | undefined;
   const rgb = attr(el, 'rgb');
@@ -42,7 +43,7 @@ function readColor(el: Element | undefined): string | undefined {
   if (t) hex = tint(hex, t);
   return '#' + hex.toUpperCase();
 }
-const argb = (c: string) => 'FF' + c.replace('#', '').toUpperCase().padStart(6, '0');
+export const argb = (c: string) => 'FF' + c.replace('#', '').toUpperCase().padStart(6, '0');
 
 // Formats de nombre intégrés d'Excel (affichés à la française).
 const BUILTIN_FMT: Record<number, string> = {
@@ -62,7 +63,7 @@ const BORDER_STYLES: Record<string, BorderStyle> = {
 // Fonctions apparues après Excel 2007 : préfixe « _xlfn. » obligatoire dans le fichier.
 const XLFN = new Set(['IFS', 'IFNA', 'SWITCH', 'XOR', 'CONCAT', 'TEXTJOIN', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'ISOWEEKNUM', 'DAYS', 'ISFORMULA',
   'STDEV.S', 'STDEV.P', 'RANK.EQ', 'PERCENTILE.INC', 'QUARTILE.INC', 'UNIQUE', 'SORT', 'FILTER', 'SEQUENCE', 'CEILING.MATH', 'FLOOR.MATH']);
-function toFileFormula(f: string): string {
+export function toFileFormula(f: string): string {
   let out = '', q = false;
   for (let i = 0; i < f.length; i++) {
     const ch = f[i];
@@ -78,7 +79,7 @@ function toFileFormula(f: string): string {
   }
   return out;
 }
-const fromFileFormula = (f: string) => f.replace(/_xlfn\.|_xlws\./gi, '');
+export const fromFileFormula = (f: string) => f.replace(/_xlfn\.|_xlws\./gi, '');
 
 // ---------- Lecture ----------
 export interface ReadResult { wb: Workbook; warnings: string[]; active: number }
@@ -150,8 +151,10 @@ export async function readXlsx(data: ArrayBuffer): Promise<ReadResult> {
     return Object.keys(s).length ? s : undefined;
   });
 
+  const dxfs = readDxfs(root);
   const wb = new Workbook(false);
   const sheetEls = all(wbXml, 'sheet');
+  let images = 0, unsupported = 0;
   let active = +(attr(all(wbXml, 'workbookView')[0], 'activeTab') ?? 0);
   for (const se of sheetEls) {
     const name = attr(se, 'name') ?? `Feuil${wb.sheets.length + 1}`;
@@ -163,13 +166,28 @@ export async function readXlsx(data: ArrayBuffer): Promise<ReadResult> {
     if (!xml) { warnings.push(`feuille « ${name} » illisible`); continue; }
     if (attr(se, 'state') === 'hidden' || attr(se, 'state') === 'veryHidden') warnings.push(`la feuille masquée « ${name} » est affichée`);
     const sheet = new Sheet(name.slice(0, 31));
-    readSheet(parseXml(xml), sheet, shared, xfs, date1904);
+    const sheetDoc = parseXml(xml);
+    readSheet(sheetDoc, sheet, shared, xfs, date1904);
+    try { readSheetExtras(sheetDoc.documentElement, sheet, dxfs); } catch { warnings.push(`certaines règles de la feuille « ${name} » n’ont pas pu être lues`); }
+    // Graphiques : dessin relié à la feuille.
+    const drawingEl = kid(sheetDoc.documentElement, 'drawing');
+    const drawingRid = drawingEl && Array.from(drawingEl.attributes).find((a) => a.localName === 'id')?.value;
+    if (drawingRid) {
+      const dir = target.replace(/[^/]+$/, '');
+      const srels = await text(`${dir}_rels/${target.split('/').pop()}.rels`);
+      const rel = srels ? all(parseXml(srels), 'Relationship').find((r) => attr(r, 'Id') === drawingRid) : undefined;
+      const t = rel && attr(rel, 'Target');
+      if (t) {
+        const path = t.startsWith('/') ? t.slice(1) : (dir + t).split('/').reduce<string[]>((acc, p) => { if (p === '..') acc.pop(); else if (p !== '.') acc.push(p); return acc; }, []).join('/');
+        try { const r = await readCharts(sheet, path, text); images += r.images; unsupported += r.unsupported; } catch { unsupported++; }
+      }
+    }
     wb.sheets.push(sheet);
   }
   if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
-  if (zip.file(/^xl\/charts\//).length) warnings.push('les graphiques ne sont pas encore affichés');
+  if (unsupported) warnings.push(`${unsupported} objet${unsupported > 1 ? 's' : ''} (graphique d’un type non pris en charge, forme…) ne ${unsupported > 1 ? 'sont' : 'est'} pas affiché${unsupported > 1 ? 's' : ''}`);
+  if (images) warnings.push('les images ne sont pas encore affichées');
   if (zip.file(/^xl\/pivotTables\//).length) warnings.push('les tableaux croisés dynamiques sont gardés comme simples valeurs');
-  if (zip.file(/^xl\/drawings\/.*\.xml$/).length && !zip.file(/^xl\/charts\//).length) warnings.push('les images ne sont pas encore affichées');
   active = Math.min(Math.max(0, active), wb.sheets.length - 1);
   return { wb, warnings, active };
 }
@@ -292,7 +310,33 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
     return i;
   };
 
-  wb.sheets.forEach((s, i) => zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s, i === active, xfIndex, strIdx)));
+  // Styles différentiels de la mise en forme conditionnelle.
+  const dxfList: string[] = [];
+  const dxfId = (st: Style) => idx(dxfList, dxfXml(st));
+  const prio = { n: 1 };
+  // Graphiques : un dessin par feuille qui en contient, numérotés à la suite.
+  const engine = wb.sheets.some((s) => s.charts.length) ? engineFor(wb) : null;
+  let chartNo = 1, drawingNo = 1;
+  const parts: string[] = [];
+  wb.sheets.forEach((s, i) => {
+    let drawing = '';
+    if (s.charts.length && engine) {
+      const d = drawingXml(s, chartNo);
+      zip.file(`xl/drawings/drawing${drawingNo}.xml`, d.xml);
+      zip.file(`xl/drawings/_rels/drawing${drawingNo}.xml.rels`, d.rels);
+      zip.file(`xl/worksheets/_rels/sheet${i + 1}.xml.rels`, '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+        `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing${drawingNo}.xml"/></Relationships>`);
+      parts.push(`<Override PartName="/xl/drawings/drawing${drawingNo}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>`);
+      for (const ch of s.charts) {
+        zip.file(`xl/charts/chart${chartNo}.xml`, chartXml(ch, s, engine));
+        parts.push(`<Override PartName="/xl/charts/chart${chartNo}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+        chartNo++;
+      }
+      drawingNo++;
+      drawing = '<drawing r:id="rId1"/>';
+    }
+    zip.file(`xl/worksheets/sheet${i + 1}.xml`, sheetXml(s, i === active, xfIndex, strIdx, sheetExtras(s, dxfId, prio), drawing));
+  });
 
   zip.file('[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
@@ -300,6 +344,7 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
     '<Default Extension="xml" ContentType="application/xml"/>' +
     '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>' +
     wb.sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('') +
+    parts.join('') +
     '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' +
     '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>' +
     '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>' +
@@ -328,7 +373,7 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
     '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
     `<workbookPr/><bookViews><workbookView activeTab="${active}"/></bookViews><sheets>` +
     wb.sheets.map((s, i) => `<sheet name="${esc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('') +
-    '</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>');
+    `</sheets>${filterNames(wb)}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`);
   zip.file('xl/styles.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
     (fmtList.length ? `<numFmts count="${fmtList.length}">${fmtList.map((f) => `<numFmt numFmtId="${f.id}" formatCode="${esc(f.code)}"/>`).join('')}</numFmts>` : '') +
@@ -337,14 +382,16 @@ export async function writeXlsx(wb: Workbook, active = 0): Promise<Blob> {
     `<borders count="${borderList.length}">${borderList.join('')}</borders>` +
     '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
     `<cellXfs count="${xfList.length}">${xfList.join('')}</cellXfs>` +
-    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>');
+    '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>' +
+    (dxfList.length ? `<dxfs count="${dxfList.length}">${dxfList.join('')}</dxfs>` : '') + '</styleSheet>');
   zip.file('xl/sharedStrings.xml', '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     `<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="${sst.length}" uniqueCount="${sst.length}">` +
     sst.map((s) => `<si><t${/^\s|\s$|\n/.test(s) ? ' xml:space="preserve"' : ''}>${esc(s)}</t></si>`).join('') + '</sst>');
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', compression: 'DEFLATE' });
 }
 
-function sheetXml(s: Sheet, selected: boolean, xfIndex: (st?: Style) => number, strIdx: (s: string) => number): string {
+function sheetXml(s: Sheet, selected: boolean, xfIndex: (st?: Style) => number, strIdx: (s: string) => number,
+  extras: { autoFilter: string; cond: string; validations: string }, drawing: string): string {
   const u = s.used();
   const dim = u.rows < 0 ? 'A1' : `A1:${colName(Math.max(0, u.cols))}${u.rows + 1}`;
   const pane = s.frozenRows || s.frozenCols
@@ -362,8 +409,9 @@ function sheetXml(s: Sheet, selected: boolean, xfIndex: (st?: Style) => number, 
     list.push([k % 16384, cell]);
   }
   for (const r of s.rowH.keys()) if (!byRow.has(r)) byRow.set(r, []);
+  for (const r of s.filtered) if (!byRow.has(r)) byRow.set(r, []);
   const rows = [...byRow.keys()].sort((a, b) => a - b).map((r) => {
-    const h = s.rowH.get(r);
+    const h = s.filtered.has(r) ? 0 : s.rowH.get(r);
     const cells = byRow.get(r)!.sort((a, b) => a[0] - b[0]).map(([c, cell]) => cellXml(r, c, cell, xfIndex, strIdx)).join('');
     const ht = h === undefined ? '' : h === 0 ? ' hidden="1"' : ` ht="${(h * 0.75).toFixed(2)}" customHeight="1"`;
     return `<row r="${r + 1}"${ht}>${cells}</row>`;
@@ -373,8 +421,8 @@ function sheetXml(s: Sheet, selected: boolean, xfIndex: (st?: Style) => number, 
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
     `<dimension ref="${dim}"/><sheetViews><sheetView${s.gridlines ? '' : ' showGridLines="0"'}${selected ? ' tabSelected="1"' : ''} workbookViewId="0">${pane}</sheetView></sheetViews>` +
     `<sheetFormatPr defaultColWidth="${((DEFAULT_COL_W - 5) / 7).toFixed(2)}" defaultRowHeight="${(DEFAULT_ROW_H * 0.75).toFixed(2)}" customHeight="1"/>` +
-    (cols ? `<cols>${cols}</cols>` : '') + `<sheetData>${rows}</sheetData>${merges}` +
-    '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/></worksheet>';
+    (cols ? `<cols>${cols}</cols>` : '') + `<sheetData>${rows}</sheetData>${extras.autoFilter}${merges}${extras.cond}${extras.validations}` +
+    `<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>${drawing}</worksheet>`;
 }
 
 function cellXml(r: number, c: number, cell: Cell, xfIndex: (st?: Style) => number, strIdx: (s: string) => number): string {

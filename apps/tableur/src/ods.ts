@@ -1,7 +1,8 @@
 // Classeurs OpenDocument (.ods, LibreOffice) : lecture et écriture.
 // SPDX-License-Identifier: MPL-2.0
 import JSZip from 'jszip';
-import { Sheet, Workbook, CellError, colName, colIndex, styleKey, type Cell, type Style, type Border, type BorderStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
+import { Sheet, Workbook, CellError, colName, colIndex, styleKey, parseCellName, type Cell, type Style, type Border, type BorderStyle, type Validation, type ValidKind, type CondOp, type FilterCrit, type Range, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
+import { applyFilter } from './doc';
 import { quoteSheet } from './formula';
 import { esc, parseXml, kids, kid, all } from './xlsx';
 import { dateToSerial, serialToParts, isDateFormat } from './numfmt';
@@ -114,10 +115,29 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
     return out;
   };
 
+  // Validations des données (listes, nombres…), appliquées ensuite aux cellules qui les citent.
+  const validations = new Map<string, Omit<Validation, 'range'>>();
+  for (const v of all(doc, 'content-validation')) {
+    const name = a(v, 'table', 'name');
+    const parsed = name ? parseValidation(a(v, 'table', 'condition') ?? '') : null;
+    if (!name || !parsed) continue;
+    parsed.blank = a(v, 'table', 'allow-empty-cell') !== 'false';
+    const em = kid(v, 'error-message');
+    parsed.strict = !em || (a(em, 'table', 'message-type') ?? 'stop') === 'stop';
+    const msg = em ? kids(em, 'p').map(paraText).join('\n') : '';
+    if (msg) parsed.error = msg;
+    validations.set(name, parsed);
+  }
   const wb = new Workbook(false);
   for (const t of all(doc, 'table')) {
     if (t.parentElement?.localName !== 'spreadsheet') continue;
     const sheet = new Sheet((a(t, 'table', 'name') ?? `Feuil${wb.sheets.length + 1}`).slice(0, 31));
+    const marks = new Map<string, Map<number, number[]>>();
+    const mark = (name: string, r: number, c: number, n: number) => {
+      let byCol = marks.get(name);
+      if (!byCol) marks.set(name, (byCol = new Map()));
+      for (let k = 0; k < n; k++) { let list = byCol.get(c + k); if (!list) byCol.set(c + k, (list = [])); list.push(r); }
+    };
     const colStyles: (string | null)[] = [];
     let c0 = 0;
     for (const col of all(t, 'table-column')) {
@@ -137,29 +157,77 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       const repeat = +(a(row, 'table', 'number-rows-repeated') ?? 1);
       const h = rowHeights.get(a(row, 'table', 'style-name') ?? '');
       const cells = kids(row, 'table-cell').concat(kids(row, 'covered-table-cell')).length ? Array.from(row.children).filter((e) => e.localName === 'table-cell' || e.localName === 'covered-table-cell') : [];
-      const hasContent = cells.some((e) => e.children.length || a(e, 'office', 'value-type') || a(e, 'table', 'formula'));
+      const hasContent = cells.some((e) => e.children.length || a(e, 'office', 'value-type') || a(e, 'table', 'formula') || a(e, 'table', 'content-validation-name'));
       // Les longues suites de lignes vides (jusqu'en bas de la feuille) ne sont pas recopiées.
       const times = hasContent ? Math.min(repeat, 1000) : 1;
       for (let k = 0; k < times; k++) {
         if (a(row, 'table', 'visibility') === 'collapse') sheet.rowH.set(r + k, 0);
         else if (h !== undefined && Math.abs(h - DEFAULT_ROW_H) > 1 && (hasContent || repeat < 100)) sheet.rowH.set(r + k, h);
-        if (hasContent) readRow(cells, sheet, r + k, colStyles, resolve);
+        if (hasContent) readRow(cells, sheet, r + k, colStyles, resolve, mark);
       }
       r += repeat;
       if (r > 1_048_576) break;
     }
+    // Plages de validation : suites de lignes consécutives, regroupées par colonnes voisines identiques.
+    for (const [name, byCol] of marks) {
+      const v = validations.get(name);
+      if (!v) continue;
+      const runs: Range[] = [];
+      for (const [c, rowsList] of [...byCol].sort((x, y) => x[0] - y[0])) {
+        rowsList.sort((x, y) => x - y);
+        let start = rowsList[0], prev = rowsList[0];
+        const flush = () => {
+          const last = runs.find((g) => g.r1 === start && g.r2 === prev && g.c2 === c - 1);
+          if (last) last.c2 = c; else runs.push({ r1: start, c1: c, r2: prev, c2: c });
+        };
+        for (const rr of rowsList.slice(1)) { if (rr === prev + 1) { prev = rr; continue; } flush(); start = prev = rr; }
+        flush();
+      }
+      for (const g of runs) sheet.validations.push({ ...structuredClone(v), range: g });
+    }
     wb.sheets.push(sheet);
   }
   if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
-  if (all(doc, 'object').length || content.includes('chart:')) warnings.push('les graphiques ne sont pas encore affichés');
+  // Filtres automatiques (plages de base de données avec boutons).
+  for (const dr of all(doc, 'database-range')) {
+    if (a(dr, 'table', 'display-filter-buttons') !== 'true') continue;
+    const addr = a(dr, 'table', 'target-range-address') ?? '';
+    const m = /^\$?('(?:[^']|'')+'|[^.]+)\.\$?([A-Z]+)\$?(\d+):(?:\$?(?:'(?:[^']|'')+'|[^.]+)\.)?\$?([A-Z]+)\$?(\d+)$/.exec(addr);
+    if (!m) continue;
+    const sh = wb.sheet(m[1].replace(/^'(.*)'$/, '$1').replace(/''/g, "'"));
+    if (!sh) continue;
+    const range = { r1: +m[3] - 1, c1: colIndex(m[2]), r2: +m[5] - 1, c2: colIndex(m[4]) };
+    const cols: Record<number, FilterCrit> = {};
+    for (const fc of all(dr, 'filter-condition')) {
+      const c = range.c1 + Number(a(fc, 'table', 'field-number') ?? 0);
+      const op = a(fc, 'table', 'operator') ?? '=';
+      const items = kids(fc, 'filter-set-item').map((x) => a(x, 'table', 'value') ?? '');
+      const value = a(fc, 'table', 'value') ?? '';
+      if (items.length || (op === '=' && !cols[c])) { cols[c] = { values: items.length ? items : [value] }; continue; }
+      const OPS: Record<string, CondOp> = { '>': 'gt', '>=': 'ge', '<': 'lt', '<=': 'le', '=': 'eq', '!=': 'ne', contains: 'contains', '!contains': 'notContains', begins: 'begins', ends: 'ends' };
+      const k = OPS[op];
+      if (!k) continue;
+      // Deux conditions sur la même colonne (≥ et ≤) : « entre ».
+      const prev = cols[c];
+      if (prev?.op === 'ge' && k === 'le') cols[c] = { op: 'between', a: prev.a, b: value.replace('.', ',') };
+      else cols[c] = { op: k, a: value.replace('.', ',') };
+    }
+    sh.autoFilter = { range, cols };
+    applyFilter(sh);
+  }
+  if (all(doc, 'object').length || content.includes('chart:')) warnings.push('les graphiques ne sont pas encore affichés (ouvrez le fichier .xlsx pour les retrouver)');
+  if (content.includes('calcext:conditional-format')) warnings.push('la mise en forme conditionnelle n’est pas encore lue dans les fichiers .ods');
   if (all(doc, 'image').length) warnings.push('les images ne sont pas encore affichées');
   return { wb, warnings, active: 0 };
 }
 
-function readRow(cells: Element[], sheet: Sheet, r: number, colStyles: (string | null)[], resolve: (n: string | null) => Style | undefined): void {
+function readRow(cells: Element[], sheet: Sheet, r: number, colStyles: (string | null)[], resolve: (n: string | null) => Style | undefined,
+  mark: (name: string, r: number, c: number, n: number) => void): void {
   let c = 0;
   for (const e of cells) {
     const repeat = Math.min(+(a(e, 'table', 'number-columns-repeated') ?? 1), 16384 - c);
+    const dv = a(e, 'table', 'content-validation-name');
+    if (dv) mark(dv, r, c, Math.min(repeat, 256));
     const covered = e.localName === 'covered-table-cell';
     const type = a(e, 'office', 'value-type');
     const formula = a(e, 'table', 'formula');
@@ -303,6 +371,52 @@ export function enFormulaToOdf(f: string): string {
   return 'of:=' + out;
 }
 
+// ---------- Validation des données ----------
+const VOP: Record<string, CondOp> = { '>': 'gt', '>=': 'ge', '<': 'lt', '<=': 'le', '=': 'eq', '!=': 'ne' };
+const VOP_OUT: Record<string, string> = { gt: '>', ge: '>=', lt: '<', le: '<=', eq: '=', ne: '!=' };
+/** Valeur d'une borne ODF : nombre, texte, ou formule. */
+function odfBound(t: string): string {
+  t = t.trim();
+  if (/^-?\d+(\.\d+)?$/.test(t)) return t;
+  return '=' + odfFormulaToEn(t);
+}
+/** Condition ODF (« of:cell-content-is-in-list(...) ») → validation. */
+export function parseValidation(cond: string): Omit<Validation, 'range'> | null {
+  const c = cond.replace(/^(of|oooc):/, '').trim();
+  const list = /^cell-content-is-in-list\((.*)\)$/s.exec(c);
+  if (list) {
+    const body = list[1].trim();
+    if (body.startsWith('[') || !body.startsWith('"')) return { kind: 'list', source: odfFormulaToEn(body) };
+    const items: string[] = [];
+    for (const m of body.matchAll(/"((?:[^"]|"")*)"/g)) items.push(m[1].replace(/""/g, '"'));
+    return { kind: 'list', items };
+  }
+  const kinds: [RegExp, ValidKind][] = [[/^cell-content-is-whole-number\(\)\s+and\s+/, 'whole'], [/^cell-content-is-decimal-number\(\)\s+and\s+/, 'decimal'], [/^cell-content-is-date\(\)\s+and\s+/, 'date']];
+  let kind: ValidKind = 'decimal', rest = c;
+  for (const [re, k] of kinds) if (re.test(c)) { kind = k; rest = c.replace(re, ''); }
+  const between = /^cell-content(-text-length)?-is-(not-)?between\((.*);(.*)\)$/s.exec(rest);
+  if (between) return { kind: between[1] ? 'length' : kind, op: between[2] ? 'notBetween' : 'between', a: odfBound(between[3]), b: odfBound(between[4]) };
+  const cmp = /^cell-content(-text-length)?\(\)\s*(>=|<=|!=|>|<|=)\s*(.*)$/s.exec(rest);
+  if (cmp) return { kind: cmp[1] ? 'length' : kind, op: VOP[cmp[2]], a: odfBound(cmp[3]) };
+  return null;
+}
+function validationCondition(v: Validation): string {
+  const bound = (x?: string) => (x === undefined ? '0' : x.startsWith('=') ? enFormulaToOdf(x.slice(1)).replace(/^of:=/, '') : x);
+  if (v.kind === 'list') {
+    if (v.source) return `of:cell-content-is-in-list(${enFormulaToOdf(v.source).replace(/^of:=/, '')})`;
+    return `of:cell-content-is-in-list(${(v.items ?? []).map((x) => `"${x.replace(/"/g, '""')}"`).join(';')})`;
+  }
+  const len = v.kind === 'length';
+  const prefix = v.kind === 'whole' ? 'cell-content-is-whole-number() and ' : v.kind === 'decimal' ? 'cell-content-is-decimal-number() and ' : v.kind === 'date' ? 'cell-content-is-date() and ' : '';
+  const op = v.op ?? 'between';
+  if (op === 'between' || op === 'notBetween') return `of:${prefix}cell-content${len ? '-text-length' : ''}-is-${op === 'notBetween' ? 'not-' : ''}between(${bound(v.a)};${bound(v.b)})`;
+  return `of:${prefix}cell-content${len ? '-text-length' : ''}()${VOP_OUT[op] ?? '='}${bound(v.a)}`;
+}
+const odfAddr = (sheet: string, g: Range) => {
+  const q = /^[\w]+$/.test(sheet) ? sheet : `'${sheet.replace(/'/g, "''")}'`;
+  return `${q}.${colName(g.c1)}${g.r1 + 1}:${q}.${colName(g.c2)}${g.r2 + 1}`;
+};
+
 // ---------- Écriture ----------
 export async function writeOds(wb: Workbook): Promise<Blob> {
   const zip = new JSZip();
@@ -339,8 +453,44 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
       '</style:style>');
     return n;
   };
+  // Validations : une par règle de chaque feuille.
+  const dvXml: string[] = [];
+  const dvName = new Map<Validation, string>();
+  for (const s of wb.sheets) for (const v of s.validations) {
+    if (v.kind === 'any') continue;
+    const n = `val${dvName.size + 1}`;
+    dvName.set(v, n);
+    dvXml.push(`<table:content-validation table:name="${n}" table:condition="${esc(validationCondition(v))}" table:allow-empty-cell="${v.blank !== false}" ` +
+      `table:base-cell-address="${esc(odfAddr(s.name, v.range).split(':')[0])}"${v.kind === 'list' ? ' table:display-list="unsorted"' : ''}>` +
+      `<table:error-message table:message-type="${v.strict === false ? 'warning' : 'stop'}" table:display="true">${v.error ? `<text:p>${esc(v.error)}</text:p>` : ''}</table:error-message></table:content-validation>`);
+  }
+  // Filtres automatiques.
+  const dbXml: string[] = [];
+  const OPS_OUT: Record<string, string> = { gt: '>', ge: '>=', lt: '<', le: '<=', eq: '=', ne: '!=', contains: 'contains', notContains: '!contains', begins: 'begins', ends: 'ends' };
+  wb.sheets.forEach((s, i) => {
+    const af = s.autoFilter;
+    if (!af) return;
+    const conds: string[] = [];
+    for (const [c, k] of Object.entries(af.cols)) {
+      const field = Number(c) - af.range.c1;
+      if (k.values) {
+        conds.push(`<table:filter-condition table:field-number="${field}" table:value="${esc(k.values[0] ?? '')}" table:operator="=">${k.values.map((v) => `<table:filter-set-item table:value="${esc(v)}"/>`).join('')}</table:filter-condition>`);
+      } else if (k.op) {
+        const n = (x?: string) => (x ?? '').replace(/\s/g, '').replace(',', '.');
+        const isNum = (x?: string) => /^-?\d+(\.\d+)?$/.test(n(x));
+        const one = (op: string, v?: string) => `<table:filter-condition table:field-number="${field}" table:value="${esc(isNum(v) ? n(v) : v ?? '')}" table:operator="${op}"${isNum(v) ? ' table:data-type="number"' : ''}/>`;
+        if (k.op === 'between') conds.push(one('>=', k.a), one('<=', k.b));
+        else if (k.op !== 'notBetween') conds.push(one(OPS_OUT[k.op], k.a));
+      }
+    }
+    const filter = conds.length ? `<table:filter>${conds.length > 1 ? `<table:filter-and>${conds.join('')}</table:filter-and>` : conds[0]}</table:filter>` : '';
+    dbXml.push(`<table:database-range table:name="__Anonymous_Sheet_DB__${i}" table:target-range-address="${esc(odfAddr(s.name, af.range))}" table:display-filter-buttons="true">${filter}</table:database-range>`);
+  });
   const tables = wb.sheets.map((s) => {
     const u = s.used();
+    // Les plages validées et filtrées sont écrites même vides (elles portent l'attribut de validation).
+    for (const v of s.validations) { u.rows = Math.max(u.rows, Math.min(v.range.r2, 5000)); u.cols = Math.max(u.cols, Math.min(v.range.c2, 255)); }
+    if (s.autoFilter) { u.rows = Math.max(u.rows, s.autoFilter.range.r2); u.cols = Math.max(u.cols, s.autoFilter.range.c2); }
     const ncols = Math.max(1, u.cols + 1);
     const colsXml: string[] = [];
     for (let c = 0; c < ncols; c++) {
@@ -363,9 +513,12 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
         if (covered.has(k)) { cells.push('<table:covered-table-cell/>'); continue; }
         const m = s.merges.find((mm) => mm.r1 === r && mm.c1 === c);
         const span = m ? ` table:number-columns-spanned="${m.c2 - m.c1 + 1}" table:number-rows-spanned="${m.r2 - m.r1 + 1}"` : '';
-        cells.push(cellXml(cell, cellStyle(cell?.s), span));
+        const v = s.validationAt(r, c);
+        const dv = v && dvName.get(v) ? ` table:content-validation-name="${dvName.get(v)}"` : '';
+        cells.push(cellXml(cell, cellStyle(cell?.s), span + dv));
       }
-      rowsXml.push(`<table:table-row table:style-name="${rn}"${h === 0 ? ' table:visibility="collapse"' : ''}>${cells.join('')}</table:table-row>`);
+      const vis = s.filtered.has(r) ? ' table:visibility="filter"' : h === 0 ? ' table:visibility="collapse"' : '';
+      rowsXml.push(`<table:table-row table:style-name="${rn}"${vis}>${cells.join('')}</table:table-row>`);
     }
     if (!rowsXml.length) rowsXml.push('<table:table-row><table:table-cell/></table:table-row>');
     return `<table:table table:name="${esc(s.name)}">${colsXml.join('')}${rowsXml.join('')}</table:table>`;
@@ -385,7 +538,7 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
       `<config:config-item config:name="ShowGrid" config:type="boolean">${s.gridlines}</config:config-item></config:config-item-map-entry>`).join('') +
     '</config:config-item-map-named></config:config-item-map-entry></config:config-item-map-indexed></config:config-item-set></office:settings></office:document-settings>';
   zip.file('content.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content ${ns}><office:font-face-decls/>` +
-    `<office:automatic-styles>${auto.join('')}</office:automatic-styles><office:body><office:spreadsheet>${tables.join('')}</office:spreadsheet></office:body></office:document-content>`);
+    `<office:automatic-styles>${auto.join('')}</office:automatic-styles><office:body><office:spreadsheet>${dvXml.length ? `<table:content-validations>${dvXml.join('')}</table:content-validations>` : ''}${tables.join('')}${dbXml.length ? `<table:database-ranges>${dbXml.join('')}</table:database-ranges>` : ''}</office:spreadsheet></office:body></office:document-content>`);
   zip.file('styles.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ${ns}><office:styles>` +
     '<style:default-style style:family="table-cell"><style:text-properties style:font-name="Calibri" fo:font-family="Calibri" fo:font-size="11pt"/></style:default-style>' +
     '<style:style style:name="Default" style:family="table-cell"/></office:styles></office:document-styles>');

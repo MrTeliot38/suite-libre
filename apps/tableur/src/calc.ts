@@ -108,6 +108,27 @@ export class Engine implements Ctx {
     try { return this.top(this.ev(node)); } catch { return E.value; } finally { this.stack.pop(); }
   }
 
+  /** Évalue une référence ou une formule et renvoie un tableau de valeurs (listes déroulantes, graphiques). */
+  evaluateArea(f: string, sheet: Sheet): Scalar[][] | null {
+    const node = this.compile(f.replace(/^=/, ''));
+    if (!node) return null;
+    this.stack.push({ sheet, r: 0, c: 0 });
+    try {
+      const v = this.ev(node);
+      if (v instanceof Area) return v.matrix();
+      if (Array.isArray(v)) return v;
+      return [[v]];
+    } catch { return null; } finally { this.stack.pop(); }
+  }
+  /** Feuille et coordonnées visées par une référence (« Feuil1!$A$1:$C$5 »), ou null. */
+  areaOf(f: string, sheet: Sheet): { sheet: Sheet; r1: number; c1: number; r2: number; c2: number } | null {
+    const node = this.compile(f.replace(/^=/, ''));
+    if (!node) return null;
+    this.stack.push({ sheet, r: 0, c: 0 });
+    try { const v = this.ev(node); return v instanceof Area ? { sheet: v.sheet, r1: v.r1, c1: v.c1, r2: v.r2, c2: v.c2 } : null; }
+    catch { return null; } finally { this.stack.pop(); }
+  }
+
   private get here() { return this.stack[this.stack.length - 1]; }
 
   /** Valeur finale d'une cellule : une plage donne la cellule de la même ligne ou colonne (intersection implicite). */

@@ -1,10 +1,11 @@
 // Document ouvert : classeur, feuille active, sélection, calcul et historique (Annuler / Rétablir).
 // Toutes les modifications passent par ici, ce qui permet de les annuler.
 // SPDX-License-Identifier: MPL-2.0
-import { Sheet, Workbook, norm, type Cell, type Range, type Style, isEmptyStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
+import { Sheet, Workbook, norm, shiftRange, type Cell, type Range, type Style, type AutoFilter, type FilterCrit, type CondRule, type Validation, type Chart, isEmptyStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { Engine } from './calc';
 import { adjustFormula, fromLocal, renameSheetInFormula, shiftFormula, FormulaError } from './formula';
-import { parseInput, isDateFormat, dateToSerial, serialToParts } from './numfmt';
+import { parseInput, isDateFormat, dateToSerial, serialToParts, formatValue } from './numfmt';
+import { matchCrit } from './cond';
 
 type CellPatch = { sheet: Sheet; key: number; before?: Cell; after?: Cell };
 interface Step {
@@ -27,6 +28,8 @@ export class SpreadDoc {
   private undoStack: Step[] = [];
   private redoStack: Step[] = [];
   private tx: Step | null = null;
+  /** Numéro de révision : augmente à chaque modification (sert aux caches d'affichage). */
+  rev = 0;
   /** Appelé après chaque modification (redessin, barre d'état, document modifié). */
   onChange: () => void = () => {};
 
@@ -54,6 +57,7 @@ export class SpreadDoc {
         if (this.undoStack.length > 200) this.undoStack.shift();
         this.redoStack = [];
         this.engine.recalc();
+        this.rev++;
         this.onChange();
       }
     }
@@ -131,6 +135,7 @@ export class SpreadDoc {
     this.sel = structuredClone(sel);
     to.push(step);
     this.engine.recalc();
+    this.rev++;
     this.onChange();
   }
 
@@ -278,8 +283,33 @@ export class SpreadDoc {
     const target = this.sheet;
     this.change(label, () => this.allSheets(() => {
       // Toutes les formules du classeur qui visent cette feuille suivent.
-      for (const s of this.wb.sheets) for (const cell of s.cells.values()) {
-        if (cell.f !== undefined) cell.f = adjustFormula(cell.f, s.name, target.name, axis, at, count);
+      for (const s of this.wb.sheets) {
+        for (const cell of s.cells.values()) if (cell.f !== undefined) cell.f = adjustFormula(cell.f, s.name, target.name, axis, at, count);
+        for (const ch of s.charts) ch.data = adjustFormula(ch.data, s.name, target.name, axis, at, count);
+        for (const v of s.validations) if (v.source) v.source = adjustFormula(v.source, s.name, target.name, axis, at, count);
+      }
+      // Règles, listes et filtre de la feuille suivent les lignes ou colonnes.
+      const move = <T extends { range: Range }>(list: T[]) => list.flatMap((x) => { const g = shiftRange(x.range, axis, at, count); return g ? [{ ...x, range: g }] : []; });
+      target.cond = move(target.cond);
+      target.validations = move(target.validations);
+      if (target.autoFilter) {
+        const g = shiftRange(target.autoFilter.range, axis, at, count);
+        if (!g) { target.autoFilter = undefined; target.filtered.clear(); }
+        else {
+          const cols: Record<number, FilterCrit> = {};
+          for (const [k, v] of Object.entries(target.autoFilter.cols)) {
+            const n = Number(k);
+            if (axis === 'row' || n < at) cols[n] = v;
+            else if (count > 0) cols[n + count] = v;
+            else if (n >= at - count) cols[n + count] = v;
+          }
+          target.autoFilter = { range: g, cols };
+        }
+      }
+      if (axis === 'row') {
+        const next = new Set<number>();
+        for (const r of target.filtered) { if (r < at) next.add(r); else if (count > 0 || r >= at - count) next.add(r + count); }
+        target.filtered = next;
       }
       const moved = new Map<number, Cell>();
       for (const [key, cell] of target.cells) {
@@ -404,6 +434,95 @@ export class SpreadDoc {
     });
   }
 
+  // ---------- Filtre automatique ----------
+  /** Active (plage) ou retire (null) le filtre automatique de la feuille. */
+  setAutoFilter(range: Range | null): void {
+    const s = this.sheet;
+    this.change(range ? 'Filtrer' : 'Retirer le filtre', () => this.structural(s, () => {
+      s.autoFilter = range ? { range: norm(range), cols: {} } : undefined;
+      s.filtered.clear();
+    }));
+  }
+  /** Critère d'une colonne du filtre (null : tout afficher). */
+  filterColumn(c: number, crit: FilterCrit | null, r2?: number): void {
+    const s = this.sheet;
+    if (!s.autoFilter) return;
+    this.change('Filtrer', () => this.structural(s, () => {
+      const af = s.autoFilter!;
+      if (r2 !== undefined && r2 > af.range.r2) af.range.r2 = r2;
+      if (crit) af.cols[c] = crit; else delete af.cols[c];
+      applyFilter(s);
+    }));
+  }
+  clearFilters(): void {
+    const s = this.sheet;
+    if (!s.autoFilter) return;
+    this.change('Effacer les filtres', () => this.structural(s, () => { s.autoFilter!.cols = {}; s.filtered.clear(); }));
+  }
+  reapplyFilter(): void {
+    const s = this.sheet;
+    if (!s.autoFilter) return;
+    this.change('Réappliquer le filtre', () => this.structural(s, () => applyFilter(s)));
+  }
+
+  // ---------- Mise en forme conditionnelle ----------
+  addCond(rule: CondRule): void {
+    const s = this.sheet;
+    this.change('Mise en forme conditionnelle', () => this.structural(s, () => { s.cond.unshift(structuredClone(rule)); }));
+  }
+  setCond(rules: CondRule[]): void {
+    const s = this.sheet;
+    this.change('Gérer les règles', () => this.structural(s, () => { s.cond = structuredClone(rules); }));
+  }
+  /** Efface les règles qui touchent la plage (ou toute la feuille). */
+  clearCond(range?: Range): void {
+    const s = this.sheet;
+    const g = range && norm(range);
+    const hit = (x: Range) => !g || (x.r1 <= g.r2 && x.r2 >= g.r1 && x.c1 <= g.c2 && x.c2 >= g.c1);
+    if (!s.cond.some((x) => hit(x.range))) return;
+    this.change('Effacer les règles', () => this.structural(s, () => { s.cond = s.cond.filter((x) => !hit(x.range)); }));
+  }
+
+  // ---------- Validation des données ----------
+  /** Remplace la validation sur la plage (null : la retire). */
+  setValidation(range: Range, v: Omit<Validation, 'range'> | null): void {
+    const s = this.sheet;
+    const g = norm(range);
+    this.change('Validation des données', () => this.structural(s, () => {
+      // On découpe les validations existantes qui recouvrent la plage.
+      const out: Validation[] = [];
+      for (const x of s.validations) {
+        const r = x.range;
+        if (r.r1 > g.r2 || r.r2 < g.r1 || r.c1 > g.c2 || r.c2 < g.c1) { out.push(x); continue; }
+        const parts: Range[] = [];
+        if (r.r1 < g.r1) parts.push({ r1: r.r1, c1: r.c1, r2: g.r1 - 1, c2: r.c2 });
+        if (r.r2 > g.r2) parts.push({ r1: g.r2 + 1, c1: r.c1, r2: r.r2, c2: r.c2 });
+        const top = Math.max(r.r1, g.r1), bot = Math.min(r.r2, g.r2);
+        if (r.c1 < g.c1) parts.push({ r1: top, c1: r.c1, r2: bot, c2: g.c1 - 1 });
+        if (r.c2 > g.c2) parts.push({ r1: top, c1: g.c2 + 1, r2: bot, c2: r.c2 });
+        for (const p of parts) out.push({ ...x, range: p });
+      }
+      if (v) out.push({ ...structuredClone(v), range: g });
+      s.validations = out;
+    }));
+  }
+
+  // ---------- Graphiques ----------
+  addChart(ch: Chart): void {
+    const s = this.sheet;
+    this.change('Insérer un graphique', () => this.structural(s, () => { s.charts.push(structuredClone(ch)); }));
+  }
+  updateChart(id: string, patch: Partial<Chart>, label = 'Modifier le graphique'): void {
+    const s = this.sheet;
+    const ch = s.charts.find((x) => x.id === id);
+    if (!ch) return;
+    this.change(label, () => this.structural(s, () => { Object.assign(ch, structuredClone(patch)); }));
+  }
+  removeChart(id: string): void {
+    const s = this.sheet;
+    this.change('Supprimer le graphique', () => this.structural(s, () => { s.charts = s.charts.filter((x) => x.id !== id); }));
+  }
+
   // ---------- Données ----------
   /** Tri des lignes de la plage selon une colonne. */
   sort(range: Range, col: number, asc: boolean, header: boolean): void {
@@ -468,6 +587,7 @@ function restoreSheet(ref: Sheet, data: Sheet, withName = true): void {
   const c = data.clone();
   ref.cells = c.cells; ref.colW = c.colW; ref.rowH = c.rowH; ref.merges = c.merges;
   ref.frozenRows = c.frozenRows; ref.frozenCols = c.frozenCols; ref.gridlines = c.gridlines;
+  ref.autoFilter = c.autoFilter; ref.filtered = c.filtered; ref.cond = c.cond; ref.validations = c.validations; ref.charts = c.charts;
   if (withName) ref.name = c.name;
 }
 
@@ -514,5 +634,21 @@ const LISTS = [
   ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'],
   ['trimestre 1', 'trimestre 2', 'trimestre 3', 'trimestre 4'],
 ];
+
+/** Recalcule les lignes masquées par le filtre automatique. */
+export function applyFilter(s: Sheet): void {
+  s.filtered.clear();
+  const af = s.autoFilter;
+  if (!af) return;
+  const crits = Object.entries(af.cols).map(([c, k]) => [Number(c), k] as const);
+  if (!crits.length) return;
+  for (let r = af.range.r1 + 1; r <= af.range.r2; r++) {
+    for (const [c, k] of crits) {
+      const cell = s.get(r, c);
+      const text = cell ? formatValue(cell.v, cell.s?.fmt).text : '';
+      if (!matchCrit(k, cell?.v ?? null, text)) { s.filtered.add(r); break; }
+    }
+  }
+}
 
 export { FormulaError };

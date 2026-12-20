@@ -38,6 +38,54 @@ export const DEFAULT_SIZE = 11;
 
 export interface Merge { r1: number; c1: number; r2: number; c2: number }
 
+// ---------- Filtres, mise en forme conditionnelle, validation, graphiques ----------
+/** Critère d'un filtre automatique sur une colonne : valeurs affichées gardées (texte tel qu'affiché). */
+export interface FilterCrit { values?: string[]; op?: CondOp; a?: string; b?: string }
+export interface AutoFilter { range: Range; cols: Record<number, FilterCrit> }
+
+export type CondOp = 'gt' | 'ge' | 'lt' | 'le' | 'eq' | 'ne' | 'between' | 'notBetween' | 'contains' | 'notContains' | 'begins' | 'ends';
+export type CondKind = 'cell' | 'text' | 'dup' | 'unique' | 'top' | 'bottom' | 'aboveAvg' | 'belowAvg' | 'blank' | 'notBlank' | 'formula' | 'scale' | 'bar' | 'date';
+/** Règle de mise en forme conditionnelle (ordre du tableau = priorité). */
+export interface CondRule {
+  range: Range; kind: CondKind; op?: CondOp;
+  /** Valeurs de comparaison (nombre ou texte ; formule anglaise si elle commence par =). */
+  a?: string; b?: string;
+  /** Pour « 10 premiers » : nombre d'éléments, en pourcentage ou non. */
+  n?: number; percent?: boolean;
+  /** Pour « date » : période (yesterday, today, tomorrow, last7, lastWeek, thisWeek, nextWeek, lastMonth, thisMonth, nextMonth). */
+  period?: string;
+  style?: Style;
+  /** Échelle de couleurs (2 ou 3 couleurs) ou couleur de la barre de données. */
+  colors?: string[];
+  stop?: boolean;
+}
+
+export type ValidKind = 'list' | 'whole' | 'decimal' | 'date' | 'length' | 'any';
+export interface Validation {
+  range: Range; kind: ValidKind;
+  /** Liste : éléments saisis, ou plage source (formule anglaise, ex. « $E$1:$E$5 »). */
+  items?: string[]; source?: string;
+  op?: CondOp; a?: string; b?: string;
+  /** Arrêt (refuse la saisie) ou simple avertissement. */
+  strict?: boolean;
+  blank?: boolean;
+  prompt?: string; error?: string;
+}
+
+export type ChartKind = 'col' | 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter';
+export interface Chart {
+  id: string; kind: ChartKind;
+  /** Données : référence anglaise avec la feuille (ex. « Feuil1!$A$1:$C$6 »). */
+  data: string;
+  byRows?: boolean;
+  title?: string;
+  legend?: 'right' | 'bottom' | 'top' | 'none';
+  labels?: boolean;
+  stacked?: boolean;
+  /** Position et taille en pixels de feuille (zoom 100 %), depuis le coin de A1. */
+  x: number; y: number; w: number; h: number;
+}
+
 export class Sheet {
   name: string;
   cells = new Map<number, Cell>();
@@ -48,12 +96,22 @@ export class Sheet {
   frozenRows = 0;
   frozenCols = 0;
   gridlines = true;
+  autoFilter?: AutoFilter;
+  /** Lignes masquées par le filtre automatique. */
+  filtered = new Set<number>();
+  cond: CondRule[] = [];
+  validations: Validation[] = [];
+  charts: Chart[] = [];
   constructor(name: string) { this.name = name; }
 
   static key(r: number, c: number): number { return r * 16384 + c; }
   get(r: number, c: number): Cell | undefined { return this.cells.get(Sheet.key(r, c)); }
   colWidth(c: number): number { return this.colW.get(c) ?? DEFAULT_COL_W; }
-  rowHeight(r: number): number { return this.rowH.get(r) ?? DEFAULT_ROW_H; }
+  rowHeight(r: number): number { return this.filtered.has(r) ? 0 : this.rowH.get(r) ?? DEFAULT_ROW_H; }
+  validationAt(r: number, c: number): Validation | undefined {
+    for (let i = this.validations.length - 1; i >= 0; i--) { const v = this.validations[i]; if (inRange(v.range, r, c)) return v; }
+    return undefined;
+  }
 
   /** Étendue utilisée (dernière ligne et colonne non vides), -1 si la feuille est vide. */
   used(): { rows: number; cols: number } {
@@ -80,6 +138,11 @@ export class Sheet {
     s.frozenRows = this.frozenRows;
     s.frozenCols = this.frozenCols;
     s.gridlines = this.gridlines;
+    s.autoFilter = this.autoFilter ? structuredClone(this.autoFilter) : undefined;
+    s.filtered = new Set(this.filtered);
+    s.cond = structuredClone(this.cond);
+    s.validations = structuredClone(this.validations);
+    s.charts = structuredClone(this.charts);
     return s;
   }
 }
@@ -120,6 +183,20 @@ export interface Range { r1: number; c1: number; r2: number; c2: number }
 export const norm = (r: Range): Range => ({
   r1: Math.min(r.r1, r.r2), c1: Math.min(r.c1, r.c2), r2: Math.max(r.r1, r.r2), c2: Math.max(r.c1, r.c2),
 });
+export const inRange = (g: Range, r: number, c: number) => r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2;
+/** Plage après insertion (count > 0) ou suppression (count < 0) de lignes ou colonnes ; null si elle disparaît. */
+export function shiftRange(g: Range, axis: 'row' | 'col', at: number, count: number): Range | null {
+  const [a, b] = axis === 'row' ? [g.r1, g.r2] : [g.c1, g.c2];
+  let na = a, nb = b;
+  if (count > 0) { if (a >= at) na += count; if (b >= at) nb += count; }
+  else {
+    const end = at - count;
+    na = a < at ? a : a < end ? at : a + count;
+    nb = b < at ? b : b < end ? at - 1 : b + count;
+    if (nb < na) return null;
+  }
+  return axis === 'row' ? { ...g, r1: na, r2: nb } : { ...g, c1: na, c2: nb };
+}
 export const rangeName = (g: Range) => {
   const n = norm(g);
   return n.r1 === n.r2 && n.c1 === n.c2 ? cellName(n.r1, n.c1) : `${cellName(n.r1, n.c1)}:${cellName(n.r2, n.c2)}`;

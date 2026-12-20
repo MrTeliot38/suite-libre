@@ -1,0 +1,454 @@
+// Fichiers Excel : filtre automatique, mise en forme conditionnelle, validation des données et graphiques.
+// SPDX-License-Identifier: MPL-2.0
+import {
+  Sheet, colName, parseCellName, norm, type Range, type Style, type CondRule, type CondOp, type FilterCrit,
+  type Validation, type ValidKind, type Chart, type ChartKind,
+} from './model';
+import { esc, kids, kid, all, attr, readColor, argb, toFileFormula, fromFileFormula, parseXml } from './xlsx';
+import { applyFilter } from './doc';
+import { quoteSheet } from './formula';
+import { chartData, PALETTE } from './charts';
+import { Engine } from './calc';
+import type { Workbook } from './model';
+
+const ref = (g: Range) => (g.r1 === g.r2 && g.c1 === g.c2 ? `${colName(g.c1)}${g.r1 + 1}` : `${colName(g.c1)}${g.r1 + 1}:${colName(g.c2)}${g.r2 + 1}`);
+/** Plage écrite comme Excel la veut : colonnes ou lignes entières bornées aux limites de la feuille. */
+const sqref = (g: Range) => ref({ r1: g.r1, c1: g.c1, r2: Math.min(g.r2, 1_048_575), c2: Math.min(g.c2, 16_383) });
+function parseRef(t: string): Range | null {
+  const [a, b] = t.replace(/\$/g, '').split(':');
+  const p = parseCellName(a ?? ''), q = b ? parseCellName(b) : p;
+  return p && q ? norm({ r1: p.r, c1: p.c, r2: q.r, c2: q.c }) : null;
+}
+const num = (s?: string) => s !== undefined && s !== '' && Number.isFinite(Number(s));
+
+// ======================================================================
+// Écriture
+// ======================================================================
+const CF_OP: Record<string, string> = { gt: 'greaterThan', ge: 'greaterThanOrEqual', lt: 'lessThan', le: 'lessThanOrEqual', eq: 'equal', ne: 'notEqual', between: 'between', notBetween: 'notBetween' };
+const OP_OF = Object.fromEntries(Object.entries(CF_OP).map(([k, v]) => [v, k])) as Record<string, CondOp>;
+const PERIOD_XL: Record<string, string> = { last7: 'last7Days' };
+
+/** Valeur de comparaison telle qu'écrite dans une formule du fichier. */
+const fval = (v?: string) => (v === undefined ? '0' : v.startsWith('=') ? toFileFormula(v.slice(1)) : num(v) ? v : `"${v.replace(/"/g, '""')}"`);
+
+function periodFormula(p: string, a: string): string {
+  const d = `FLOOR(${a},1)`, rd = `ROUNDDOWN(${a},0)`;
+  switch (p) {
+    case 'yesterday': return `${d}=TODAY()-1`;
+    case 'tomorrow': return `${d}=TODAY()+1`;
+    case 'last7': return `AND(TODAY()-${d}<=6,${d}<=TODAY())`;
+    case 'thisWeek': return `AND(TODAY()-${rd}<=WEEKDAY(TODAY())-1,${rd}-TODAY()<=7-WEEKDAY(TODAY()))`;
+    case 'lastWeek': return `AND(TODAY()-${rd}>=(WEEKDAY(TODAY())),TODAY()-${rd}<(WEEKDAY(TODAY())+7))`;
+    case 'nextWeek': return `AND(${rd}-TODAY()>(7-WEEKDAY(TODAY())),${rd}-TODAY()<(15-WEEKDAY(TODAY())))`;
+    case 'thisMonth': return `AND(MONTH(${a})=MONTH(TODAY()),YEAR(${a})=YEAR(TODAY()))`;
+    case 'lastMonth': return `AND(MONTH(${a})=MONTH(EDATE(TODAY(),0-1)),YEAR(${a})=YEAR(EDATE(TODAY(),0-1)))`;
+    case 'nextMonth': return `AND(MONTH(${a})=MONTH(EDATE(TODAY(),0+1)),YEAR(${a})=YEAR(EDATE(TODAY(),0+1)))`;
+  }
+  return `${d}=TODAY()`;
+}
+
+/** Style différentiel (dxf) d'une règle. */
+export function dxfXml(st: Style): string {
+  const font = st.bold || st.italic || st.color || st.underline || st.strike
+    ? `<font>${st.bold ? '<b/>' : ''}${st.italic ? '<i/>' : ''}${st.strike ? '<strike/>' : ''}${st.underline ? '<u/>' : ''}${st.color ? `<color rgb="${argb(st.color)}"/>` : ''}</font>` : '';
+  const fill = st.fill ? `<fill><patternFill><bgColor rgb="${argb(st.fill)}"/></patternFill></fill>` : '';
+  return `<dxf>${font}${fill}</dxf>`;
+}
+
+/** Morceaux XML d'une feuille à placer après sheetData (ordre imposé par le format). */
+export function sheetExtras(s: Sheet, dxfId: (st: Style) => number, prio: { n: number }): { autoFilter: string; cond: string; validations: string } {
+  // Filtre automatique.
+  let autoFilter = '';
+  if (s.autoFilter) {
+    const af = s.autoFilter;
+    const cols = Object.entries(af.cols).map(([c, k]) => {
+      const colId = Number(c) - af.range.c1;
+      if (colId < 0) return '';
+      if (k.values) {
+        const blank = k.values.includes('');
+        return `<filterColumn colId="${colId}"><filters${blank ? ' blank="1"' : ''}>${k.values.filter((v) => v !== '').map((v) => `<filter val="${esc(v)}"/>`).join('')}</filters></filterColumn>`;
+      }
+      if (k.op) {
+        const one = (op: CondOp, v: string) => {
+          switch (op) {
+            case 'contains': return `<customFilter operator="equal" val="*${esc(v)}*"/>`;
+            case 'notContains': return `<customFilter operator="notEqual" val="*${esc(v)}*"/>`;
+            case 'begins': return `<customFilter operator="equal" val="${esc(v)}*"/>`;
+            case 'ends': return `<customFilter operator="equal" val="*${esc(v)}"/>`;
+          }
+          return `<customFilter operator="${CF_OP[op]}" val="${esc(v)}"/>`;
+        };
+        const a = (k.a ?? '').replace(/\s/g, '').replace(',', '.');
+        const b = (k.b ?? '').replace(/\s/g, '').replace(',', '.');
+        if (k.op === 'between') return `<filterColumn colId="${colId}"><customFilters and="1"><customFilter operator="greaterThanOrEqual" val="${esc(a)}"/><customFilter operator="lessThanOrEqual" val="${esc(b)}"/></customFilters></filterColumn>`;
+        if (k.op === 'notBetween') return `<filterColumn colId="${colId}"><customFilters><customFilter operator="lessThan" val="${esc(a)}"/><customFilter operator="greaterThan" val="${esc(b)}"/></customFilters></filterColumn>`;
+        return `<filterColumn colId="${colId}"><customFilters>${one(k.op, ['contains', 'notContains', 'begins', 'ends'].includes(k.op) ? k.a ?? '' : a)}</customFilters></filterColumn>`;
+      }
+      return '';
+    }).join('');
+    autoFilter = `<autoFilter ref="${ref(af.range)}">${cols}</autoFilter>`;
+  }
+  // Mise en forme conditionnelle (une balise par règle, dans l'ordre de priorité).
+  const cond = s.cond.map((r) => {
+    const tl = `${colName(r.range.c1)}${r.range.r1 + 1}`;
+    const p = prio.n++;
+    const stop = r.stop ? ' stopIfTrue="1"' : '';
+    const dx = () => ` dxfId="${dxfId(r.style ?? {})}"`;
+    let rule = '';
+    const text = (r.a ?? '').replace(/"/g, '""');
+    switch (r.kind) {
+      case 'cell': rule = `<cfRule type="cellIs"${dx()} priority="${p}"${stop} operator="${CF_OP[r.op ?? 'gt']}"><formula>${esc(fval(r.a))}</formula>${r.b !== undefined ? `<formula>${esc(fval(r.b))}</formula>` : ''}</cfRule>`; break;
+      case 'text':
+        if (r.op === 'notContains') rule = `<cfRule type="notContainsText"${dx()} priority="${p}"${stop} operator="notContains" text="${esc(r.a ?? '')}"><formula>${esc(`ISERROR(SEARCH("${text}",${tl}))`)}</formula></cfRule>`;
+        else if (r.op === 'begins') rule = `<cfRule type="beginsWith"${dx()} priority="${p}"${stop} operator="beginsWith" text="${esc(r.a ?? '')}"><formula>${esc(`LEFT(${tl},LEN("${text}"))="${text}"`)}</formula></cfRule>`;
+        else if (r.op === 'ends') rule = `<cfRule type="endsWith"${dx()} priority="${p}"${stop} operator="endsWith" text="${esc(r.a ?? '')}"><formula>${esc(`RIGHT(${tl},LEN("${text}"))="${text}"`)}</formula></cfRule>`;
+        else rule = `<cfRule type="containsText"${dx()} priority="${p}"${stop} operator="containsText" text="${esc(r.a ?? '')}"><formula>${esc(`NOT(ISERROR(SEARCH("${text}",${tl})))`)}</formula></cfRule>`;
+        break;
+      case 'dup': rule = `<cfRule type="duplicateValues"${dx()} priority="${p}"${stop}/>`; break;
+      case 'unique': rule = `<cfRule type="uniqueValues"${dx()} priority="${p}"${stop}/>`; break;
+      case 'top': case 'bottom': rule = `<cfRule type="top10"${dx()} priority="${p}"${stop} rank="${r.n ?? 10}"${r.percent ? ' percent="1"' : ''}${r.kind === 'bottom' ? ' bottom="1"' : ''}/>`; break;
+      case 'aboveAvg': rule = `<cfRule type="aboveAverage"${dx()} priority="${p}"${stop}/>`; break;
+      case 'belowAvg': rule = `<cfRule type="aboveAverage"${dx()} priority="${p}"${stop} aboveAverage="0"/>`; break;
+      case 'blank': rule = `<cfRule type="containsBlanks"${dx()} priority="${p}"${stop}><formula>LEN(TRIM(${tl}))=0</formula></cfRule>`; break;
+      case 'notBlank': rule = `<cfRule type="notContainsBlanks"${dx()} priority="${p}"${stop}><formula>LEN(TRIM(${tl}))&gt;0</formula></cfRule>`; break;
+      case 'date': rule = `<cfRule type="timePeriod"${dx()} priority="${p}"${stop} timePeriod="${PERIOD_XL[r.period ?? 'today'] ?? r.period ?? 'today'}"><formula>${esc(periodFormula(r.period ?? 'today', tl))}</formula></cfRule>`; break;
+      case 'formula': rule = `<cfRule type="expression"${dx()} priority="${p}"${stop}><formula>${esc(toFileFormula(r.a ?? 'FALSE'))}</formula></cfRule>`; break;
+      case 'scale': {
+        const c = r.colors ?? ['#F8696B', '#FFEB84', '#63BE7B'];
+        const vos = c.length >= 3 ? '<cfvo type="min"/><cfvo type="percentile" val="50"/><cfvo type="max"/>' : '<cfvo type="min"/><cfvo type="max"/>';
+        rule = `<cfRule type="colorScale" priority="${p}"><colorScale>${vos}${c.map((x) => `<color rgb="${argb(x)}"/>`).join('')}</colorScale></cfRule>`;
+        break;
+      }
+      case 'bar': rule = `<cfRule type="dataBar" priority="${p}"><dataBar><cfvo type="min"/><cfvo type="max"/><color rgb="${argb(r.colors?.[0] ?? '#638EC6')}"/></dataBar></cfRule>`; break;
+    }
+    return rule ? `<conditionalFormatting sqref="${sqref(r.range)}">${rule}</conditionalFormatting>` : '';
+  }).join('');
+  // Validation des données.
+  const TYPE: Record<ValidKind, string> = { list: 'list', whole: 'whole', decimal: 'decimal', date: 'date', length: 'textLength', any: 'none' };
+  const dv = s.validations.filter((v) => v.kind !== 'any').map((v) => {
+    const f = (x?: string) => (x === undefined ? '' : x.startsWith('=') ? toFileFormula(x.slice(1)) : x);
+    let formulas = '';
+    if (v.kind === 'list') formulas = `<formula1>${esc(v.source ? toFileFormula(v.source) : `"${(v.items ?? []).join(',').replace(/"/g, '""')}"`)}</formula1>`;
+    else formulas = `<formula1>${esc(f(v.a))}</formula1>${v.b !== undefined ? `<formula2>${esc(f(v.b))}</formula2>` : ''}`;
+    const op = v.kind !== 'list' && v.op && v.op !== 'between' ? ` operator="${CF_OP[v.op] ?? 'between'}"` : '';
+    return `<dataValidation type="${TYPE[v.kind]}"${v.strict === false ? ' errorStyle="warning"' : ''}${op}${v.blank !== false ? ' allowBlank="1"' : ''} showInputMessage="1" showErrorMessage="1"` +
+      `${v.error ? ` error="${esc(v.error)}"` : ''} sqref="${sqref(v.range)}">${formulas}</dataValidation>`;
+  });
+  const validations = dv.length ? `<dataValidations count="${dv.length}">${dv.join('')}</dataValidations>` : '';
+  return { autoFilter, cond, validations };
+}
+
+// ---------- Graphiques ----------
+const EMU = 9525; // EMU par pixel (96 ppp)
+/** Cellule et décalage (en EMU) d'une position en pixels. */
+function anchorOf(s: Sheet, x: number, y: number): { col: number; colOff: number; row: number; rowOff: number } {
+  let c = 0, px = 0;
+  while (c < 16_383 && px + s.colWidth(c) <= x) { px += s.colWidth(c); c++; }
+  let r = 0, py = 0;
+  while (r < 1_048_575 && py + (s.rowH.get(r) ?? 21) <= y) { py += s.rowH.get(r) ?? 21; r++; }
+  return { col: c, colOff: Math.round((x - px) * EMU), row: r, rowOff: Math.round((y - py) * EMU) };
+}
+
+const C_NS = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+
+function richTitle(t: string, size = 1400): string {
+  return `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0"/></a:pPr><a:r><a:rPr lang="fr-FR" sz="${size}" b="0"/><a:t>${esc(t)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`;
+}
+
+/** XML d'un graphique (DrawingML), avec les valeurs en cache pour les lecteurs qui ne recalculent pas. */
+export function chartXml(ch: Chart, sheet: Sheet, engine: Engine): string {
+  const data = chartData(ch, sheet, engine);
+  const series = data?.series ?? [];
+  const cats = data?.categories ?? [];
+  const strCache = (vals: string[]) => `<c:strCache><c:ptCount val="${vals.length}"/>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${esc(v)}</c:v></c:pt>`).join('')}</c:strCache>`;
+  const numCache = (vals: (number | null)[]) => `<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="${vals.length}"/>${vals.map((v, i) => (v === null ? '' : `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`)).join('')}</c:numCache>`;
+  const catXml = data?.catRef ? `<c:cat><c:strRef><c:f>${esc(data.catRef)}</c:f>${strCache(cats)}</c:strRef></c:cat>` : '';
+  const pie = ch.kind === 'pie' || ch.kind === 'doughnut';
+  const labels = ch.labels ?? pie;
+  const dLbls = labels
+    ? `<c:dLbls><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr><c:showLegendKey val="0"/><c:showVal val="${pie ? 0 : 1}"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${pie ? 1 : 0}"/><c:showBubbleSize val="0"/>${pie ? '<c:showLeaderLines val="1"/>' : ''}</c:dLbls>`
+    : '';
+  const sers = series.map((s, i) => {
+    const tx = s.nameRef ? `<c:tx><c:strRef><c:f>${esc(s.nameRef)}</c:f>${strCache([s.name])}</c:strRef></c:tx>` : `<c:tx><c:v>${esc(s.name)}</c:v></c:tx>`;
+    const color = s.color.replace('#', '').toUpperCase();
+    let sp = `<c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr>`;
+    if (ch.kind === 'line') sp = `<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr></c:marker>`;
+    if (ch.kind === 'scatter') sp = `<c:spPr><a:ln w="25400"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="6"/><c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr></c:marker>`;
+    if (pie) sp = cats.map((_, k) => `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/><c:spPr><a:solidFill><a:srgbClr val="${PALETTE[k % PALETTE.length].slice(1)}"/></a:solidFill><a:ln w="19050"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></c:spPr></c:dPt>`).join('');
+    const val = `<c:numRef><c:f>${esc(s.ref ?? '')}</c:f>${numCache(s.values)}</c:numRef>`;
+    if (ch.kind === 'scatter') {
+      const xs = data?.xs ? `<c:xVal><c:numRef><c:f>${esc(data.catRef ?? '')}</c:f>${numCache(data.xs)}</c:numRef></c:xVal>` : '';
+      return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}${sp}${dLbls}${xs}<c:yVal>${val}</c:yVal><c:smooth val="0"/></c:ser>`;
+    }
+    return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}${sp}${pie ? '' : ''}${dLbls}${catXml}<c:val>${val}</c:val>${ch.kind === 'line' ? '<c:smooth val="0"/>' : ''}</c:ser>`;
+  }).join('');
+  const axIds = '<c:axId val="500000001"/><c:axId val="500000002"/>';
+  const stacked = !!ch.stacked && ['col', 'bar', 'area'].includes(ch.kind);
+  let plot = '';
+  switch (ch.kind) {
+    case 'col': case 'bar':
+      plot = `<c:barChart><c:barDir val="${ch.kind === 'bar' ? 'bar' : 'col'}"/><c:grouping val="${stacked ? 'stacked' : 'clustered'}"/><c:varyColors val="0"/>${sers}<c:gapWidth val="150"/>${stacked ? '<c:overlap val="100"/>' : ''}${axIds}</c:barChart>`; break;
+    case 'line': plot = `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${sers}<c:marker val="1"/>${axIds}</c:lineChart>`; break;
+    case 'area': plot = `<c:areaChart><c:grouping val="${stacked ? 'stacked' : 'standard'}"/><c:varyColors val="0"/>${sers}${axIds}</c:areaChart>`; break;
+    case 'pie': plot = `<c:pieChart><c:varyColors val="1"/>${sers}<c:firstSliceAng val="0"/></c:pieChart>`; break;
+    case 'doughnut': plot = `<c:doughnutChart><c:varyColors val="1"/>${sers}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>`; break;
+    case 'scatter': plot = `<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>${sers}${axIds}</c:scatterChart>`; break;
+  }
+  const grid = '<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>';
+  const axLine = '<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>';
+  const txPr = '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:solidFill><a:srgbClr val="595959"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>';
+  const fmt = data?.fmt ? `<c:numFmt formatCode="${esc(data.fmt)}" sourceLinked="1"/>` : '<c:numFmt formatCode="General" sourceLinked="1"/>';
+  const horizontal = ch.kind === 'bar';
+  const axes = pie ? '' : ch.kind === 'scatter'
+    ? `<c:valAx><c:axId val="500000001"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${axLine}${txPr}<c:crossAx val="500000002"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>` +
+      `<c:valAx><c:axId val="500000002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>${grid}${fmt}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr>${txPr}<c:crossAx val="500000001"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>`
+    : `<c:catAx><c:axId val="500000001"/><c:scaling><c:orientation val="${horizontal ? 'maxMin' : 'minMax'}"/></c:scaling><c:delete val="0"/><c:axPos val="${horizontal ? 'l' : 'b'}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${axLine}${txPr}<c:crossAx val="500000002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>` +
+      `<c:valAx><c:axId val="500000002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${horizontal ? 'b' : 'l'}"/>${grid}${fmt}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr>${txPr}<c:crossAx val="500000001"/><c:crosses val="${horizontal ? 'max' : 'autoZero'}"/><c:crossBetween val="between"/></c:valAx>`;
+  const legendPos = ch.legend ?? (pie || series.length > 1 ? 'bottom' : 'none');
+  const legend = legendPos === 'none' ? '' : `<c:legend><c:legendPos val="${legendPos === 'right' ? 'r' : legendPos === 'top' ? 't' : 'b'}"/><c:overlay val="0"/>${txPr}</c:legend>`;
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+    `<c:chartSpace ${C_NS}><c:roundedCorners val="0"/><c:chart>${ch.title ? richTitle(ch.title) + '<c:autoTitleDeleted val="0"/>' : '<c:autoTitleDeleted val="1"/>'}` +
+    `<c:plotArea><c:layout/>${plot}${axes}</c:plotArea>${legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>` +
+    '<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr>' +
+    '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr><a:latin typeface="Calibri"/></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr></c:chartSpace>';
+}
+
+/** Dessin (ancrage des graphiques) d'une feuille ; firstChart = numéro du premier graphique. */
+export function drawingXml(s: Sheet, firstChart: number): { xml: string; rels: string } {
+  const anchors = s.charts.map((ch, i) => {
+    const a = anchorOf(s, ch.x, ch.y), b = anchorOf(s, ch.x + ch.w, ch.y + ch.h);
+    return '<xdr:twoCellAnchor editAs="oneCell">' +
+      `<xdr:from><xdr:col>${a.col}</xdr:col><xdr:colOff>${a.colOff}</xdr:colOff><xdr:row>${a.row}</xdr:row><xdr:rowOff>${a.rowOff}</xdr:rowOff></xdr:from>` +
+      `<xdr:to><xdr:col>${b.col}</xdr:col><xdr:colOff>${b.colOff}</xdr:colOff><xdr:row>${b.row}</xdr:row><xdr:rowOff>${b.rowOff}</xdr:rowOff></xdr:to>` +
+      `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="Graphique ${i + 1}"${ch.title ? ` descr="${esc(ch.title)}"` : ''}/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
+      '<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm>' +
+      `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId${i + 1}"/></a:graphicData></a:graphic>` +
+      '</xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>';
+  }).join('');
+  const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
+    '<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">' +
+    anchors + '</xdr:wsDr>';
+  const rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+    s.charts.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${firstChart + i}.xml"/>`).join('') +
+    '</Relationships>';
+  return { xml, rels };
+}
+
+/** Noms définis requis par Excel pour les filtres automatiques. */
+export function filterNames(wb: Workbook): string {
+  const names = wb.sheets.map((s, i) => (s.autoFilter
+    ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(quoteSheet(s.name))}!${absRef(s.autoFilter.range)}</definedName>` : '')).join('');
+  return names ? `<definedNames>${names}</definedNames>` : '';
+}
+const absRef = (g: Range) => `$${colName(g.c1)}$${g.r1 + 1}:$${colName(g.c2)}$${g.r2 + 1}`;
+
+// ======================================================================
+// Lecture
+// ======================================================================
+/** Styles différentiels (dxfs) du fichier, pour la mise en forme conditionnelle. */
+export function readDxfs(styles: Element): Style[] {
+  return kids(kid(styles, 'dxfs'), 'dxf').map((d) => {
+    const st: Style = {};
+    const f = kid(d, 'font');
+    if (f) {
+      if (kid(f, 'b') && attr(kid(f, 'b'), 'val') !== '0') st.bold = true;
+      if (kid(f, 'i') && attr(kid(f, 'i'), 'val') !== '0') st.italic = true;
+      if (kid(f, 'strike') && attr(kid(f, 'strike'), 'val') !== '0') st.strike = true;
+      if (kid(f, 'u') && attr(kid(f, 'u'), 'val') !== 'none') st.underline = true;
+      const c = readColor(kid(f, 'color')); if (c) st.color = c;
+    }
+    const p = kid(kid(d, 'fill'), 'patternFill');
+    if (p) { const c = readColor(kid(p, 'bgColor')) ?? readColor(kid(p, 'fgColor')); if (c) st.fill = c; }
+    return st;
+  });
+}
+
+const PERIOD_OF: Record<string, string> = { last7Days: 'last7' };
+/** Filtre, règles et validations d'une feuille déjà lue (les lignes masquées par le filtre sont recalculées). */
+export function readSheetExtras(root: Element, s: Sheet, dxfs: Style[]): void {
+  // Filtre automatique.
+  const af = kid(root, 'autoFilter');
+  const range = af && parseRef(attr(af, 'ref') ?? '');
+  if (af && range) {
+    const cols: Record<number, FilterCrit> = {};
+    for (const fc of kids(af, 'filterColumn')) {
+      const c = range.c1 + Number(attr(fc, 'colId') ?? 0);
+      const filters = kid(fc, 'filters');
+      const custom = kid(fc, 'customFilters');
+      if (filters) {
+        const values = kids(filters, 'filter').map((f) => attr(f, 'val') ?? '');
+        if (attr(filters, 'blank') === '1' || attr(filters, 'blank') === 'true') values.push('');
+        cols[c] = { values };
+      } else if (custom) {
+        const cf = kids(custom, 'customFilter');
+        const and = attr(custom, 'and') === '1' || attr(custom, 'and') === 'true';
+        const op0 = attr(cf[0], 'operator') ?? 'equal', v0 = attr(cf[0], 'val') ?? '';
+        if (cf.length === 2 && and && op0 === 'greaterThanOrEqual' && attr(cf[1], 'operator') === 'lessThanOrEqual') cols[c] = { op: 'between', a: v0, b: attr(cf[1], 'val') ?? '' };
+        else if (/^\*.*\*$/.test(v0)) cols[c] = { op: op0 === 'notEqual' ? 'notContains' : 'contains', a: v0.slice(1, -1) };
+        else if (v0.endsWith('*') && op0 === 'equal') cols[c] = { op: 'begins', a: v0.slice(0, -1) };
+        else if (v0.startsWith('*') && op0 === 'equal') cols[c] = { op: 'ends', a: v0.slice(1) };
+        else cols[c] = { op: OP_OF[op0] ?? 'eq', a: v0.replace('.', ',') };
+      }
+    }
+    s.autoFilter = { range, cols };
+    // Les lignes masquées par le filtre sont recalculées à partir des critères.
+    for (let r = range.r1 + 1; r <= range.r2; r++) if (s.rowH.get(r) === 0) s.rowH.delete(r);
+    applyFilter(s);
+  }
+  // Mise en forme conditionnelle.
+  for (const cfEl of kids(root, 'conditionalFormatting')) {
+    const ranges = (attr(cfEl, 'sqref') ?? '').split(/\s+/).map(parseRef).filter((g): g is Range => !!g);
+    for (const ruleEl of kids(cfEl, 'cfRule')) {
+      const rule = readRule(ruleEl, dxfs);
+      if (!rule) continue;
+      for (const g of ranges) s.cond.push({ ...structuredClone(rule), range: g, prio: Number(attr(ruleEl, 'priority') ?? 0) } as CondRule & { prio: number });
+    }
+  }
+  s.cond.sort((a, b) => ((a as CondRule & { prio?: number }).prio ?? 0) - ((b as CondRule & { prio?: number }).prio ?? 0));
+  for (const r of s.cond) delete (r as CondRule & { prio?: number }).prio;
+  // Validation des données.
+  const KIND: Record<string, ValidKind> = { list: 'list', whole: 'whole', decimal: 'decimal', date: 'date', textLength: 'length' };
+  for (const dv of kids(kid(root, 'dataValidations'), 'dataValidation')) {
+    const kind = KIND[attr(dv, 'type') ?? ''];
+    if (!kind) continue;
+    const f1 = kid(dv, 'formula1')?.textContent ?? '', f2 = kid(dv, 'formula2')?.textContent ?? undefined;
+    const v: Omit<Validation, 'range'> = { kind, strict: (attr(dv, 'errorStyle') ?? 'stop') === 'stop', blank: attr(dv, 'allowBlank') === '1' || attr(dv, 'allowBlank') === 'true' };
+    const err = attr(dv, 'error'); if (err) v.error = err;
+    const bound = (t: string) => (num(t) ? t : '=' + fromFileFormula(t));
+    if (kind === 'list') {
+      if (f1.startsWith('"')) v.items = f1.slice(1, -1).replace(/""/g, '"').split(',').map((x) => x.trim()).filter(Boolean);
+      else v.source = fromFileFormula(f1);
+    } else {
+      v.op = OP_OF[attr(dv, 'operator') ?? 'between'] ?? 'between';
+      v.a = bound(f1);
+      if (f2 !== undefined) v.b = bound(f2);
+    }
+    for (const g of (attr(dv, 'sqref') ?? '').split(/\s+/).map(parseRef)) if (g) s.validations.push({ ...structuredClone(v), range: g });
+  }
+}
+
+function readRule(el: Element, dxfs: Style[]): Omit<CondRule, 'range'> | null {
+  const type = attr(el, 'type');
+  const style = dxfs[Number(attr(el, 'dxfId') ?? -1)] ?? undefined;
+  const base = { style: style ? { ...style } : {}, stop: attr(el, 'stopIfTrue') === '1' || undefined };
+  const formulas = kids(el, 'formula').map((f) => f.textContent ?? '');
+  const val = (f?: string) => (f === undefined ? undefined : num(f) ? f : /^"(.*)"$/.test(f) ? f.slice(1, -1).replace(/""/g, '"') : '=' + fromFileFormula(f));
+  switch (type) {
+    case 'cellIs': return { ...base, kind: 'cell', op: OP_OF[attr(el, 'operator') ?? 'equal'] ?? 'eq', a: val(formulas[0]), b: val(formulas[1]) };
+    case 'containsText': return { ...base, kind: 'text', op: 'contains', a: attr(el, 'text') ?? '' };
+    case 'notContainsText': return { ...base, kind: 'text', op: 'notContains', a: attr(el, 'text') ?? '' };
+    case 'beginsWith': return { ...base, kind: 'text', op: 'begins', a: attr(el, 'text') ?? '' };
+    case 'endsWith': return { ...base, kind: 'text', op: 'ends', a: attr(el, 'text') ?? '' };
+    case 'duplicateValues': return { ...base, kind: 'dup' };
+    case 'uniqueValues': return { ...base, kind: 'unique' };
+    case 'top10': return { ...base, kind: attr(el, 'bottom') === '1' ? 'bottom' : 'top', n: Number(attr(el, 'rank') ?? 10), percent: attr(el, 'percent') === '1' || undefined };
+    case 'aboveAverage': return { ...base, kind: attr(el, 'aboveAverage') === '0' ? 'belowAvg' : 'aboveAvg' };
+    case 'containsBlanks': return { ...base, kind: 'blank' };
+    case 'notContainsBlanks': return { ...base, kind: 'notBlank' };
+    case 'timePeriod': { const p = attr(el, 'timePeriod') ?? 'today'; return { ...base, kind: 'date', period: PERIOD_OF[p] ?? p }; }
+    case 'expression': return formulas[0] ? { ...base, kind: 'formula', a: fromFileFormula(formulas[0]) } : null;
+    case 'colorScale': {
+      const colors = kids(kid(el, 'colorScale'), 'color').map((c) => readColor(c) ?? '#FFFFFF');
+      return colors.length >= 2 ? { kind: 'scale', colors } : null;
+    }
+    case 'dataBar': return { kind: 'bar', colors: [readColor(kid(kid(el, 'dataBar'), 'color')) ?? '#638EC6'] };
+  }
+  return null;
+}
+
+/** Graphiques d'une feuille, à partir de son dessin. Renvoie le nombre d'images ignorées. */
+export async function readCharts(s: Sheet, drawingPath: string, text: (p: string) => Promise<string | null>): Promise<{ images: number; unsupported: number }> {
+  const xml = await text(drawingPath);
+  if (!xml) return { images: 0, unsupported: 0 };
+  const dir = drawingPath.replace(/[^/]+$/, '');
+  const relsXml = await text(`${dir}_rels/${drawingPath.split('/').pop()}.rels`);
+  const rels = new Map(relsXml ? all(parseXml(relsXml), 'Relationship').map((r) => [attr(r, 'Id')!, resolve(dir, attr(r, 'Target')!)]) : []);
+  const doc = parseXml(xml);
+  let images = 0, unsupported = 0;
+  const px = (axis: 'col' | 'row', i: number, off: number) => {
+    let p = 0;
+    for (let k = 0; k < i; k++) p += axis === 'col' ? s.colWidth(k) : s.rowH.get(k) ?? 21;
+    return p + off / EMU;
+  };
+  for (const anchor of [...kids(doc.documentElement, 'twoCellAnchor'), ...kids(doc.documentElement, 'oneCellAnchor'), ...kids(doc.documentElement, 'absoluteAnchor')]) {
+    if (kid(anchor, 'pic')) { images++; continue; }
+    const chartEl = all(anchor, 'chart')[0];
+    const rid = chartEl && Array.from(chartEl.attributes).find((a) => a.localName === 'id')?.value;
+    if (!rid) { if (kid(anchor, 'graphicFrame')) unsupported++; continue; }
+    const path = rels.get(rid);
+    const cx = path ? await text(path) : null;
+    if (!cx) { unsupported++; continue; }
+    const from = kid(anchor, 'from'), to = kid(anchor, 'to');
+    const pos = (el: Element | undefined) => ({
+      x: px('col', Number(kid(el, 'col')?.textContent ?? 0), Number(kid(el, 'colOff')?.textContent ?? 0)),
+      y: px('row', Number(kid(el, 'row')?.textContent ?? 0), Number(kid(el, 'rowOff')?.textContent ?? 0)),
+    });
+    const a = pos(from);
+    let b = to ? pos(to) : { x: a.x + 480, y: a.y + 290 };
+    const ext = kid(anchor, 'ext');
+    if (!to && ext) b = { x: a.x + Number(attr(ext, 'cx') ?? 0) / EMU, y: a.y + Number(attr(ext, 'cy') ?? 0) / EMU };
+    const ch = parseChart(cx, s);
+    if (!ch) { unsupported++; continue; }
+    s.charts.push({ ...ch, id: `ch${s.charts.length + 1}${Math.random().toString(36).slice(2, 6)}`, x: Math.round(a.x), y: Math.round(a.y), w: Math.max(120, Math.round(b.x - a.x)), h: Math.max(90, Math.round(b.y - a.y)) });
+  }
+  return { images, unsupported };
+}
+function resolve(dir: string, target: string): string {
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = (dir + target).split('/');
+  const out: string[] = [];
+  for (const p of parts) { if (p === '..') out.pop(); else if (p !== '.') out.push(p); }
+  return out.join('/');
+}
+
+/** Lit le type, le titre et la plage de données d'un graphique Excel. */
+function parseChart(xml: string, s: Sheet): Omit<Chart, 'id' | 'x' | 'y' | 'w' | 'h'> | null {
+  const doc = parseXml(xml);
+  const plot = all(doc, 'plotArea')[0];
+  if (!plot) return null;
+  const types: Record<string, ChartKind> = { barChart: 'col', bar3DChart: 'col', lineChart: 'line', line3DChart: 'line', areaChart: 'area', area3DChart: 'area', pieChart: 'pie', pie3DChart: 'pie', ofPieChart: 'pie', doughnutChart: 'doughnut', scatterChart: 'scatter', bubbleChart: 'scatter', radarChart: 'line' };
+  const typeEl = Array.from(plot.children).find((c) => types[c.localName]);
+  if (!typeEl) return null;
+  let kind = types[typeEl.localName];
+  if (kind === 'col' && attr(kid(typeEl, 'barDir'), 'val') === 'bar') kind = 'bar';
+  const grouping = attr(kid(typeEl, 'grouping'), 'val');
+  // Titre : texte riche, ou référence à une cellule.
+  const titleEl = all(doc, 'chart')[0] ? kids(all(doc, 'chart')[0], 'title')[0] : undefined;
+  let title = titleEl ? all(titleEl, 't').map((t) => t.textContent ?? '').join('') : '';
+  if (titleEl && !title) title = all(titleEl, 'v')[0]?.textContent ?? '';
+  const deleted = attr(all(doc, 'autoTitleDeleted')[0], 'val') === '1';
+  // Plage de données : rectangle qui englobe les catégories, les noms et les valeurs des séries.
+  const refs: { sheet?: string; g: Range }[] = [];
+  let vertical = 0, horizontal = 0;
+  for (const ser of kids(typeEl, 'ser')) {
+    for (const f of all(ser, 'f')) {
+      const t = (f.textContent ?? '').trim();
+      const m = /^(?:'((?:[^']|'')+)'|([^!]+))!(.+)$/.exec(t);
+      const g = parseRef(m ? m[3] : t);
+      if (!g) continue;
+      const sheet = m ? (m[1]?.replace(/''/g, "'") ?? m[2]) : undefined;
+      refs.push({ sheet, g });
+      const isVal = f.parentElement?.parentElement?.localName === 'val' || f.parentElement?.parentElement?.localName === 'yVal';
+      if (isVal) { if (g.c1 === g.c2 && g.r2 > g.r1) vertical++; else if (g.r1 === g.r2 && g.c2 > g.c1) horizontal++; }
+    }
+  }
+  if (!refs.length) return null;
+  const sheetName = refs[0].sheet ?? s.name;
+  const same = refs.filter((x) => (x.sheet ?? s.name) === sheetName);
+  const box = same.reduce((acc, x) => ({ r1: Math.min(acc.r1, x.g.r1), c1: Math.min(acc.c1, x.g.c1), r2: Math.max(acc.r2, x.g.r2), c2: Math.max(acc.c2, x.g.c2) }), { ...same[0].g });
+  const legendEl = all(doc, 'legend')[0];
+  const lp = attr(kid(legendEl, 'legendPos'), 'val');
+  const dl = all(typeEl, 'dLbls')[0];
+  const labels = !!dl && (attr(kid(dl, 'showVal'), 'val') === '1' || attr(kid(dl, 'showPercent'), 'val') === '1');
+  return {
+    kind, title: title && !deleted ? title : title || undefined,
+    data: `${quoteSheet(sheetName)}!$${colName(box.c1)}$${box.r1 + 1}:$${colName(box.c2)}$${box.r2 + 1}`,
+    byRows: horizontal > vertical || undefined,
+    legend: !legendEl ? 'none' : lp === 'r' ? 'right' : lp === 't' ? 'top' : 'bottom',
+    labels: labels || undefined,
+    stacked: grouping === 'stacked' || grouping === 'percentStacked' || undefined,
+  };
+}
+
+/** Pour les graphiques, le classeur doit être calculé : petit moteur dédié. */
+export const engineFor = (wb: Workbook) => { const e = new Engine(wb); e.recalc(); return e; };

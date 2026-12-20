@@ -42,8 +42,12 @@
 - [x] Modèles : budget mensuel, trésorerie de section, suivi des cotisations, feuille de présence, relevé de notes
 - [x] .xlsx et .ods (ouvrir et enregistrer), .csv (point-virgule, UTF-8), impression et PDF
 - [x] iPad et téléphone : toucher pour sélectionner, toucher deux fois pour modifier, poignée de sélection, pincer pour zoomer
-- [ ] Mise en forme conditionnelle, filtres automatiques, validation de données (listes déroulantes)
-- [ ] Graphiques
+- [x] Filtres automatiques (cases à cocher, recherche, filtres numériques et textuels, tri depuis l'en-tête)
+- [x] Mise en forme conditionnelle : supérieur/inférieur/entre, texte, dates, doublons, 10 premiers, moyenne, formule, barres de données, échelles de couleurs, gestionnaire de règles
+- [x] Validation des données : listes déroulantes, nombres, dates, longueur du texte, message d'arrêt ou d'avertissement
+- [x] Graphiques : histogramme, barres, courbes, aires, secteurs, anneau, nuage de points ; déplacer, redimensionner, modifier ; imprimés avec la feuille
+- [x] Tout cela enregistré en .xlsx ; filtres et listes aussi en .ods
+- [ ] Graphiques et mise en forme conditionnelle au format .ods
 - [ ] Images dans les feuilles, commentaires
 - [ ] Applications Windows et Android du Tableur
 

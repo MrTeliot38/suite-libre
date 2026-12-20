@@ -8,6 +8,8 @@ import { toLocal, refsOf, toFrName, FR_NAMES, FormulaError } from './formula';
 import { FUNCTION_NAMES } from './calc';
 import type { SpreadDoc } from './doc';
 import { FUNC_HELP } from './funchelp';
+import { evalCond, type CondLook } from './cond';
+import { chartData, renderChart } from './charts';
 
 const FONT_STACK: Record<string, string> = {
   Calibri: 'Carlito, Calibri, "Segoe UI", sans-serif', Arial: 'Arimo, Arial, Helvetica, sans-serif', 'Times New Roman': 'Tinos, "Times New Roman", serif',
@@ -22,11 +24,20 @@ export interface GridHooks {
   /** Sélection ou contenu modifié : barre de formule, ruban, barre d'état. */
   onSelect(): void;
   /** Menu contextuel (clic droit, appui long). */
-  onContextMenu(x: number, y: number, area: 'cell' | 'col' | 'row'): void;
+  onContextMenu(x: number, y: number, area: 'cell' | 'col' | 'row' | 'chart'): void;
   /** Formule mal formée à la validation. */
   onError(message: string): void;
   /** Toucher deux fois : modifier (renvoie faux si la cellule est protégée). */
   showFormulas(): boolean;
+  /** Bouton de filtre d'une colonne (en-tête du filtre automatique). */
+  onFilterButton(c: number, anchor: DOMRect): void;
+  /** Bouton de liste déroulante de la cellule active. */
+  onListButton(r: number, c: number, anchor: DOMRect): void;
+  /** Vérifie une saisie (validation des données) ; renvoie faux pour la refuser. */
+  validate(r: number, c: number, text: string): Promise<boolean> | boolean;
+  /** Graphique : sélection (id ou null) et demande de modification (double-clic). */
+  onChartSelect(id: string | null): void;
+  onChartEdit(id: string): void;
 }
 
 /** Axe (lignes ou colonnes) : positions cumulées avec des tailles par défaut et quelques exceptions. */
@@ -79,6 +90,12 @@ export class Grid {
   marquee: Range | null = null;
   private dpr = 1;
   private popupItems: { name: string; fr: string }[] = [];
+  private listBtn: HTMLButtonElement;
+  private chartLayer: HTMLElement;
+  /** Graphique sélectionné. */
+  chartSel: string | null = null;
+  private chartKey = '';
+  private condCache: { sheet: Sheet | null; rev: number; map: Map<number, CondLook> } = { sheet: null, rev: -1, map: new Map() };
   private popupIndex = 0;
 
   constructor(private hooks: GridHooks, readonly formulaInput: HTMLTextAreaElement) {
@@ -93,8 +110,11 @@ export class Grid {
     this.editor = h('textarea', { class: 'grid-editor', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Contenu de la cellule' });
     this.popup = h('div', { class: 'fn-popup', role: 'listbox', hidden: true });
     this.hint = h('div', { class: 'fn-hint', hidden: true });
+    this.listBtn = h('button', { class: 'grid-dd', type: 'button', tabindex: '-1', 'aria-label': 'Ouvrir la liste', title: 'Choisir dans la liste (Alt+Bas)', hidden: true });
+    this.listBtn.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
+    this.chartLayer = h('div', { class: 'grid-charts' });
     this.el = h('div', { class: 'grid', tabindex: '0', role: 'grid', 'aria-label': 'Feuille de calcul' },
-      this.scroller, this.colStrip, this.rowStrip, this.corner, this.handle, this.editor, this.popup, this.hint);
+      this.scroller, this.chartLayer, this.colStrip, this.rowStrip, this.corner, this.handle, this.listBtn, this.editor, this.popup, this.hint);
     this.layoutAxes();
     this.bind();
     new ResizeObserver(() => this.schedule()).observe(this.scroller);
@@ -110,11 +130,12 @@ export class Grid {
   layoutAxes(): void {
     // Hauteur automatique (comme Excel) : une ligne sans hauteur imposée s'agrandit pour les grands caractères.
     const heights = new Map(this.sheet.rowH);
+    for (const r of this.sheet.filtered) heights.set(r, 0);
     for (const [k, cell] of this.sheet.cells) {
       const size = cell.s?.size;
       if (!size || size <= 12) continue;
       const r = Math.floor(k / 16384);
-      if (this.sheet.rowH.has(r)) continue;
+      if (this.sheet.rowH.has(r) || this.sheet.filtered.has(r)) continue;
       heights.set(r, Math.max(heights.get(r) ?? 21, Math.ceil(size * (96 / 72) * 1.25 + 5)));
     }
     this.rows = new Axis(21, heights);
@@ -262,6 +283,8 @@ export class Grid {
     if (s.frozenCols) { g.beginPath(); g.moveTo(hw + fw, 0); g.lineTo(hw + fw, H); g.stroke(); }
     this.drawHeaders(rowsV, colsV, W, H);
     this.placeHandle();
+    this.placeListButton();
+    this.placeCharts(W, H);
     this.placeStrips(W, H);
   }
 
@@ -270,8 +293,20 @@ export class Grid {
     return `${st?.italic ? 'italic ' : ''}${st?.bold ? 'bold ' : ''}${size.toFixed(2)}px ${fontStack(st?.font)}`;
   }
 
+  /** Aspect conditionnel des cellules (recalculé seulement après une modification). */
+  private looks(): Map<number, CondLook> {
+    const c = this.condCache;
+    if (c.sheet !== this.sheet || c.rev !== this.doc.rev) this.condCache = { sheet: this.sheet, rev: this.doc.rev, map: evalCond(this.sheet, this.doc.engine) };
+    return this.condCache.map;
+  }
+  /** Cellule telle qu'affichée : son style complété par la mise en forme conditionnelle. */
+  private shown(cell: Cell, look?: CondLook): Cell {
+    return look?.style ? { ...cell, s: { ...cell.s, ...look.style } } : cell;
+  }
+
   private drawCells(rowsV: number[], colsV: number[], clipRight: number): void {
     const g = this.ctx, s = this.sheet, z = this.zoom;
+    const looks = this.looks();
     const xs = new Map<number, number>(), ws = new Map<number, number>();
     for (const c of colsV) { xs.set(c, this.x(c)); ws.set(c, this.cols.size(c) * z); }
     const ys = new Map<number, number>(), hs = new Map<number, number>();
@@ -291,9 +326,18 @@ export class Grid {
     // 2. Fonds de cellules.
     for (const r of rowsV) for (const c of colsV) {
       const cell = s.get(r, c);
-      if (!cell?.s?.fill || covered(r, c)) continue;
-      g.fillStyle = cell.s.fill;
-      g.fillRect(xs.get(c)!, ys.get(r)!, ws.get(c)!, hs.get(r)!);
+      const look = looks.get(Sheet.key(r, c));
+      const fill = look?.style?.fill ?? cell?.s?.fill;
+      if (covered(r, c)) continue;
+      if (fill) { g.fillStyle = fill; g.fillRect(xs.get(c)!, ys.get(r)!, ws.get(c)!, hs.get(r)!); }
+      // Barre de données.
+      if (look?.bar && hs.get(r)! > 4) {
+        const x = xs.get(c)! + 2, y = ys.get(r)! + 2, w = (ws.get(c)! - 4) * look.bar.ratio, hh = hs.get(r)! - 5;
+        const grad = g.createLinearGradient(x, 0, x + Math.max(1, w), 0);
+        grad.addColorStop(0, look.bar.color); grad.addColorStop(1, look.bar.color + '30');
+        g.fillStyle = grad; g.fillRect(x, y, w, hh);
+        g.strokeStyle = look.bar.color; g.lineWidth = 1; g.strokeRect(x + 0.5, y + 0.5, Math.max(0, w - 1), hh - 1);
+      }
     }
     for (const m of merges) {
       const rc = this.cellRect(m.r1, m.c1);
@@ -310,7 +354,8 @@ export class Grid {
         const m = merges.find((mm) => r >= mm.r1 && r <= mm.r2 && c >= mm.c1 && c <= mm.c2);
         if (m && (m.r1 !== r || m.c1 !== c)) continue;
         const rect = m ? this.cellRect(r, c) : { x: xs.get(c)!, y: ys.get(r)!, w: ws.get(c)!, h: hs.get(r)! };
-        this.drawText(cell, r, c, rect, showF, !!m, clipRight);
+        if (rect.h < 2) continue;
+        this.drawText(this.shown(cell, looks.get(Sheet.key(r, c))), r, c, rect, showF, !!m, clipRight);
       }
     }
     // Fusions dont la première cellule est hors de l'écran (déjà dessinées si visibles).
@@ -321,7 +366,8 @@ export class Grid {
     }
     // 4. Bordures.
     for (const r of rowsV) for (const c of colsV) {
-      const st = s.get(r, c)?.s;
+      const st0 = s.get(r, c)?.s, lk = looks.get(Sheet.key(r, c))?.style;
+      const st = lk ? { ...st0, ...lk } : st0;
       if (!st || !(st.bt || st.bb || st.bl || st.br)) continue;
       const x = xs.get(c)!, y = ys.get(r)!, w = ws.get(c)!, hgt = hs.get(r)!;
       const line = (b: NonNullable<Style['bt']>, x1: number, y1: number, x2: number, y2: number) => {
@@ -341,6 +387,134 @@ export class Grid {
       if (st.br) line(st.br, x + w, y, x + w, y + hgt);
     }
     g.setLineDash([]);
+    // 5. Boutons du filtre automatique.
+    const af = s.autoFilter;
+    if (af && rowsV.includes(af.range.r1)) {
+      for (let c = af.range.c1; c <= af.range.c2; c++) {
+        if (!colsV.includes(c)) continue;
+        const b = this.filterButtonRect(c);
+        const on = af.cols[c] !== undefined;
+        g.fillStyle = on ? '#e6f4ef' : '#f8f9fa';
+        g.fillRect(b.x, b.y, b.w, b.h);
+        g.strokeStyle = on ? '#0F9D7A' : '#a7adb5'; g.lineWidth = 1;
+        g.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1);
+        g.fillStyle = on ? '#0F9D7A' : '#4b5563';
+        const cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+        g.beginPath();
+        if (on) { // entonnoir
+          g.moveTo(cx - 4.5 * z, cy - 4 * z); g.lineTo(cx + 4.5 * z, cy - 4 * z); g.lineTo(cx + 1 * z, cy); g.lineTo(cx + 1 * z, cy + 4.5 * z); g.lineTo(cx - 1 * z, cy + 3.5 * z); g.lineTo(cx - 1 * z, cy);
+        } else { g.moveTo(cx - 4 * z, cy - 2 * z); g.lineTo(cx + 4 * z, cy - 2 * z); g.lineTo(cx, cy + 2.5 * z); }
+        g.closePath(); g.fill();
+      }
+    }
+  }
+  /** Bouton ▾ du filtre, à droite de la cellule d'en-tête. */
+  filterButtonRect(c: number): { x: number; y: number; w: number; h: number } {
+    const af = this.sheet.autoFilter!;
+    const rc = this.cellRect(af.range.r1, c);
+    const size = Math.min(rc.h - 3, 17 * this.zoom);
+    return { x: rc.x + rc.w - size - 2, y: rc.y + rc.h - size - 2, w: size, h: size };
+  }
+  private filterHit(px: number, py: number): number | null {
+    const af = this.sheet.autoFilter;
+    if (!af) return null;
+    const cell = this.hit(px, py);
+    if (cell.r !== af.range.r1 || cell.c < af.range.c1 || cell.c > af.range.c2) return null;
+    const b = this.filterButtonRect(cell.c);
+    const pad = coarse() ? 6 : 1;
+    return px >= b.x - pad && px <= b.x + b.w + pad && py >= b.y - pad && py <= b.y + b.h + pad ? cell.c : null;
+  }
+
+  /** Bouton de liste déroulante à droite de la cellule active (validation « liste »). */
+  private placeListButton(): void {
+    const d = this.doc;
+    const v = this.edit ? undefined : this.sheet.validationAt(d.sel.r, d.sel.c);
+    const show = !!v && v.kind === 'list';
+    let visible = false;
+    if (show) {
+      const b = this.cellRect(d.sel.r, d.sel.c);
+      const size = Math.max(18, Math.min(26, b.h));
+      const x = b.x + b.w + 1, y = b.y + b.h - size;
+      visible = x > this.hw && y >= this.hh - 2 && x < this.viewW() && y < this.viewH();
+      Object.assign(this.listBtn.style, { left: `${x}px`, top: `${y}px`, width: `${size}px`, height: `${size}px` });
+    }
+    this.listBtn.hidden = !visible;
+  }
+
+  // ---------- Graphiques ----------
+  /** Recrée les graphiques si les données ont changé, puis les place selon le défilement et le zoom. */
+  private placeCharts(W: number, H: number): void {
+    const s = this.sheet, z = this.zoom, layer = this.chartLayer;
+    Object.assign(layer.style, { left: `${this.hw}px`, top: `${this.hh}px`, width: `${W - this.hw}px`, height: `${H - this.hh}px` });
+    const key = `${this.doc.rev}|${s.name}|${s.charts.map((c) => c.id).join(',')}|${this.chartSel}`;
+    if (key !== this.chartKey) {
+      this.chartKey = key;
+      layer.replaceChildren(...s.charts.map((ch) => {
+        const box = h('div', { class: `grid-chart${ch.id === this.chartSel ? ' on' : ''}`, 'data-id': ch.id, role: 'img', 'aria-label': ch.title || 'Graphique' });
+        box.innerHTML = renderChart(ch, chartData(ch, s, this.doc.engine));
+        const svg = box.firstElementChild as SVGElement;
+        svg.setAttribute('width', '100%'); svg.setAttribute('height', '100%');
+        svg.setAttribute('preserveAspectRatio', 'none');
+        if (ch.id === this.chartSel) for (const k of ['nw', 'ne', 'sw', 'se']) box.append(h('div', { class: `grid-chart-h ${k}`, 'data-h': k }));
+        return box;
+      }));
+    }
+    const sx = this.scroller.scrollLeft, sy = this.scroller.scrollTop;
+    for (const box of layer.children as HTMLCollectionOf<HTMLElement>) {
+      const ch = s.charts.find((c) => c.id === box.dataset.id);
+      if (!ch) continue;
+      Object.assign(box.style, { left: `${ch.x * z - sx}px`, top: `${ch.y * z - sy}px`, width: `${ch.w * z}px`, height: `${ch.h * z}px` });
+    }
+  }
+  /** Sélectionne un graphique (ou aucun). */
+  selectChart(id: string | null): void {
+    if (this.chartSel === id) return;
+    this.chartSel = id;
+    this.hooks.onChartSelect(id);
+    this.schedule();
+  }
+  private chartDown(e: PointerEvent): void {
+    const box = (e.target as HTMLElement).closest<HTMLElement>('.grid-chart');
+    if (!box) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (this.edit && !this.commitEdit()) return;
+    const id = box.dataset.id!;
+    this.selectChart(id);
+    this.el.focus({ preventScroll: true });
+    const ch = this.sheet.charts.find((c) => c.id === id)!;
+    const handle = (e.target as HTMLElement).dataset.h;
+    const x0 = e.clientX, y0 = e.clientY, start = { x: ch.x, y: ch.y, w: ch.w, h: ch.h };
+    const z = this.zoom;
+    let moved = false;
+    const target = e.target as HTMLElement;
+    try { target.setPointerCapture(e.pointerId); } catch { /* pointeur déjà relâché */ }
+    const el = this.chartLayer.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
+    const sx = this.scroller.scrollLeft, sy = this.scroller.scrollTop;
+    let next = { ...start };
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - x0) / z, dy = (ev.clientY - y0) / z;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+      next = { ...start };
+      if (!handle) { next.x = Math.max(0, start.x + dx); next.y = Math.max(0, start.y + dy); }
+      else {
+        if (handle.includes('e')) next.w = Math.max(120, start.w + dx);
+        if (handle.includes('s')) next.h = Math.max(90, start.h + dy);
+        if (handle.includes('w')) { const w = Math.max(120, start.w - dx); next.x = Math.max(0, start.x + start.w - w); next.w = w; }
+        if (handle.includes('n')) { const hh = Math.max(90, start.h - dy); next.y = Math.max(0, start.y + start.h - hh); next.h = hh; }
+      }
+      Object.assign(el.style, { left: `${next.x * z - sx}px`, top: `${next.y * z - sy}px`, width: `${next.w * z}px`, height: `${next.h * z}px` });
+    };
+    const up = () => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', up);
+      target.removeEventListener('pointercancel', up);
+      if (moved) this.doc.updateChart(id, { x: Math.round(next.x), y: Math.round(next.y), w: Math.round(next.w), h: Math.round(next.h) }, handle ? 'Redimensionner le graphique' : 'Déplacer le graphique');
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', up);
+    target.addEventListener('pointercancel', up);
   }
 
   private drawText(cell: Cell, r: number, c: number, rect: { x: number; y: number; w: number; h: number }, showF: boolean, merged: boolean, clipRight: number): void {
@@ -636,6 +810,22 @@ export class Grid {
       const open = (text.match(/\(/g) ?? []).length - (text.match(/\)/g) ?? []).length;
       if (open > 0 && !/"[^"]*$/.test(text)) text += ')'.repeat(open);
     }
+    if (this.validating) return false;
+    if ((text !== e.original || all) && !this.validated) {
+      const ok = this.hooks.validate(e.r, e.c, text);
+      if (ok instanceof Promise) {
+        // Avertissement : on attend la réponse de l'utilisateur avant d'enregistrer.
+        this.validating = true;
+        ok.then((yes) => {
+          this.validating = false;
+          if (!this.edit) return;
+          if (yes) { this.validated = true; this.commitEdit(move, all); this.validated = false; }
+          else this.focusEditor();
+        });
+        return false;
+      }
+      if (!ok) { this.focusEditor(); return false; }
+    }
     if (text !== e.original || all) {
       try {
         if (all) this.doc.inputRange(this.doc.sel.range, text);
@@ -660,6 +850,9 @@ export class Grid {
     else if (move === 'right') this.stepWithin(0, 1);
     else if (move === 'left') this.stepWithin(0, -1);
   }
+  private validating = false;
+  private validated = false;
+  focusEditor(): void { (this.edit?.source === 'bar' ? this.formulaInput : this.editor).focus({ preventScroll: true }); }
   cancelEdit(): void {
     if (!this.edit) return;
     this.endEdit();
@@ -797,6 +990,21 @@ export class Grid {
     // Molette sur les en-têtes : on fait défiler la grille.
     for (const strip of [this.colStrip, this.rowStrip]) strip.addEventListener('wheel', (e) => { sc.scrollBy(e.deltaX, e.deltaY); e.preventDefault(); }, { passive: false });
     this.canvas.addEventListener('pointerdown', (e) => this.cellDown(e));
+    this.chartLayer.addEventListener('pointerdown', (e) => this.chartDown(e));
+    this.chartLayer.addEventListener('contextmenu', (e) => {
+      const box = (e.target as HTMLElement).closest<HTMLElement>('.grid-chart');
+      if (!box) return;
+      e.preventDefault();
+      this.selectChart(box.dataset.id!);
+      this.hooks.onContextMenu(e.clientX, e.clientY, 'chart');
+    });
+    this.chartLayer.addEventListener('dblclick', (e) => { const box = (e.target as HTMLElement).closest<HTMLElement>('.grid-chart'); if (box) this.hooks.onChartEdit(box.dataset.id!); });
+    this.chartLayer.addEventListener('wheel', (e) => { if (!e.ctrlKey) { this.scroller.scrollBy(e.deltaX, e.deltaY); e.preventDefault(); } }, { passive: false });
+    this.listBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    this.listBtn.addEventListener('click', () => {
+      const d = this.doc, b = this.cellRect(d.sel.r, d.sel.c), r = this.el.getBoundingClientRect(), btn = this.listBtn.getBoundingClientRect();
+      this.hooks.onListButton(d.sel.r, d.sel.c, new DOMRect(r.left + b.x, r.top + b.y, btn.right - (r.left + b.x), b.h));
+    });
     this.canvas.addEventListener('dblclick', (e) => {
       const p = this.local(e);
       const cell = this.hit(p.x, p.y);
@@ -850,6 +1058,15 @@ export class Grid {
     const p = this.local(e);
     const cell = this.hit(p.x, p.y);
     if (e.button === 2) return;
+    if (this.chartSel) this.selectChart(null);
+    // Bouton de filtre dans l'en-tête.
+    const fc = this.edit ? null : this.filterHit(p.x, p.y);
+    if (fc !== null) {
+      e.preventDefault();
+      const b = this.filterButtonRect(fc), r = this.el.getBoundingClientRect();
+      this.hooks.onFilterButton(fc, new DOMRect(r.left + b.x, r.top + b.y, b.w, b.h));
+      return;
+    }
     // Saisie d'une formule : cliquer une cellule insère sa référence.
     if (this.edit && this.pointable() && !(cell.r === this.edit.r && cell.c === this.edit.c)) {
       e.preventDefault();
@@ -1093,6 +1310,15 @@ export class Grid {
   // ---------- Clavier ----------
   private key(e: KeyboardEvent): void {
     if (e.target !== this.el) return;
+    // Graphique sélectionné : Suppr l'enlève, Échap revient aux cellules.
+    if (this.chartSel) {
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); const id = this.chartSel; this.selectChart(null); this.doc.removeChart(id); return; }
+      if (e.key === 'Escape') { e.preventDefault(); this.selectChart(null); return; }
+      if (e.key === 'Enter') { e.preventDefault(); this.hooks.onChartEdit(this.chartSel); return; }
+      if (!e.ctrlKey && !e.metaKey) this.selectChart(null);
+    }
+    // Alt+Bas : ouvre la liste déroulante de la cellule.
+    if (e.altKey && e.key === 'ArrowDown' && !this.listBtn.hidden) { e.preventDefault(); this.listBtn.click(); return; }
     const d = this.doc;
     const mod = e.ctrlKey || e.metaKey;
     const sel = d.sel;
