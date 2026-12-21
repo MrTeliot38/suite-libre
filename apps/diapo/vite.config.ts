@@ -1,0 +1,36 @@
+import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+export default defineConfig({
+  // Chemins relatifs : fonctionne dans Tauri, en fichier local ou dans un sous-dossier d'hébergement.
+  base: './',
+  build: { target: 'es2022', chunkSizeWarningLimit: 3000 },
+  plugins: [
+    VitePWA({
+      // Mise à jour uniquement quand l'utilisateur l'accepte.
+      registerType: 'prompt',
+      injectRegister: 'auto',
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], maximumFileSizeToCacheInBytes: 8 * 1024 * 1024 },
+      manifest: {
+        name: 'Diapo — présentations libres',
+        short_name: 'Diapo',
+        description: 'Présentations libres, gratuites et 100 % hors ligne.',
+        lang: 'fr',
+        start_url: './',
+        display: 'standalone',
+        background_color: '#e9eaee',
+        theme_color: '#F08C00',
+        icons: [
+          { src: 'icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: 'icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: 'icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+        file_handlers: [{ action: './', accept: {
+          'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx'],
+          'application/vnd.oasis.opendocument.presentation': ['.odp'],
+        } }],
+      },
+    }),
+  ],
+});

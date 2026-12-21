@@ -1,0 +1,34 @@
+{
+  "name": "@suite/diapo",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5175",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource/arimo": "^5.3.1",
+    "@fontsource/caladea": "^5.3.1",
+    "@fontsource/carlito": "^5.3.1",
+    "@fontsource/cousine": "^5.3.1",
+    "@fontsource/tinos": "^5.3.1",
+    "@suite/platform": "*",
+    "@suite/ui": "*",
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-text-align": "^3.35.3",
+    "@tiptap/extension-text-style": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "html-to-image": "^1.11.13",
+    "jszip": "^3.10.2",
+    "lucide": "^1.94.0"
+  },
+  "devDependencies": {
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0"
+  }
+}

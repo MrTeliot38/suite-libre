@@ -55,10 +55,12 @@
 - [ ] Applications Windows et Android du Tableur
 
 ## Lot 3 — Diapo
-- [ ] Éditeur de diapositives, masques et dispositions
-- [ ] Transitions, animations, mode présentateur
-- [ ] Vidéo et audio, dessin pendant la présentation
-- [ ] .pptx, .odp, PDF
+- [x] Éditeur de diapositives : texte, formes, images retouchables, tableaux ; dispositions et 8 thèmes ; modèles (réunion syndicale, exposé, trésorerie, formation)
+- [x] Transitions, animations d'entrée, diaporama, mode présentateur (notes, minuteur, diapositive suivante)
+- [x] Dessin pendant la présentation (stylo, surligneur, gomme, pointeur laser)
+- [x] .pptx et .odp (lecture et écriture, thèmes et masques des fichiers ouverts), PDF, images PNG/JPEG, plan en texte
+- [ ] Vidéo et audio
+- [ ] Applications Windows et Android de Diapo
 
 ## Lot 4 — Plus tard
 - [ ] Interface en anglais
