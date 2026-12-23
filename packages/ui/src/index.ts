@@ -9,6 +9,7 @@ export * from './ribbon';
 export * from './command-search';
 export * from './shell';
 export * from './dialog';
+export * from './a11y';
 export * from './backstage';
 export * from './picture';
 export * from './theme';

@@ -1,6 +1,7 @@
 import { h } from './dom';
 import { icon, type IconNode } from './icons';
 import { ArrowLeft } from 'lucide';
+import { rove, trapFocus } from './a11y';
 
 export interface BackstageItem {
   label: string;
@@ -13,17 +14,17 @@ export interface BackstageItem {
 
 /** Vue « Fichier » plein écran, à la manière d'Office. */
 export function openBackstage(appName: string, items: BackstageItem[]): () => void {
-  const close = () => { el.remove(); document.removeEventListener('keydown', onKey); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+  const close = () => { if (el.isConnected) giveBack(); el.remove(); document.removeEventListener('keydown', onKey); };
+  const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.ui-overlay')) close(); };
   const content = h('section', { class: 'bs-content' });
   const navButtons: HTMLButtonElement[] = [];
   const show = (i: number) => {
     const it = items[i];
     if (it.action) { close(); it.action(); return; }
-    navButtons.forEach((b, j) => b.classList.toggle('active', i === j));
+    navButtons.forEach((b, j) => { b.classList.toggle('active', i === j); if (i === j) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     content.replaceChildren(h('h1', {}, it.label), it.panel!(close));
   };
-  const nav = h('nav', { class: 'bs-nav' },
+  const nav = h('nav', { class: 'bs-nav', 'aria-label': 'Fichier' },
     h('button', { class: 'bs-back', 'aria-label': 'Retour au document', onclick: close }, icon(ArrowLeft, 22)),
     h('div', { class: 'bs-app' }, appName),
     ...items.map((it, i) => {
@@ -31,9 +32,14 @@ export function openBackstage(appName: string, items: BackstageItem[]): () => vo
       navButtons.push(b);
       return b;
     }));
-  const el = h('div', { class: 'backstage' }, nav, content);
+  const el = h('div', { class: 'backstage', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Fichier' }, nav, content);
+  const giveBack = trapFocus(el);
+  const roving = rove(nav, { selector: 'button', vertical: true });
   document.addEventListener('keydown', onKey);
   document.body.append(el);
-  show(Math.max(0, items.findIndex((i) => i.panel)));
+  const first = Math.max(0, items.findIndex((i) => i.panel));
+  show(first);
+  navButtons[first]?.focus({ preventScroll: true });
+  roving.refresh();
   return close;
 }

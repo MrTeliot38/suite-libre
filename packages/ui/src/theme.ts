@@ -21,3 +21,5 @@ export const APP_COLORS = {
   tableur: '#0F9D7A',
   diapo: '#F08C00',
 } as const;
+/** Teinte plus foncée, pour écrire en blanc dessus avec un contraste suffisant (au moins 4,5:1). */
+export const APP_FILLS: Record<string, string> = { '#4361EE': '#3F5CE4', '#0F9D7A': '#0B7A5F', '#F08C00': '#A85A00' };

@@ -3,8 +3,7 @@
 import '@suite/ui';
 import './fonts';
 import './document.css';
-import {
-  Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme as applyUiTheme, getTheme, APP_COLORS,
+import { accessibilityDialog, Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme as applyUiTheme, getTheme, APP_COLORS,
   createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode,
 } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
@@ -22,6 +21,7 @@ import { Paginator, type ViewMode } from './pagination';
 import { drawState, SHAPES, setFootnoteHandler, type ShapeAttrs } from './objects';
 import { toDocx } from './docx-export';
 import { readDocx } from './docx-import';
+import { checkDocument } from './a11y-check';
 import { readOdt, toOdt } from './odt';
 import { readRtf, toRtf } from './rtf';
 import { pagesToImages } from './export-image';
@@ -118,6 +118,7 @@ const nav = new NavPane(editor, (open) => {
   requestAnimationFrame(() => fitIfNeeded());
 });
 shell.root.append(nav.el);
+shell.regions({ document: () => editor.view.dom, focusDocument: () => editor.commands.focus(), panes: () => [nav.el] });
 
 // ---------- Aides ----------
 const FONTS = Object.keys(FONT_STACKS);
@@ -418,6 +419,7 @@ const tabs: RibbonTab[] = [
         { label: 'Français', action: () => setLang('fr'), isActive: () => state.lang === 'fr' },
         { label: 'Anglais', action: () => setLang('en'), isActive: () => state.lang === 'en' }] },
       { type: 'button', label: 'Statistiques', icon: I.ChartNoAxesColumn, size: 'large', action: () => statsDialog(editor) },
+      { type: 'button', label: 'Vérifier l’accessibilité', icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkDocument(editor)) },
     ] },
   ] },
   { id: 'view', label: 'Affichage', groups: [

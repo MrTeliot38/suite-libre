@@ -1,6 +1,8 @@
 import { h } from './dom';
 import { icon, type IconNode } from './icons';
-import { applyTheme } from './theme';
+import { applyTheme, APP_FILLS } from './theme';
+import { ensureToast } from './dom';
+import { installRegions, type Regions } from './a11y';
 import { Save, Undo2, Redo2 } from 'lucide';
 
 export interface ShellOptions {
@@ -28,6 +30,8 @@ export class Shell {
   constructor(opts: ShellOptions) {
     applyTheme();
     document.documentElement.style.setProperty('--accent', opts.accent);
+    document.documentElement.style.setProperty('--accent-fill', APP_FILLS[opts.accent] ?? opts.accent);
+    ensureToast();
     const qa = (label: string, ic: IconNode, fn: () => void) =>
       h('button', { class: 'qa-btn', title: label, 'aria-label': label,
         onmousedown: (e: Event) => e.preventDefault(), onclick: fn }, icon(ic, 16));
@@ -54,6 +58,9 @@ export class Shell {
     document.body.append(this.root);
     trackViewport(this.root);
   }
+
+  /** Clavier : F6 passe d'une zone à l'autre, F10 va au ruban, Échap revient au document. */
+  regions(o: Omit<Regions, 'root'>): void { installRegions({ root: this.root, ...o }); }
 
   setTitle(name: string): void {
     this.titleInput.value = name;

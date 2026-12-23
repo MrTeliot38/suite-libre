@@ -4,6 +4,7 @@
 import { h } from '@suite/ui';
 import type { Deck } from './doc';
 import { SIZES } from './model';
+import { slideTitle } from './a11y-check';
 import { fitTexts, renderSlide } from './render';
 
 export interface PanelHooks {
@@ -57,11 +58,12 @@ export class SlidePanel {
       const box = h('div', { class: 'thumb-view', style: `width:${this.thumbW}px;height:${SIZES[d.pres.size].h * k}px` }, view);
       const active = i === d.cur;
       return h('div', { class: `thumb${active ? ' active' : ''}${d.slideSel.has(s.id) && d.slideSel.size > 1 ? ' picked' : ''}${s.hidden ? ' hidden-slide' : ''}`,
-        'data-id': s.id, role: 'option', 'aria-selected': String(active), 'aria-label': `Diapositive ${i + 1}${s.hidden ? ' (masquée)' : ''}` },
+        'data-id': s.id, id: `th-${s.id}`, role: 'option', 'aria-selected': String(active), 'aria-label': `Diapositive ${i + 1}${s.hidden ? ' (masquée)' : ''}, ${slideTitle(s) || 'sans titre'}` },
       h('span', { class: 'thumb-no' }, String(i + 1), s.transition && s.transition.effect !== 'none' ? h('span', { class: 'thumb-fx', title: 'Transition' }, '★') : ''), box);
     });
     void hiddenNo;
     this.list.replaceChildren(...items);
+    this.list.setAttribute('aria-activedescendant', `th-${d.slide.id}`);
     requestAnimationFrame(() => {
       for (const v of this.list.querySelectorAll<HTMLElement>('.slide')) fitTexts(v);
       this.list.querySelector('.thumb.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });

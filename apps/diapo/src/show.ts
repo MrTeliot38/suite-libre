@@ -1,9 +1,10 @@
 // Diaporama plein écran : transitions, animations au clic, stylet et surligneur, pointeur laser,
 // écran noir ou blanc, mode présentateur (notes, diapositive suivante, chronomètre).
 // SPDX-License-Identifier: MPL-2.0
+import { announce } from '@suite/ui';
 import { h, icon } from '@suite/ui';
 import * as I from 'lucide';
-import { SIZES, type Anim, type Presentation, type Slide, type Transition } from './model';
+import { SIZES, isTextual, plainText, type Anim, type Presentation, type Slide, type Transition } from './model';
 import { fitTexts, renderSlide } from './render';
 import { mountPlayer, type Player } from './av';
 
@@ -151,6 +152,7 @@ export class Slideshow {
     setTimeout(after, animate && tr && tr.effect !== 'none' ? tr.dur ?? 700 : 0);
     this.drawInk();
     if (this.presenter) this.renderPresenter();
+    announce(`Diapositive ${this.pres.slides.indexOf(s) + 1}. ${s.elements.filter(isTextual).map((e) => plainText(e.html)).filter(Boolean).join('. ')}`);
   }
 
   private transition(from: HTMLElement, to: HTMLElement, tr: Transition): void {

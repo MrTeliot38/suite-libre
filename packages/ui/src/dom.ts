@@ -19,14 +19,19 @@ export function h<K extends keyof HTMLElementTagNameMap>(
 }
 
 let toastTimer: number | undefined;
-export function toast(message: string, ms = 3000): void {
+/** La zone des messages doit exister avant le premier message, sinon les lecteurs d'écran ne le lisent pas. */
+export function ensureToast(): HTMLElement {
   let el = document.getElementById('ui-toast');
   if (!el) {
-    el = h('div', { id: 'ui-toast', class: 'ui-toast', role: 'status' });
+    el = h('div', { id: 'ui-toast', class: 'ui-toast', role: 'status', 'aria-live': 'polite' });
     document.body.append(el);
   }
+  return el;
+}
+export function toast(message: string, ms = 3000): void {
+  const el = ensureToast();
   el.textContent = message;
   el.classList.add('show');
   clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => el!.classList.remove('show'), ms);
+  toastTimer = window.setTimeout(() => el.classList.remove('show'), ms);
 }

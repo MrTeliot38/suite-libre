@@ -47,7 +47,7 @@ export class SlideEditor {
     this.overlay = h('div', { class: 'stage-overlay' });
     this.guides = h('div', { class: 'stage-guides' });
     this.stage = h('div', { class: 'stage' }, this.host, this.guides, this.overlay);
-    this.el = h('div', { class: 'canvas-wrap', tabindex: '-1' }, this.stage);
+    this.el = h('div', { class: 'canvas-wrap', tabindex: '0', role: 'group', 'aria-roledescription': 'diapositive', 'aria-label': 'Diapositive : Tab passe d’un objet à l’autre, Entrée modifie le texte' }, this.stage);
     this.el.addEventListener('pointerdown', (e) => this.down(e));
     this.el.addEventListener('pointermove', (e) => this.move(e));
     this.el.addEventListener('pointerup', (e) => this.up(e));

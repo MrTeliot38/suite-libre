@@ -2,7 +2,10 @@
 :root {
   --accent: #4361EE;
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-  --accent-strong: color-mix(in srgb, var(--accent) 80%, black);
+  /* Texte blanc sur --accent-fill, texte coloré --accent-strong, contours --accent-line : contrastes WCAG AA (4,5:1 et 3:1). */
+  --accent-fill: var(--accent);
+  --accent-strong: color-mix(in srgb, var(--accent-fill) 92%, black);
+  --accent-line: var(--accent-fill);
   --font-ui: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, "Roboto", sans-serif;
   --radius: 6px;
   --touch: 32px;
@@ -21,6 +24,8 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --accent-strong: color-mix(in srgb, var(--accent) 60%, white);
+  --accent-line: color-mix(in srgb, var(--accent) 80%, white);
   --bg-app: #1b1c1f;
   --bg-chrome: #26282c;
   --bg-ribbon: #2d2f34;

@@ -3,8 +3,7 @@
 import '@suite/ui';
 import './fonts';
 import './tableur.css';
-import {
-  Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
+import { rove, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
   offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode,
 } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
@@ -17,6 +16,7 @@ import { toFrName, quoteSheet } from './formula';
 import { readXlsx, writeXlsx, type ReadResult } from './xlsx';
 import { readOds, writeOds } from './ods';
 import { readCsv, writeCsv } from './csv';
+import { checkWorkbook, describeSelection } from './a11y-check';
 import { toData, fromData, type WorkbookData } from './persist';
 import { TEMPLATES } from './templates';
 import { FUNC_HELP } from './funchelp';
@@ -92,10 +92,11 @@ const sheetBar = h('div', { class: 'sheet-bar' },
   sheetList);
 function renderSheets(): void {
   const d = cur.doc;
+  const hadFocus = sheetList.contains(document.activeElement);
   sheetList.replaceChildren(...d.wb.sheets.map((s, i) => {
     let press = 0;
     const tab = h('button', {
-      class: `sheet-tab${i === d.active ? ' active' : ''}`, role: 'tab', 'aria-selected': String(i === d.active),
+      class: `sheet-tab${i === d.active ? ' active' : ''}`, role: 'tab', 'aria-selected': String(i === d.active), tabindex: i === d.active ? '0' : '-1',
       onclick: () => setSheet(i),
       ondblclick: () => renameSheet(i),
       oncontextmenu: (e: Event) => { e.preventDefault(); setSheet(i); sheetMenu(tab, i); },
@@ -104,8 +105,11 @@ function renderSheets(): void {
     }, s.name);
     return tab;
   }));
+  if (hadFocus) sheetList.querySelector<HTMLElement>('.sheet-tab.active')?.focus();
   sheetList.querySelector('.sheet-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
+// Clavier : flèches d'une feuille à l'autre ; Maj+F10 ou la touche Menu ouvre le menu de la feuille.
+rove(sheetList, { selector: '.sheet-tab' });
 function sheetMenu(anchor: HTMLElement, i: number): void {
   const d = cur.doc;
   openMenu(anchor, [
@@ -201,6 +205,8 @@ function updateUI(): void {
   fbar.classList.toggle('editing', !!grid.edit);
   modeEl.textContent = grid.edit ? (grid.edit.mode === 'enter' ? 'Entrer' : 'Modifier') : 'Prêt';
   statsEl.textContent = selectionStats();
+  // La grille est dessinée : la cellule active est dite par une annonce.
+  if (!grid.edit && document.activeElement === grid.el) announce(describeSelection(d));
   ribbon.update();
   renderSheets();
   docTabs.render();
@@ -1023,6 +1029,7 @@ const tabs: RibbonTab[] = [
     ] },
     { label: 'Vérification', controls: [
       { type: 'button', label: 'Rechercher', icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => find(false) },
+      { type: 'button', label: 'Vérifier l’accessibilité', icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkWorkbook(cur.doc, grid, setSheet)) },
     ] },
   ] },
   { id: 'view', label: 'Affichage', groups: [
@@ -1058,6 +1065,8 @@ const ribbon = new Ribbon({ tabs, onFile: () => backstage() });
 shell.ribbonSlot.append(ribbon.el);
 shell.workspace.classList.add('ta-workspace');
 shell.workspace.append(fbar, grid.el, sheetBar);
+shell.regions({ document: () => grid.el, focusDocument: () => grid.el.focus(), panes: () => [fbar, sheetBar] });
+grid.el.addEventListener('focus', () => { if (!grid.edit) announce(describeSelection(cur.doc)); });
 ribbon.el.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('.ribbon-tab')) shell.root.classList.remove('ribbon-min'); });
 
 // ---------- Zone Nom ----------

@@ -3,16 +3,15 @@
 import '@suite/ui';
 import './fonts';
 import './diapo.css';
-import {
-  Shell, Ribbon, h, icon, openBackstage, openDialog, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
+import { accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackstage, openDialog, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
   offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode, type MenuControl,
 } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
 import type { ChainedCommands } from '@tiptap/core';
 import { Deck, cloneSlide } from './doc';
-import { FONTS, FONT_SIZES, LAYOUTS, THEMES, applyLayout, themeOf } from './design';
-import { SIZES, isTextual, plainText, uid, type Anim, type Background, type El, type LayoutKey, type MediaEl, type PicEl, type Presentation, type ShapeEl, type ShapeKind, type SlideSize, type TableEl, type TextEl, type Transition } from './model';
+import { FONTS, FONT_SIZES, LAYOUTS, THEMES, applyLayout, slideBg, themeOf } from './design';
+import { SIZES, isTextual, plainText, uid, type Anim, type Background, type El, type LayoutKey, type MediaEl, type PicEl, type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition } from './model';
 import { SlideEditor } from './editor';
 import { SlidePanel } from './panel';
 import { Slideshow, animateIn } from './show';
@@ -25,6 +24,7 @@ import { createPictureTools } from './picture-tools';
 import { buildPrint, slidesToImages, type PrintMode } from './export';
 import { readPptx, writePptx } from './pptx';
 import { readOdp, writeOdp } from './odp';
+import { checkDeck, describeObject, slideTitle } from './a11y-check';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 
 type SaveFormat = 'pptx' | 'odp';
@@ -74,6 +74,7 @@ const notesPane = h('div', { class: 'notes-pane' }, notes);
 const mainArea = h('div', { class: 'main-area' }, editor.el, notesPane);
 shell.workspace.classList.add('di-workspace');
 shell.workspace.append(panel.el, mainArea);
+shell.regions({ document: () => editor.el, focusDocument: () => editor.el.focus(), panes: () => [panel.el, notesPane] });
 
 function makeDoc(deck: Deck, name: string, format: SaveFormat = 'pptx', handle?: unknown, libId?: string): DocRec {
   const rec: DocRec = { id: nextId++, name, format, handle, libId, saved: deck.version, deck, off: () => {} };
@@ -192,8 +193,21 @@ function updateUI(): void {
     zoomLabel.textContent = `${Math.round(editor.zoom * 100)} %`;
     if (document.activeElement !== notes) notes.value = d.slide.notes;
     document.title = `${dirty(cur) ? '• ' : ''}${cur.name}`;
+    speak();
   });
 }
+
+/** Dit au lecteur d'écran la diapositive ou l'objet qui vient d'être sélectionné. */
+let spoken = '';
+function speak(): void {
+  const d = cur.deck, one = d.selected.length === 1 ? d.selected[0] : null;
+  const key = `${d.slide.id}/${d.sel.join()}`;
+  if (key === spoken || editor.tiptap) return;
+  spoken = key;
+  announce(one ? describeObject(one) : d.sel.length > 1 ? `${d.sel.length} objets sélectionnés` : `Diapositive ${d.cur + 1}, ${slideTitle(d.slide) || 'sans titre'}`);
+}
+/** Couleur unie la plus proche du fond, pour vérifier les contrastes (vide si le fond est une image). */
+const backColor = (s: Slide): string => { const b = slideBg(s, themeOf(cur.deck.pres)); return b.type === 'color' ? b.color : b.type === 'gradient' ? b.from : ''; };
 
 // ---------- Annuler, rétablir ----------
 function undo(): void { if (editor.tiptap) { editor.tiptap.commands.undo(); return; } cur.deck.undo(); }
@@ -1097,6 +1111,12 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: 'Masquer la diapositive', icon: I.EyeOff, size: 'large', isActive: () => !!cur.deck.slide.hidden, action: toggleHidden },
     ] },
   ] },
+  { id: 'review', label: 'Révision', groups: [
+    { label: 'Vérification', controls: [
+      { type: 'button', label: 'Vérifier l’accessibilité', icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkDeck(cur.deck, backColor)) },
+      { type: 'button', label: 'Rechercher', icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => findDialog(false) },
+    ] },
+  ] },
   { id: 'view', label: 'Affichage', groups: [
     { label: 'Modes d’affichage', controls: [
       { type: 'button', label: 'Normal', icon: I.PanelLeft, size: 'large', isActive: () => view === 'normal', action: () => setView('normal') },
@@ -1347,6 +1367,8 @@ document.addEventListener('keydown', (e) => {
     else if (e.key === 'Tab' && !editor.tiptap.isActive('listItem')) e.preventDefault();
     return;
   }
+  // Une commande a le focus (ruban, barre d'état…) : Entrée, Espace et les flèches sont pour elle.
+  if (document.activeElement?.matches(':focus-visible') && document.activeElement.closest('.ribbon, .titlebar, .statusbar, .doc-tabs, .ui-menu')) return;
   const d = cur.deck;
   const panelFocus = panel.el.contains(document.activeElement);
   if (e.key === 'Escape') return run(() => { d.sel = []; editor.drawSelection(); updateUI(); });

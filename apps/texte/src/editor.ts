@@ -226,7 +226,7 @@ export function createEditor(mount: HTMLElement, extra: AnyExtension[] = []): Ed
       Placeholder.configure({ placeholder: 'Commencez à écrire…' }),
       PageBreak, TableOfContents, Footnote, Shape, Ink, PaginationExtension, ...extra,
     ],
-    editorProps: { attributes: { class: 'doc-content', spellcheck: 'false', lang: 'fr' } },
+    editorProps: { attributes: { class: 'doc-content', spellcheck: 'false', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Document' } },
   });
 }
 

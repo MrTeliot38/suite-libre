@@ -1,6 +1,7 @@
 import { h } from './dom';
 import { icon, type IconNode } from './icons';
 import { LayoutGrid } from 'lucide';
+import { rove } from './a11y';
 
 /**
  * Ruban décrit par des données : les libellés sont regroupés ici,
@@ -84,20 +85,47 @@ export class Ribbon {
   private views: GroupView[] = [];
   private popover: { view: GroupView; el: HTMLElement; outside: (e: Event) => void } | null = null;
   private lastWidth = -1;
+  private tabRove?: { refresh(): void };
+  private bodyRove?: { refresh(): void };
+
+  private static ITEMS = '.rb-btn:not(label), .rb-select, .rb-color-input, .rb-gallery-item';
+  private items(root: HTMLElement): HTMLElement[] {
+    return [...root.querySelectorAll<HTMLButtonElement>(Ribbon.ITEMS)].filter((b) => !b.disabled && b.offsetParent);
+  }
+  private roveBar(root: HTMLElement): { refresh(): void } {
+    return rove(root, { selector: Ribbon.ITEMS, extra: (e) => {
+      const t = e.target as HTMLElement;
+      if (e.key === 'ArrowUp' && !t.matches('select') && root === this.body) { this.tabButtons.get(this.active)?.focus(); return true; }
+      if (e.key === 'ArrowDown' && t.matches('button[aria-haspopup]')) { t.click(); return true; }
+      return false;
+    } });
+  }
 
   constructor(private opts: RibbonOptions) {
     this.active = opts.tabs[0].id;
-    const tabsBar = h('div', { class: 'ribbon-tabs', role: 'tablist' },
-      h('button', { class: 'ribbon-tab file', onclick: () => opts.onFile() }, 'Fichier'),
+    const tabsBar = h('div', { class: 'ribbon-tabs', role: 'tablist', 'aria-label': 'Ruban' },
+      h('button', { class: 'ribbon-tab file', role: 'tab', 'aria-selected': 'false', 'aria-haspopup': 'dialog', onclick: () => opts.onFile() }, 'Fichier'),
       ...opts.tabs.map((t) => {
-        const b = h('button', { class: `ribbon-tab${t.contextual ? ' contextual' : ''}`, role: 'tab', onclick: () => this.select(t.id) }, t.label);
+        const b = h('button', { class: `ribbon-tab${t.contextual ? ' contextual' : ''}`, role: 'tab', 'aria-controls': 'ribbon-body', onclick: () => this.select(t.id) }, t.label);
         if (t.contextual) b.hidden = true;
         this.tabButtons.set(t.id, b);
         return b;
       }),
     );
-    this.body = h('div', { class: 'ribbon-body', role: 'toolbar' });
+    this.body = h('div', { class: 'ribbon-body', id: 'ribbon-body', role: 'toolbar' });
     this.el = h('div', { class: 'ribbon' }, tabsBar, this.body);
+    // Clavier : flèches d'un onglet ou d'une commande à l'autre, bas pour entrer dans l'onglet, haut pour en sortir.
+    this.tabRove = rove(tabsBar, { selector: '.ribbon-tab:not([hidden])', extra: (e, items, i) => {
+      if (e.key === 'ArrowDown') { this.items(this.body)[0]?.focus(); return true; }
+      const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
+      const to = step ? items[(i + step + items.length) % items.length] : null;
+      const id = to && [...this.tabButtons].find(([, b]) => b === to)?.[0];
+      if (!id) return false;
+      this.select(id);
+      to.focus();
+      return true;
+    } });
+    this.bodyRove = this.roveBar(this.body);
     this.select(this.active);
     // Comme dans Office : les groupes qui ne tiennent pas se replient en un bouton.
     new ResizeObserver(() => {
@@ -150,9 +178,12 @@ export class Ribbon {
     pop.style.left = `${Math.max(4, Math.min(r.left, innerWidth - pop.offsetWidth - 4))}px`;
     pop.style.top = `${r.bottom + 4}px`;
     v.toggle.classList.add('active');
+    v.toggle.setAttribute('aria-expanded', 'true');
+    this.roveBar(pop).refresh();
+    if (document.activeElement === v.toggle) this.items(pop)[0]?.focus();
     const outside = (e: Event) => {
       const t = e.target as HTMLElement;
-      if (e instanceof KeyboardEvent) { if (e.key === 'Escape' && !document.querySelector('.ui-menu')) { e.stopPropagation(); this.closePopover(); } return; }
+      if (e instanceof KeyboardEvent) { if (e.key === 'Escape' && !document.querySelector('.ui-menu')) { e.stopPropagation(); const back = pop.contains(document.activeElement); this.closePopover(); if (back) v.toggle.focus(); } return; }
       if (pop.contains(t) || v.toggle.contains(t) || t.closest('.ui-menu')) return;
       this.closePopover();
     };
@@ -168,6 +199,7 @@ export class Ribbon {
     window.removeEventListener('keydown', outside, true);
     view.el.insertBefore(view.controls, view.el.querySelector('.ribbon-group-label'));
     view.toggle.classList.remove('active');
+    view.toggle.setAttribute('aria-expanded', 'false');
     el.remove();
     this.popover = null;
   }
@@ -181,8 +213,10 @@ export class Ribbon {
     this.views = tab.groups.map((g) => this.renderGroup(g));
     this.body.replaceChildren(...this.views.map((v) => v.el));
     this.body.scrollLeft = 0;
+    this.body.setAttribute('aria-label', tab.label);
     this.update();
     this.fit();
+    this.tabRove?.refresh();
   }
 
   /** Rafraîchit l'état (actif, désactivé, valeurs) des contrôles visibles. */
@@ -196,6 +230,7 @@ export class Ribbon {
       if (!on && this.active === t.id) { this.select(this.opts.tabs[0].id); return; }
     }
     for (const u of this.updaters) u();
+    this.bodyRove?.refresh();
   }
 
   private renderGroup(g: RibbonGroup): GroupView {
@@ -204,7 +239,7 @@ export class Ribbon {
     const toggle = h('button', { class: 'rb-btn large rb-collapsed', title: g.label, 'aria-haspopup': 'true',
       onmousedown: (e: Event) => e.preventDefault(), onclick: () => this.openPopover(view) },
     icon(g.icon ?? first?.icon ?? LayoutGrid, 28), h('span', {}, `${g.label} ▾`));
-    const el = h('div', { class: 'ribbon-group' }, toggle, controls, h('div', { class: 'ribbon-group-label' }, g.label));
+    const el = h('div', { class: 'ribbon-group', role: 'group', 'aria-label': g.label }, toggle, controls, h('div', { class: 'ribbon-group-label', 'aria-hidden': 'true' }, g.label));
     const view: GroupView = { group: g, controls, toggle, el };
     return view;
   }
@@ -225,6 +260,7 @@ export class Ribbon {
         if (c.color) b.style.color = c.color;
         this.updaters.push(() => {
           b.classList.toggle('active', !!c.isActive?.());
+          if (c.isActive) b.setAttribute('aria-pressed', String(!!c.isActive()));
           b.disabled = c.isEnabled ? !c.isEnabled() : false;
         });
         return b;
@@ -254,11 +290,11 @@ export class Ribbon {
       }
       case 'gallery': {
         const items = c.items.map((it) => {
-          const b = h('button', { class: `rb-gallery-item ${it.className ?? ''}`, onmousedown: keepFocus,
+          const b = h('button', { class: `rb-gallery-item ${it.className ?? ''}`, role: 'option', onmousedown: keepFocus,
             onclick: () => c.onChange(it.value) }, it.label);
           return { it, b };
         });
-        this.updaters.push(() => { const v = c.getValue(); for (const { it, b } of items) b.classList.toggle('active', it.value === v); });
+        this.updaters.push(() => { const v = c.getValue(); for (const { it, b } of items) { b.classList.toggle('active', it.value === v); b.setAttribute('aria-selected', String(it.value === v)); } });
         return h('div', { class: 'rb-gallery', role: 'listbox', 'aria-label': c.label }, ...items.map((x) => x.b));
       }
       case 'menu': {
@@ -277,9 +313,34 @@ export function openMenu(anchor: HTMLElement, items: MenuControl["items"]): void
   document.querySelector('.ui-menu')?.remove();
   const r = anchor.getBoundingClientRect();
   const menu = h('div', { class: 'ui-menu', role: 'menu' },
-    ...items.map((it) => h('button', { role: 'menuitemradio', class: it.isActive?.() ? 'active' : '',
+    ...items.map((it) => h('button', { role: it.isActive ? 'menuitemradio' : 'menuitem', 'aria-checked': it.isActive ? String(it.isActive()) : undefined, tabindex: '-1', class: it.isActive?.() ? 'active' : '',
       onmousedown: (e: Event) => e.preventDefault(),
-      onclick: () => { menu.remove(); it.action(); } }, it.label)));
+      onclick: () => { shut(); it.action(); } }, it.label)));
+  const fromKeyboard = document.activeElement === anchor;
+  const shut = (back = fromKeyboard) => {
+    if (back && menu.contains(document.activeElement) && anchor.isConnected) anchor.focus();
+    menu.remove();
+    window.removeEventListener('keydown', onKey, true);
+    anchor.setAttribute('aria-expanded', 'false');
+  };
+  // Flèches, première lettre, Échap : comme un menu du système.
+  const onKey = (e: KeyboardEvent) => {
+    if (!menu.isConnected) { window.removeEventListener('keydown', onKey, true); return; }
+    const list = [...menu.querySelectorAll('button')], i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const go = (j: number) => { e.preventDefault(); e.stopPropagation(); list[(j + list.length) % list.length]?.focus(); };
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut(true); }
+    else if (e.key === 'ArrowDown') go(i + 1);
+    else if (e.key === 'ArrowUp') go(i < 0 ? -1 : i - 1);
+    else if (e.key === 'Home' && i >= 0) go(0);
+    else if (e.key === 'End' && i >= 0) go(list.length - 1);
+    else if (e.key === 'Tab') shut(true);
+    else if (i >= 0 && e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.metaKey) {
+      const j = [...list.slice(i + 1), ...list.slice(0, i + 1)].find((b) => b.textContent!.toLowerCase().startsWith(e.key.toLowerCase()));
+      e.preventDefault(); e.stopPropagation(); j?.focus();
+    }
+  };
+  window.addEventListener('keydown', onKey, true);
+  anchor.setAttribute('aria-expanded', 'true');
   document.body.append(menu);
   const mw = menu.offsetWidth, mh = menu.offsetHeight;
   menu.style.left = `${Math.max(4, Math.min(r.left, innerWidth - mw - 4))}px`;
@@ -287,5 +348,6 @@ export function openMenu(anchor: HTMLElement, items: MenuControl["items"]): void
   const below = innerHeight - r.bottom - 8, above = r.top - 8;
   const top = mh <= below ? r.bottom + 4 : mh <= above ? r.top - mh - 4 : Math.max(4, innerHeight - mh - 4);
   menu.style.top = `${top}px`;
-  setTimeout(() => document.addEventListener('click', () => menu.remove(), { once: true }));
+  if (fromKeyboard) (menu.querySelector<HTMLElement>('.active') ?? menu.querySelector('button'))?.focus();
+  setTimeout(() => document.addEventListener('click', () => { if (menu.isConnected) shut(false); }, { once: true }));
 }
