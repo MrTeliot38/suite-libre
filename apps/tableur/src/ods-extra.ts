@@ -5,6 +5,7 @@ import { esc, parseXml, kids, kid, all } from './xlsx';
 import { enFormulaToOdf, odfFormulaToEn } from './ods';
 import { quoteSheet } from './formula';
 import { chartData, PALETTE } from './charts';
+import type { ChartXmlLook } from './xlsx-extra';
 import type { Engine } from './calc';
 
 export const NS_CALCEXT = 'urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0';
@@ -184,8 +185,8 @@ const CLASS: Record<ChartKind, string> = { col: 'bar', bar: 'bar', line: 'line',
 const pxCm = (px: number) => `${(px * 2.54 / 96).toFixed(3)}cm`;
 
 /** Contenu de l'objet graphique (Object N/content.xml) : plages de la feuille et données en cache. */
-export function chartObjectXml(ch: Chart, s: Sheet, engine: Engine): string {
-  const data = chartData(ch, s, engine);
+export function chartObjectXml(ch: Chart, s: Sheet, engine: Engine, look?: ChartXmlLook): string {
+  const data = look?.data ?? chartData(ch, s, engine), palette = look?.palette ?? PALETTE, ink = look ? ` fo:color="${look.text}"` : '';
   const series = data?.series ?? [];
   const cats = data?.categories ?? [];
   const pie = ch.kind === 'pie' || ch.kind === 'doughnut';
@@ -194,20 +195,22 @@ export function chartObjectXml(ch: Chart, s: Sheet, engine: Engine): string {
   const legendPos = ch.legend ?? (pie || series.length > 1 ? 'bottom' : 'none');
   const addr = (ref?: string) => (ref ? odfAddress(ref, s.name) : '');
   const styles: string[] = [
-    `<style:style style:name="ch0" style:family="chart"><style:graphic-properties draw:stroke="none" draw:fill="solid" draw:fill-color="#ffffff"/></style:style>`,
+    `<style:style style:name="ch0" style:family="chart"><style:graphic-properties draw:stroke="none" ${look ? 'draw:fill="none"' : 'draw:fill="solid" draw:fill-color="#ffffff"'}/></style:style>`,
     `<style:style style:name="pa" style:family="chart"><style:chart-properties chart:vertical="${ch.kind === 'bar'}"${stacked ? ' chart:stacked="true"' : ''} chart:symbol-type="${ch.kind === 'line' || ch.kind === 'scatter' ? 'automatic' : 'none'}"${ch.kind === 'line' ? ' chart:lines="true"' : ''}${ch.kind === 'scatter' ? ' chart:lines="false"' : ''}/></style:style>`,
-    '<style:style style:name="ax" style:family="chart"><style:chart-properties chart:display-label="true"/><style:graphic-properties svg:stroke-color="#b3b3b3"/><style:text-properties fo:font-size="9pt"/></style:style>',
-    '<style:style style:name="gr" style:family="chart"><style:graphic-properties svg:stroke-color="#e0e0e0"/></style:style>',
-    '<style:style style:name="ti" style:family="chart"><style:text-properties fo:font-size="13pt"/></style:style>',
+    `<style:style style:name="ax" style:family="chart"><style:chart-properties chart:display-label="true"/><style:graphic-properties svg:stroke-color="${look?.grid ?? '#b3b3b3'}"/><style:text-properties fo:font-size="${look?.size ?? 9}pt"${ink}/></style:style>`,
+    `<style:style style:name="gr" style:family="chart"><style:graphic-properties svg:stroke-color="${look?.grid ?? '#e0e0e0'}"/></style:style>`,
+    `<style:style style:name="ti" style:family="chart"><style:text-properties fo:font-size="${look ? Math.round(look.size * 1.4) : 13}pt"${ink}/></style:style>`,
+    ...(look ? [`<style:style style:name="le" style:family="chart"><style:text-properties fo:font-size="${look.size}pt"${ink}/></style:style>`] : []),
   ];
   const label = labels ? ` chart:data-label-number="${pie ? 'percentage' : 'value'}"` : '';
   series.forEach((sr, i) => {
     styles.push(`<style:style style:name="s${i}" style:family="chart"><style:chart-properties${label}${ch.kind === 'scatter' ? ' chart:symbol-type="automatic"' : ''}/>` +
       `<style:graphic-properties draw:fill="solid" draw:fill-color="${sr.color}" svg:stroke-color="${ch.kind === 'line' || ch.kind === 'scatter' ? sr.color : pie ? '#ffffff' : sr.color}"${ch.kind === 'line' ? ' svg:stroke-width="0.07cm"' : ''}${ch.kind === 'scatter' ? ' draw:stroke="none"' : ''}/></style:style>`);
   });
-  if (pie) cats.forEach((_, k) => styles.push(`<style:style style:name="p${k}" style:family="chart"><style:graphic-properties draw:fill="solid" draw:fill-color="${PALETTE[k % PALETTE.length]}" svg:stroke-color="#ffffff"/></style:style>`));
+  if (pie) cats.forEach((_, k) => styles.push(`<style:style style:name="p${k}" style:family="chart"><style:graphic-properties draw:fill="solid" draw:fill-color="${palette[k % palette.length]}" svg:stroke-color="#ffffff"/></style:style>`));
   const catAddr = addr(data?.catRef);
-  const axes = pie ? '' :
+  // Secteurs et anneau : les catégories passent aussi par un axe (sinon PowerPoint ignore le graphique).
+  const axes = pie ? `<chart:axis chart:dimension="x">${catAddr ? `<chart:categories table:cell-range-address="${esc(catAddr)}"/>` : ''}</chart:axis><chart:axis chart:dimension="y"/>` :
     `<chart:axis chart:dimension="x" chart:name="primary-x" chart:style-name="ax">${catAddr && ch.kind !== 'scatter' ? `<chart:categories table:cell-range-address="${esc(catAddr)}"/>` : ''}</chart:axis>` +
     '<chart:axis chart:dimension="y" chart:name="primary-y" chart:style-name="ax"><chart:grid chart:class="major" chart:style-name="gr"/></chart:axis>';
   const sers = series.map((sr, i) => `<chart:series chart:style-name="s${i}" chart:values-cell-range-address="${esc(addr(sr.ref))}"${sr.nameRef ? ` chart:label-cell-address="${esc(addr(sr.nameRef))}"` : ''} chart:class="chart:${CLASS[ch.kind]}">` +
@@ -227,7 +230,7 @@ export function chartObjectXml(ch: Chart, s: Sheet, engine: Engine): string {
     `<office:automatic-styles>${styles.join('')}</office:automatic-styles><office:body><office:chart>` +
     `<chart:chart svg:width="${pxCm(ch.w)}" svg:height="${pxCm(ch.h)}" chart:class="chart:${CLASS[ch.kind]}" chart:style-name="ch0">` +
     (ch.title ? `<chart:title chart:style-name="ti"><text:p>${esc(ch.title)}</text:p></chart:title>` : '') +
-    (legendPos === 'none' ? '' : `<chart:legend chart:legend-position="${legendPos === 'right' ? 'end' : legendPos}" style:legend-expansion="balanced"/>`) +
+    (legendPos === 'none' ? '' : `<chart:legend chart:legend-position="${legendPos === 'right' ? 'end' : legendPos}" style:legend-expansion="balanced"${look ? ' chart:style-name="le"' : ''}/>`) +
     `<chart:plot-area chart:style-name="pa" table:cell-range-address="${esc(range)}" chart:data-source-has-labels="both" chart:table-number-list="0">` +
     axes + sers + '</chart:plot-area>' + local + '</chart:chart></office:chart></office:body></office:document-content>';
 }

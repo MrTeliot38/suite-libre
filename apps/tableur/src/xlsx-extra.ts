@@ -8,7 +8,7 @@ import {
 import { esc, kids, kid, all, attr, readColor, argb, toFileFormula, fromFileFormula, parseXml } from './xlsx';
 import { applyFilter } from './doc';
 import { quoteSheet } from './formula';
-import { chartData, PALETTE } from './charts';
+import { chartData, PALETTE, type ChartData } from './charts';
 import { Engine } from './calc';
 import type { Workbook } from './model';
 
@@ -152,13 +152,17 @@ function anchorOf(s: Sheet, x: number, y: number): { col: number; colOff: number
 
 const C_NS = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
 
-function richTitle(t: string, size = 1400): string {
-  return `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0"/></a:pPr><a:r><a:rPr lang="fr-FR" sz="${size}" b="0"/><a:t>${esc(t)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`;
+function richTitle(t: string, look?: { sz: number; ink: string }): string {
+  const size = look?.sz ?? 1400, fill = look ? `<a:solidFill><a:srgbClr val="${look.ink}"/></a:solidFill>` : '';
+  return `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0">${fill}</a:defRPr></a:pPr><a:r><a:rPr lang="fr-FR" sz="${size}" b="0">${fill}</a:rPr><a:t>${esc(t)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`;
 }
 
+/** Réglages propres aux présentations : couleurs du thème, taille du texte en points, classeur joint. */
+export interface ChartXmlLook { data: ChartData; palette: string[]; text: string; grid: string; size: number; font: string; tail?: string }
 /** XML d'un graphique (DrawingML), avec les valeurs en cache pour les lecteurs qui ne recalculent pas. */
-export function chartXml(ch: Chart, sheet: Sheet, engine: Engine): string {
-  const data = chartData(ch, sheet, engine);
+export function chartXml(ch: Chart, sheet: Sheet, engine: Engine, look?: ChartXmlLook): string {
+  const data = look?.data ?? chartData(ch, sheet, engine), palette = look?.palette ?? PALETTE;
+  const ink = (look?.text ?? '#595959').slice(1), gridInk = (look?.grid ?? '#D9D9D9').slice(1), sz = Math.round((look?.size ?? 9) * 100);
   const series = data?.series ?? [];
   const cats = data?.categories ?? [];
   const strCache = (vals: string[]) => `<c:strCache><c:ptCount val="${vals.length}"/>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${esc(v)}</c:v></c:pt>`).join('')}</c:strCache>`;
@@ -175,7 +179,7 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine): string {
     let sp = `<c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr>`;
     if (ch.kind === 'line') sp = `<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr></c:marker>`;
     if (ch.kind === 'scatter') sp = `<c:spPr><a:ln w="25400"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="6"/><c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr></c:marker>`;
-    if (pie) sp = cats.map((_, k) => `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/><c:spPr><a:solidFill><a:srgbClr val="${PALETTE[k % PALETTE.length].slice(1)}"/></a:solidFill><a:ln w="19050"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></c:spPr></c:dPt>`).join('');
+    if (pie) sp = cats.map((_, k) => `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/><c:spPr><a:solidFill><a:srgbClr val="${palette[k % palette.length].slice(1)}"/></a:solidFill><a:ln w="19050"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></c:spPr></c:dPt>`).join('');
     const val = `<c:numRef><c:f>${esc(s.ref ?? '')}</c:f>${numCache(s.values)}</c:numRef>`;
     if (ch.kind === 'scatter') {
       const xs = data?.xs ? `<c:xVal><c:numRef><c:f>${esc(data.catRef ?? '')}</c:f>${numCache(data.xs)}</c:numRef></c:xVal>` : '';
@@ -195,9 +199,9 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine): string {
     case 'doughnut': plot = `<c:doughnutChart><c:varyColors val="1"/>${sers}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>`; break;
     case 'scatter': plot = `<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>${sers}${axIds}</c:scatterChart>`; break;
   }
-  const grid = '<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>';
-  const axLine = '<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="BFBFBF"/></a:solidFill></a:ln></c:spPr>';
-  const txPr = '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="900"><a:solidFill><a:srgbClr val="595959"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>';
+  const grid = `<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="${gridInk}"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>`;
+  const axLine = `<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="${look ? gridInk : 'BFBFBF'}"/></a:solidFill></a:ln></c:spPr>`;
+  const txPr = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${sz}"><a:solidFill><a:srgbClr val="${ink}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>`;
   const fmt = data?.fmt ? `<c:numFmt formatCode="${esc(data.fmt)}" sourceLinked="1"/>` : '<c:numFmt formatCode="General" sourceLinked="1"/>';
   const horizontal = ch.kind === 'bar';
   const axes = pie ? '' : ch.kind === 'scatter'
@@ -208,10 +212,10 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine): string {
   const legendPos = ch.legend ?? (pie || series.length > 1 ? 'bottom' : 'none');
   const legend = legendPos === 'none' ? '' : `<c:legend><c:legendPos val="${legendPos === 'right' ? 'r' : legendPos === 'top' ? 't' : 'b'}"/><c:overlay val="0"/>${txPr}</c:legend>`;
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
-    `<c:chartSpace ${C_NS}><c:roundedCorners val="0"/><c:chart>${ch.title ? richTitle(ch.title) + '<c:autoTitleDeleted val="0"/>' : '<c:autoTitleDeleted val="1"/>'}` +
+    `<c:chartSpace ${C_NS}><c:roundedCorners val="0"/><c:chart>${ch.title ? richTitle(ch.title, look && { sz: Math.round(sz * 1.4), ink }) + '<c:autoTitleDeleted val="0"/>' : '<c:autoTitleDeleted val="1"/>'}` +
     `<c:plotArea><c:layout/>${plot}${axes}</c:plotArea>${legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>` +
-    '<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr>' +
-    '<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr><a:latin typeface="Calibri"/></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr></c:chartSpace>';
+    (look ? '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>' : '<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr>') +
+    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr${look ? ` sz="${sz}"` : ''}>${look ? `<a:solidFill><a:srgbClr val="${ink}"/></a:solidFill>` : ''}<a:latin typeface="${esc(look?.font ?? 'Calibri')}"/></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>${look?.tail ?? ''}</c:chartSpace>`;
 }
 
 /** Dessin (ancrage des graphiques) d'une feuille ; firstChart = numéro du premier graphique. */

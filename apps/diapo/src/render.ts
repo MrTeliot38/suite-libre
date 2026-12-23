@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: MPL-2.0
 import { displayPicture, h, pictureStyle } from '@suite/ui';
 import { PROMPTS, bgCss, fontStack, slideBg, themeOf, type Theme } from './design';
-import { SIZES, emptyHtml, type El, type Line, type MediaEl, type PicEl, type Presentation, type ShapeEl, type Slide, type TableEl, type TextEl } from './model';
+import { chartSummary, chartSvg } from './chart';
+import { SIZES, emptyHtml, type ChartEl, type El, type Line, type MediaEl, type PicEl, type Presentation, type ShapeEl, type Slide, type TableEl, type TextEl } from './model';
 import { isLine, shapePath, textInset } from './shapes';
 
 export interface RenderOpts {
@@ -77,6 +78,7 @@ export function renderEl(e: El, slide: Slide, t: Theme, opts: RenderOpts = {}): 
     case 'image': return renderPic(e);
     case 'table': return renderTable(e, t);
     case 'media': return renderMedia(e);
+    case 'chart': return renderChartEl(e, t);
   }
 }
 
@@ -174,6 +176,14 @@ function renderMedia(e: MediaEl): HTMLElement {
     s.append(svg('circle', { cx: 24, cy: 24, r: 23, fill: '#000', 'fill-opacity': 0.55 }), svg('path', { d: 'M19 14L35 24L19 34Z', fill: '#fff' }));
     el.append(s);
   }
+  return el;
+}
+
+function renderChartEl(e: ChartEl, t: Theme): HTMLElement {
+  const el = box(e);
+  el.setAttribute('role', 'img');
+  el.setAttribute('aria-label', e.alt ?? chartSummary(e));
+  el.innerHTML = chartSvg(e, t);
   return el;
 }
 

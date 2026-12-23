@@ -3,6 +3,7 @@
 // comme dans PowerPoint : 1280 × 720 pour le format 16:9, 960 × 720 pour le 4:3.
 // SPDX-License-Identifier: MPL-2.0
 import type { PicFx } from '@suite/ui';
+import type { ChartKind } from '../../tableur/src/model';
 
 export type SlideSize = '16:9' | '4:3';
 export const SIZES: Record<SlideSize, { w: number; h: number }> = { '16:9': { w: 1280, h: 720 }, '4:3': { w: 960, h: 720 } };
@@ -111,7 +112,27 @@ export interface MediaEl extends Base {
   alt?: string;
 }
 
-export type El = TextEl | ShapeEl | PicEl | TableEl | MediaEl;
+/** Graphique : les données sont dans la diapositive (et dans un classeur joint à l'enregistrement). */
+export interface ChartEl extends Base {
+  type: 'chart';
+  kind: ChartKind;
+  /** Catégories (abscisses pour un nuage de points). */
+  cats: string[];
+  series: { name: string; values: (number | null)[]; color?: string }[];
+  title?: string;
+  legend?: 'right' | 'bottom' | 'top' | 'none';
+  labels?: boolean;
+  stacked?: boolean;
+  /** Format des nombres, à la façon d'Excel. */
+  fmt?: string;
+  /** Taille du texte, en points. */
+  size?: number;
+  /** Couleur du texte (celle du thème par défaut). */
+  color?: string;
+  alt?: string;
+}
+
+export type El = TextEl | ShapeEl | PicEl | TableEl | MediaEl | ChartEl;
 
 export type Background =
   | { type: 'color'; color: string }

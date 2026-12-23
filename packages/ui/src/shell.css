@@ -320,3 +320,5 @@ button:focus-visible, select:focus-visible, a:focus-visible, input[type=checkbox
 @media (forced-colors: active) {
   .rb-btn.active, .rb-gallery-item.active, .doc-tab.active, .bs-item.active, .ribbon-tab[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+.dlg-hint { margin: 0 0 10px; color: var(--text-muted); font-size: 13px; }

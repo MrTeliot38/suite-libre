@@ -2,13 +2,13 @@
 // Un masque par thème (et un second pour la diapositive de titre), les dispositions, les notes, les transitions,
 // les animations d'entrée et le pied de page.
 // SPDX-License-Identifier: MPL-2.0
+import { chartOdf, chartPalette, chartPng, chartSummary, readChartOdf } from './chart';
 import JSZip from 'jszip';
 import { bakePicture, hasFx, type PicFx } from '@suite/ui';
 import { LAYOUTS, THEMES, layoutFrames, themeOf, type Theme } from './design';
 import {
   SIZES, emptyHtml, uid, type Anim, type Background, type CustomTheme, type El, type LayoutKey, type Line, type MediaEl, type PicEl, type Placeholder,
-  type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition,
-} from './model';
+  type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition, type ChartEl } from './model';
 import { htmlToParas, parasToHtml, type Para, type Run } from './richtext';
 import { isLine, shapePath } from './shapes';
 import { bytesToDataUrl, dataUrlBytes, mimeOf } from './media';
@@ -211,7 +211,7 @@ function placeAttrs(e: { x: number; y: number; w: number; h: number; rot?: numbe
   return `${size} draw:transform="rotate (${(-t).toFixed(6)}) translate (${cm(tx)} ${cm(ty)})"`;
 }
 
-interface WCtx { st: Styles; zip: JSZip; files: string[]; n: { img: number; orig: number; id: number }; ids: Map<string, string>; av: Map<string, string> }
+interface WCtx { st: Styles; zip: JSZip; files: string[]; n: { img: number; orig: number; id: number; obj: number }; ids: Map<string, string>; av: Map<string, string> }
 
 function bgFill(b: Background, c: WCtx, gradients: string[]): string {
   if (b.type === 'color') return `draw:fill="solid" draw:fill-color="${b.color}"`;
@@ -315,6 +315,17 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
       + `<draw:image xlink:href="${pic}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`
       + `<svg:title>${x(AV_MARK + JSON.stringify({ kind, auto, loop, across, hideIcon, volume, from, to, dur }))}</svg:title>${e.alt ? `<svg:desc>${x(e.alt)}</svg:desc>` : ''}</draw:frame>`;
   }
+  if (e.type === 'chart') {
+    const k = ++c.n.obj, dir = `Object ${k}`, png = await chartPng(e, t);
+    c.zip.file(`${dir}/content.xml`, await chartOdf(e, t));
+    // PowerPoint n'accepte l'objet que s'il a aussi sa partie « styles ».
+    c.zip.file(`${dir}/styles.xml`, `${HEAD}<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" office:version="1.3"><office:styles/></office:document-styles>`);
+    c.files.push(`${dir}/`, `${dir}/content.xml`, `${dir}/styles.xml`);
+    if (png) { c.zip.file(`ObjectReplacements/${dir}`, png); c.files.push(`ObjectReplacements/${dir}`); }
+    const gs = c.st.add('graphic', 'gr', '<style:graphic-properties draw:fill="none" draw:stroke="none"/>');
+    return `<draw:frame ${ids}${name} draw:style-name="${gs}" ${placeAttrs({ ...e, rot: undefined })}><draw:object xlink:href="./${dir}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`
+      + `${png ? `<draw:image xlink:href="./ObjectReplacements/${dir}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>` : ''}<svg:desc>${x(e.alt ?? chartSummary(e))}</svg:desc></draw:frame>`;
+  }
   // Tableau.
   const tb = e as TableEl;
   const total = tb.cols.reduce((a, b) => a + b, 0) || 1;
@@ -397,7 +408,7 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
   const ms = new Styles();
   const files: string[] = [];
   const named: string[] = [];
-  const c: WCtx = { st, zip, files, n: { img: 1, orig: 1, id: 1 }, ids: new Map(), av: new Map() };
+  const c: WCtx = { st, zip, files, n: { img: 1, orig: 1, id: 1, obj: 0 }, ids: new Map(), av: new Map() };
   const mc: WCtx = { st: ms, zip, files, n: c.n, ids: new Map(), av: c.av };
   const key = t.key === 'custom' ? 'fichier' : t.key;
 
@@ -470,7 +481,7 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
   zip.file('META-INF/manifest.xml', `${HEAD}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">`
     + '<manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="application/vnd.oasis.opendocument.presentation"/>'
     + ['content.xml', 'styles.xml', 'meta.xml'].map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="text/xml"/>`).join('')
-    + files.map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="${f.startsWith('Media/') ? avMime(f) : mimeOf(f)}"/>`).join('') + '</manifest:manifest>');
+    + files.map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="${/^Object \d+\/$/.test(f) ? 'application/vnd.oasis.opendocument.chart' : f.endsWith('.xml') ? 'text/xml' : f.startsWith('ObjectReplacements/') ? 'image/png' : f.startsWith('Media/') ? avMime(f) : mimeOf(f)}"/>`).join('') + '</manifest:manifest>');
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.oasis.opendocument.presentation', compression: 'DEFLATE' });
 }
 
@@ -786,6 +797,19 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
           }
           warnings.add('certaines vidéos ou sons sont liés à un fichier extérieur');
         }
+        if (obj && ch1(e, 'object') && !inherited) {
+          const dir = (at(obj, 'xlink', 'href') ?? '').replace(/^\.\//, '').replace(/\/$/, ''), xml = dir ? await zip.file(`${dir}/content.xml`)?.async('string') : undefined;
+          const read = xml ? await readChartOdf(xml).catch(() => null) : null;
+          if (read) {
+            const { mixed: _m, ...cc } = read, ce: ChartEl = { id, type: 'chart', ...cc, x: b.x, y: b.y, w: b.w, h: b.h, name }, alt = ch1(e, 'desc')?.textContent || undefined;
+            if (ce.color && ce.color === ct.text.toUpperCase()) delete ce.color;
+            if (alt && alt !== chartSummary(ce)) ce.alt = alt;
+              // Couleurs du thème : elles suivent un changement de thème.
+              chartPalette(ct).forEach((c, k) => { if (ce.series[k]?.color?.toUpperCase() === c.toUpperCase()) delete ce.series[k].color; });
+            out.push(ce);
+            continue;
+          }
+        }
         if (img && !tbl) {
           const href = at(img, 'xlink', 'href');
           let src = href ? await mediaUrl(href) : null;
@@ -821,7 +845,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
             header: at(tbl, 'table', 'use-first-row-styles') === 'true' || !!tbl.querySelector('table-header-rows'), banded: at(tbl, 'table', 'use-banding-rows-styles') === 'true', size: fs ? parseFloat(fs) : 18, name });
           continue;
         }
-        if (obj) { warnings.add('les graphiques et objets incorporés ne sont pas pris en charge'); continue; }
+        if (obj) { warnings.add('certains objets incorporés ne sont pas pris en charge'); continue; }
         if (!tb) continue;
         const ph: Placeholder | undefined = cls === 'title' ? (pageLayoutTitle ? 'ctrTitle' : 'title') : cls === 'subtitle' ? 'subTitle'
           : cls === 'outline' ? (out.some((o) => o.type === 'text' && o.ph === 'body') ? 'body2' : 'body') : undefined;

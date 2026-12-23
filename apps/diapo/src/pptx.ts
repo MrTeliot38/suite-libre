@@ -8,10 +8,10 @@ import { bakePicture, drawingMlFx, hasFx, type PicFx } from '@suite/ui';
 import { LAYOUTS, THEMES, layoutFrames, themeOf, type Theme } from './design';
 import {
   SIZES, emptyHtml, uid, type Anim, type Background, type CustomTheme, type El, type LayoutKey, type Line, type MediaEl, type PicEl, type Placeholder,
-  type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition,
-} from './model';
+  type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition, type ChartEl } from './model';
 import { htmlToParas, parasToHtml, type Para, type Run } from './richtext';
 import { isLine } from './shapes';
+import { chartPalette, chartPptx, chartSummary, readChartPart } from './chart';
 import { bytesToDataUrl, dataUrlBytes, mimeOf } from './media';
 import { mix } from './render';
 import { audioIcon, avExt, avMime, getAv, probeAv, putAv } from './av';
@@ -424,8 +424,22 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
   over.push(`<Override PartName="/ppt/notesMasters/notesMaster1.xml" ContentType="${ct}.notesMaster+xml"/>`);
 
   // ----- Diapositives -----
+  let chartNo = 0;
   for (let i = 0; i < n; i++) {
     const s = pres.slides[i];
+    /** Graphique : sa partie, son classeur joint, et le cadre qui le montre. */
+    const chartFrame = async (e: ChartEl): Promise<string> => {
+      const k = ++chartNo, { xml, xlsx } = await chartPptx(e, t);
+      zip.file(`ppt/charts/chart${k}.xml`, xml);
+      zip.file(`ppt/charts/_rels/chart${k}.xml.rels`, rels([{ id: 'rId1', type: 'package', target: `../embeddings/Classeur${k}.xlsx` }]));
+      zip.file(`ppt/embeddings/Classeur${k}.xlsx`, xlsx, { compression: 'STORE' });
+      over.push(`<Override PartName="/ppt/charts/chart${k}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+      const rid = `rId${ctx.rels.length + 1}`, id = ctx.id++;
+      ctx.rels.push({ id: rid, type: 'chart', target: `../charts/chart${k}.xml` });
+      ctx.spids.set(e.id, id);
+      return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${x(e.name ?? `Graphique ${id}`)}" descr="${x(e.alt ?? chartSummary(e))}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>`
+        + `${xfrm({ ...e, rot: undefined }, undefined, undefined, 'p:xfrm')}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="${rid}"/></a:graphicData></a:graphic></p:graphicFrame>`;
+    };
     const li = Math.max(0, LAYOUTS.findIndex((l) => l.key === s.layout));
     const ctx: Ctx = { media, rels: [{ id: 'rId1', type: 'slideLayout', target: `../slideLayouts/slideLayout${li + 1}.xml` }], av, id: 2, mediaNo, origNo, spids: new Map() };
     const parts: string[] = [];
@@ -435,6 +449,7 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
       else if (e.type === 'image') parts.push(await picXml(e, ctx));
       else if (e.type === 'table') parts.push(tableXml(e, t, ctx));
       else if (e.type === 'media') parts.push(mediaXml(e, ctx));
+      else if (e.type === 'chart') parts.push(await chartFrame(e));
     }
     const bg = s.bg ? await bgRef(s.bg, ctx) : '';
     ctx.rels.push({ id: `rId${ctx.rels.length + 200}`, type: 'notesSlide', target: `../notesSlides/notesSlide${i + 1}.xml` });
@@ -477,7 +492,7 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
     { id: 'rId2', type: 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', target: 'docProps/core.xml' },
     { id: 'rId3', type: 'extended-properties', target: 'docProps/app.xml' }]));
   zip.file('[Content_Types].xml', `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
-    + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
+    + '<Default Extension="xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
     + '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="bmp" ContentType="image/bmp"/><Default Extension="webp" ContentType="image/webp"/>'
     + [...new Set([...av.entries()].map(([id, f]) => `<Default Extension="${f.split('.').pop()}" ContentType="${getAv(id)!.mime}"/>`))].join('')
     + `<Override PartName="/ppt/presentation.xml" ContentType="${ct}.presentation.main+xml"/>${over.join('')}`
@@ -1014,9 +1029,28 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
         if (name === 'graphicFrame') {
           const tbl = desc(el, 'tbl');
           const xf = kid(el, 'xfrm');
+          const cref = desc(el, 'graphicData') && [...desc(el, 'graphicData')!.children].find((c) => c.localName === 'chart');
+          if (cref && xf) {
+            const target = owner.rels.get(cref.getAttribute('r:id') ?? cref.getAttributeNS(REL, 'id') ?? '')?.target;
+            const cp = target ? await part(target) : null;
+            const read = cp && readChartPart(cp.doc, (h) => colorOf(h, th, cm));
+            if (read) {
+              const { mixed, ...c } = read, b = boxOf(xf, tf), id = uid();
+              if (mixed) warnings.add('les graphiques combinés sont affichés avec un seul type');
+              ids.set(spid, id);
+              const alt = desc(el, 'cNvPr')?.getAttribute('descr') || undefined;
+              const ce: ChartEl = { id, type: 'chart', ...c, x: b.x, y: b.y, w: b.w, h: b.h, name: elName };
+              if (ce.color && ce.color.toUpperCase() === ct.text.toUpperCase()) delete ce.color;
+              if (alt && alt !== chartSummary(ce)) ce.alt = alt;
+              // Couleurs du thème : elles suivent un changement de thème.
+              chartPalette(ct).forEach((c, k) => { if (ce.series[k]?.color?.toUpperCase() === c.toUpperCase()) delete ce.series[k].color; });
+              out.push(ce);
+              continue;
+            }
+          }
           if (!tbl || !xf) {
             const uri = desc(el, 'graphicData')?.getAttribute('uri') ?? '';
-            warnings.add(uri.includes('chart') ? 'les graphiques ne sont pas encore pris en charge' : uri.includes('diagram') ? 'les graphiques SmartArt ne sont pas pris en charge' : 'certains objets ne sont pas pris en charge');
+            warnings.add(uri.includes('chart') ? 'certains types de graphiques ne sont pas pris en charge' : uri.includes('diagram') ? 'les graphiques SmartArt ne sont pas pris en charge' : 'certains objets ne sont pas pris en charge');
             continue;
           }
           const b = boxOf(xf, tf);

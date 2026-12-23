@@ -12,6 +12,8 @@ import { createTextEditor } from './text';
 export interface EditorHooks {
   /** Menu contextuel (clic droit, appui long). */
   contextMenu(x: number, y: number): void;
+  /** Double-clic sur un tableau, un graphique ou un média. */
+  open(e: El): void;
   /** Sélection ou texte modifié : mise à jour du ruban. */
   changed(): void;
   /** Texte saisi : miniature à rafraîchir. */
@@ -143,6 +145,7 @@ export class SlideEditor {
   // ---------- Texte ----------
   startEdit(id: string, at?: { clientX: number; clientY: number } | 'end' | 'all'): void {
     const e = this.deck.el(id);
+    if (e && at && typeof at === 'object' && (e.type === 'table' || e.type === 'chart' || e.type === 'media')) { this.hooks.open(e); return; }
     if (!e || (e.type !== 'text' && e.type !== 'shape') || (e.type === 'shape' && isLine(e.shape))) return;
     if (this.editingId === id) return;
     this.stopEdit();

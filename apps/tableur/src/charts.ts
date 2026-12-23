@@ -13,6 +13,17 @@ export const CHART_KINDS: { kind: ChartKind; label: string }[] = [
 export interface Series { name: string; values: (number | null)[]; color: string; ref?: string; nameRef?: string }
 export interface ChartData { categories: string[]; xs?: (number | null)[]; series: Series[]; fmt?: string; catRef?: string }
 
+/** Apparence : le Tableur dessine sur fond blanc, Diapo reprend les couleurs et les polices du thème. */
+export interface ChartLook {
+  /** Fond ; null = transparent. */
+  bg: string | null;
+  /** Titre et étiquettes de données. */ strong: string;
+  /** Légende et axes. */ text: string;
+  grid: string; axis: string;
+  palette: string[]; font: string;
+}
+export const SHEET_LOOK: ChartLook = { bg: '#fff', strong: '#404040', text: '#595959', grid: '#d9d9d9', axis: '#bfbfbf', palette: PALETTE, font: "Carlito, Calibri, 'Segoe UI', sans-serif" };
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** Lit les données d'un graphique : séries en colonnes (ou en lignes), titres et catégories détectés comme dans Excel. */
@@ -79,20 +90,20 @@ function niceTicks(min: number, max: number, target = 5): number[] {
 }
 
 /** Dessine le graphique en SVG (taille w × h). */
-export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.h): string {
-  const font = 'font-family="Carlito, Calibri, \'Segoe UI\', sans-serif"';
-  const parts: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" ${font}>`, `<rect width="${w}" height="${h}" fill="#fff"/>`];
+export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.h, look: ChartLook = SHEET_LOOK): string {
+  const font = `font-family="${look.font.replace(/"/g, "'")}"`;
+  const parts: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" ${font}>`, ...(look.bg ? [`<rect width="${w}" height="${h}" fill="${look.bg}"/>`] : [])];
   if (!data || !data.series.length) {
-    parts.push(`<text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="13" fill="#666">Aucune donnée numérique à représenter</text></svg>`);
+    parts.push(`<text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="13" fill="${look.text}">Aucune donnée numérique à représenter</text></svg>`);
     return parts.join('');
   }
   const fmtNum = (v: number) => formatValue(v, data.fmt && !/[dmyhs]/i.test(data.fmt.replace(/"[^"]*"/g, '')) ? data.fmt : undefined).text;
   let top = 10;
-  if (ch.title) { parts.push(`<text x="${w / 2}" y="26" text-anchor="middle" font-size="16" fill="#404040">${esc(ch.title)}</text>`); top = 40; }
+  if (ch.title) { parts.push(`<text x="${w / 2}" y="26" text-anchor="middle" font-size="16" fill="${look.strong}">${esc(ch.title)}</text>`); top = 40; }
   const pie = ch.kind === 'pie' || ch.kind === 'doughnut';
   // Légende.
   const legend = ch.legend ?? (pie || data.series.length > 1 ? 'bottom' : 'none');
-  const entries = pie ? data.categories.map((c, i) => ({ name: c, color: PALETTE[i % PALETTE.length] })) : data.series.map((s) => ({ name: s.name, color: s.color }));
+  const entries = pie ? data.categories.map((c, i) => ({ name: c, color: look.palette[i % look.palette.length] })) : data.series.map((s) => ({ name: s.name, color: s.color }));
   let left = 10, right = w - 10, bottom = h - 10;
   if (legend !== 'none' && entries.length) {
     if (legend === 'right') {
@@ -100,7 +111,7 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
       entries.forEach((e, i) => {
         const y = top + 10 + i * 18;
         if (y > h - 10) return;
-        parts.push(`<rect x="${w - lw}" y="${y - 9}" width="10" height="10" fill="${e.color}"/><text x="${w - lw + 15}" y="${y}" font-size="11" fill="#595959">${esc(e.name)}</text>`);
+        parts.push(`<rect x="${w - lw}" y="${y - 9}" width="10" height="10" fill="${e.color}"/><text x="${w - lw + 15}" y="${y}" font-size="11" fill="${look.text}">${esc(e.name)}</text>`);
       });
       right = w - lw - 10;
     } else {
@@ -111,13 +122,13 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
       let x = Math.max(10, (w - total) / 2);
       entries.forEach((e, i) => {
         if (x + widths[i] > w) return;
-        parts.push(`<rect x="${x}" y="${y - 9}" width="10" height="10" fill="${e.color}"/><text x="${x + 15}" y="${y}" font-size="11" fill="#595959">${esc(e.name)}</text>`);
+        parts.push(`<rect x="${x}" y="${y - 9}" width="10" height="10" fill="${e.color}"/><text x="${x + 15}" y="${y}" font-size="11" fill="${look.text}">${esc(e.name)}</text>`);
         x += widths[i];
       });
       if (legend === 'top') top += 22; else bottom = h - 30;
     }
   }
-  if (pie) return drawPie(ch, data, parts, left, top, right, bottom, fmtNum);
+  if (pie) return drawPie(ch, data, parts, left, top, right, bottom, fmtNum, look);
 
   const horizontal = ch.kind === 'bar';
   const stacked = !!ch.stacked && ch.kind !== 'scatter' && ch.kind !== 'line';
@@ -146,8 +157,8 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
   // Quadrillage et graduations.
   for (const t of ticks) {
     const p = vpos(t);
-    if (horizontal) parts.push(`<line x1="${p}" y1="${py0}" x2="${p}" y2="${py1}" stroke="#d9d9d9"/><text x="${p}" y="${py1 + 14}" text-anchor="middle" font-size="10" fill="#595959">${esc(fmtNum(t))}</text>`);
-    else parts.push(`<line x1="${px0}" y1="${p}" x2="${px1}" y2="${p}" stroke="#d9d9d9"/><text x="${px0 - 6}" y="${p + 3.5}" text-anchor="end" font-size="10" fill="#595959">${esc(fmtNum(t))}</text>`);
+    if (horizontal) parts.push(`<line x1="${p}" y1="${py0}" x2="${p}" y2="${py1}" stroke="${look.grid}"/><text x="${p}" y="${py1 + 14}" text-anchor="middle" font-size="10" fill="${look.text}">${esc(fmtNum(t))}</text>`);
+    else parts.push(`<line x1="${px0}" y1="${p}" x2="${px1}" y2="${p}" stroke="${look.grid}"/><text x="${px0 - 6}" y="${p + 3.5}" text-anchor="end" font-size="10" fill="${look.text}">${esc(fmtNum(t))}</text>`);
   }
   const zero = vpos(Math.max(t0, Math.min(t1, 0)));
   if (ch.kind === 'scatter') {
@@ -155,9 +166,9 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
     const xv = xs.filter((x): x is number => x !== null);
     const xt = niceTicks(Math.min(...xv), Math.max(...xv));
     const xp = (x: number) => px0 + ((x - xt[0]) / (xt[xt.length - 1] - xt[0])) * pw;
-    for (const t of xt) parts.push(`<line x1="${xp(t)}" y1="${py0}" x2="${xp(t)}" y2="${py1}" stroke="#eee"/><text x="${xp(t)}" y="${py1 + 14}" text-anchor="middle" font-size="10" fill="#595959">${esc(formatValue(t).text)}</text>`);
+    for (const t of xt) parts.push(`<line x1="${xp(t)}" y1="${py0}" x2="${xp(t)}" y2="${py1}" stroke="${look.grid}"/><text x="${xp(t)}" y="${py1 + 14}" text-anchor="middle" font-size="10" fill="${look.text}">${esc(formatValue(t).text)}</text>`);
     for (const s of data.series) s.values.forEach((v, i) => { const x = xs[i]; if (v !== null && x !== null) parts.push(`<circle cx="${xp(x)}" cy="${vpos(v)}" r="4" fill="${s.color}"/>`); });
-    parts.push(`<line x1="${px0}" y1="${py1}" x2="${px1}" y2="${py1}" stroke="#bfbfbf"/>`);
+    parts.push(`<line x1="${px0}" y1="${py1}" x2="${px1}" y2="${py1}" stroke="${look.axis}"/>`);
     parts.push('</svg>');
     return parts.join('');
   }
@@ -168,8 +179,8 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
     if (i % every) return;
     const mid = (horizontal ? py0 : px0) + band * (i + 0.5);
     const label = c.length > 28 ? c.slice(0, 27) + '…' : c;
-    if (horizontal) parts.push(`<text x="${px0 - 6}" y="${mid + 3.5}" text-anchor="end" font-size="10" fill="#595959">${esc(label)}</text>`);
-    else parts.push(`<text x="${mid}" y="${py1 + 14}" text-anchor="middle" font-size="10" fill="#595959">${esc(label)}</text>`);
+    if (horizontal) parts.push(`<text x="${px0 - 6}" y="${mid + 3.5}" text-anchor="end" font-size="10" fill="${look.text}">${esc(label)}</text>`);
+    else parts.push(`<text x="${mid}" y="${py1 + 14}" text-anchor="middle" font-size="10" fill="${look.text}">${esc(label)}</text>`);
   });
   const S = data.series.length;
   if (ch.kind === 'col' || ch.kind === 'bar') {
@@ -186,12 +197,13 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
         : `x="${off}" y="${Math.min(a, b)}" width="${bw - 1}" height="${Math.abs(b - a)}"`;
       parts.push(`<rect ${rect} fill="${s.color}"><title>${esc(`${s.name} — ${data.categories[i]} : ${fmtNum(v)}`)}</title></rect>`);
       if (ch.labels) parts.push(horizontal
-        ? `<text x="${Math.max(a, b) + 3}" y="${off + bw / 2 + 3.5}" font-size="10" fill="#404040">${esc(fmtNum(v))}</text>`
-        : `<text x="${off + bw / 2}" y="${Math.min(a, b) - 3}" text-anchor="middle" font-size="10" fill="#404040">${esc(fmtNum(v))}</text>`);
+        ? `<text x="${Math.max(a, b) + 3}" y="${off + bw / 2 + 3.5}" font-size="10" fill="${look.strong}">${esc(fmtNum(v))}</text>`
+        : `<text x="${off + bw / 2}" y="${Math.min(a, b) - 3}" text-anchor="middle" font-size="10" fill="${look.strong}">${esc(fmtNum(v))}</text>`);
     }));
   } else {
     const acc = new Array(n).fill(0);
     const xAt = (i: number) => px0 + band * (i + 0.5);
+    const areas: string[] = [], tags: string[] = [];
     data.series.forEach((s) => {
       const pts = s.values.map((v, i) => {
         if (v === null) return null;
@@ -200,23 +212,25 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
       });
       if (ch.kind === 'area') {
         const valid = pts.filter((p): p is readonly [number, number] => !!p);
-        if (valid.length) parts.push(`<path d="M${valid[0][0]},${zero} ${valid.map((p) => `L${p[0]},${p[1]}`).join(' ')} L${valid[valid.length - 1][0]},${zero} Z" fill="${s.color}" fill-opacity="${stacked ? 1 : 0.75}"/>`);
+        // Aires empilées : la suivante part du haut de la précédente ; on dessine donc de la dernière à la première.
+        if (valid.length) areas.push(`<path d="M${valid[0][0]},${zero} ${valid.map((p) => `L${p[0]},${p[1]}`).join(' ')} L${valid[valid.length - 1][0]},${zero} Z" fill="${s.color}" fill-opacity="${stacked ? 1 : 0.75}"/>`);
       } else {
         let d = '';
         pts.forEach((p) => { if (p) d += `${d && !d.endsWith('M') ? 'L' : 'M'}${p[0]},${p[1]} `; else d += 'M'; });
         parts.push(`<path d="${d.replace(/M\s*M/g, 'M').replace(/M\s*$/, '').trim()}" fill="none" stroke="${s.color}" stroke-width="2.25" stroke-linejoin="round"/>`);
         pts.forEach((p, i) => { if (p) parts.push(`<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="${s.color}"><title>${esc(`${s.name} — ${data.categories[i]} : ${fmtNum(s.values[i]!)}`)}</title></circle>`); });
       }
-      if (ch.labels) pts.forEach((p, i) => { if (p) parts.push(`<text x="${p[0]}" y="${p[1] - 7}" text-anchor="middle" font-size="10" fill="#404040">${esc(fmtNum(s.values[i]!))}</text>`); });
+      if (ch.labels) pts.forEach((p, i) => { if (p) tags.push(`<text x="${p[0]}" y="${p[1] - 7}" text-anchor="middle" font-size="10" fill="${look.strong}">${esc(fmtNum(s.values[i]!))}</text>`); });
     });
+    parts.push(...(stacked ? areas.reverse() : areas), ...tags);
   }
   // Axe de base.
-  parts.push(horizontal ? `<line x1="${zero}" y1="${py0}" x2="${zero}" y2="${py1}" stroke="#bfbfbf"/>` : `<line x1="${px0}" y1="${zero}" x2="${px1}" y2="${zero}" stroke="#bfbfbf"/>`);
+  parts.push(horizontal ? `<line x1="${zero}" y1="${py0}" x2="${zero}" y2="${py1}" stroke="${look.axis}"/>` : `<line x1="${px0}" y1="${zero}" x2="${px1}" y2="${zero}" stroke="${look.axis}"/>`);
   parts.push('</svg>');
   return parts.join('');
 }
 
-function drawPie(ch: Chart, data: ChartData, parts: string[], left: number, top: number, right: number, bottom: number, fmtNum: (v: number) => string): string {
+function drawPie(ch: Chart, data: ChartData, parts: string[], left: number, top: number, right: number, bottom: number, fmtNum: (v: number) => string, look: ChartLook): string {
   const s = data.series[0];
   const vals = s.values.map((v) => (v !== null && v > 0 ? v : 0));
   const total = vals.reduce((a, b) => a + b, 0);
@@ -229,14 +243,14 @@ function drawPie(ch: Chart, data: ChartData, parts: string[], left: number, top:
     const a1 = a0 + (v / total) * Math.PI * 2;
     const large = a1 - a0 > Math.PI ? 1 : 0;
     const p = (r: number, a: number) => `${cx + r * Math.cos(a)},${cy + r * Math.sin(a)}`;
-    const color = PALETTE[i % PALETTE.length];
+    const color = look.palette[i % look.palette.length];
     const title = `<title>${esc(`${data.categories[i]} : ${fmtNum(v)} (${Math.round((v / total) * 100)} %)`)}</title>`;
     if (v === total) parts.push(inner
       ? `<path d="M${p(R, 0)} A${R},${R} 0 1 1 ${p(R, Math.PI)} A${R},${R} 0 1 1 ${p(R, 0)} M${p(inner, 0)} A${inner},${inner} 0 1 0 ${p(inner, Math.PI)} A${inner},${inner} 0 1 0 ${p(inner, 0)}Z" fill="${color}" fill-rule="evenodd">${title}</path>`
       : `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${color}">${title}</circle>`);
     else parts.push(inner
-      ? `<path d="M${p(R, a0)} A${R},${R} 0 ${large} 1 ${p(R, a1)} L${p(inner, a1)} A${inner},${inner} 0 ${large} 0 ${p(inner, a0)} Z" fill="${color}" stroke="#fff" stroke-width="1.5">${title}</path>`
-      : `<path d="M${cx},${cy} L${p(R, a0)} A${R},${R} 0 ${large} 1 ${p(R, a1)} Z" fill="${color}" stroke="#fff" stroke-width="1.5">${title}</path>`);
+      ? `<path d="M${p(R, a0)} A${R},${R} 0 ${large} 1 ${p(R, a1)} L${p(inner, a1)} A${inner},${inner} 0 ${large} 0 ${p(inner, a0)} Z" fill="${color}" stroke="${look.bg ?? 'none'}" stroke-width="1.5">${title}</path>`
+      : `<path d="M${cx},${cy} L${p(R, a0)} A${R},${R} 0 ${large} 1 ${p(R, a1)} Z" fill="${color}" stroke="${look.bg ?? 'none'}" stroke-width="1.5">${title}</path>`);
     if (ch.labels !== false && v / total > 0.04) {
       const am = (a0 + a1) / 2, rl = inner ? (R + inner) / 2 : R * 0.65;
       parts.push(`<text x="${cx + rl * Math.cos(am)}" y="${cy + rl * Math.sin(am) + 4}" text-anchor="middle" font-size="11" fill="#fff" font-weight="bold">${Math.round((v / total) * 100)} %</text>`);

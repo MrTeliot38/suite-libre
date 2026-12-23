@@ -3,7 +3,7 @@
 import '@suite/ui';
 import './fonts';
 import './diapo.css';
-import { accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackstage, openDialog, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
+import { askText, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackstage, openDialog, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
   offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode, type MenuControl,
 } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
@@ -11,7 +11,7 @@ import * as I from 'lucide';
 import type { ChainedCommands } from '@tiptap/core';
 import { Deck, cloneSlide } from './doc';
 import { FONTS, FONT_SIZES, LAYOUTS, THEMES, applyLayout, slideBg, themeOf } from './design';
-import { SIZES, isTextual, plainText, uid, type Anim, type Background, type El, type LayoutKey, type MediaEl, type PicEl, type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition } from './model';
+import { SIZES, isTextual, plainText, uid, type Anim, type Background, type El, type LayoutKey, type MediaEl, type PicEl, type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition, type ChartEl, emptyHtml } from './model';
 import { SlideEditor } from './editor';
 import { SlidePanel } from './panel';
 import { Slideshow, animateIn } from './show';
@@ -21,6 +21,7 @@ import { TEMPLATES } from './templates';
 import { loadPicture, pickImage } from './media';
 import { audioIcon, avExt, avMime, getAv, isAvFile, loadDraftAv, pickAv, probeAv, putAv, saveDraftAv, timeText } from './av';
 import { createPictureTools } from './picture-tools';
+import { CHART_KINDS, chartSources, chartSummary, fromGrid, sampleChart, toGrid, type ChartKind } from './chart';
 import { buildPrint, slidesToImages, type PrintMode } from './export';
 import { readPptx, writePptx } from './pptx';
 import { readOdp, writeOdp } from './odp';
@@ -56,6 +57,7 @@ docs.push(cur);
 
 const editor = new SlideEditor(cur.deck, {
   contextMenu: (x, y) => elementMenu(x, y),
+  open: (e) => openElement(e),
   changed: () => updateUI(),
   typed: () => { scheduleThumb(); scheduleDraft(); docTabs.render(); },
 });
@@ -413,31 +415,120 @@ function insertTable(): void {
     } },
   ]);
 }
-/** Saisie du contenu d'un tableau : une grille de champs, plus simple au doigt qu'une sélection de cellules. */
-function editTable(t: TableEl): void {
-  const rows = t.rows.map((r) => [...r]);
-  let cols = [...t.cols];
+/**
+ * Grille de saisie : une grille de champs, plus simple au doigt qu'une sélection de cellules.
+ * Entrée et les flèches haut/bas changent de ligne ; des cellules copiées dans Tableur ou Excel se collent d'un coup.
+ */
+function gridEditor(rows: string[][], min: number, label = (i: number, j: number) => `Ligne ${i + 1}, colonne ${j + 1}`): HTMLElement {
   const grid = h('div', { class: 'tbl-edit' });
+  const field = (i: number, j: number) => grid.querySelectorAll('tr')[i]?.querySelectorAll('input')[j];
+  const go = (i: number, j: number) => { const f = field(i, j); f?.focus(); f?.select(); };
   const draw = () => {
     grid.replaceChildren(h('table', {}, ...rows.map((r, i) => h('tr', {}, ...r.map((c, j) => {
-      const inp = h('input', { class: 'ui-input', value: c, 'aria-label': `Ligne ${i + 1}, colonne ${j + 1}` }) as HTMLInputElement;
+      const inp = h('input', { class: 'ui-input', value: c, 'aria-label': label(i, j) }) as HTMLInputElement;
       inp.addEventListener('input', () => { rows[i][j] = inp.value; });
+      inp.addEventListener('keydown', (e) => {
+        const d = e.key === 'Enter' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+        if (d && !e.ctrlKey && !e.altKey) { e.preventDefault(); go(i + d, j); }
+      });
+      inp.addEventListener('paste', (e) => {
+        const t = e.clipboardData?.getData('text/plain').replace(/\r\n?/g, '\n').replace(/\n$/, '') ?? '';
+        if (!/[\t\n]/.test(t)) return;
+        e.preventDefault();
+        const cells = t.split('\n').slice(0, 200).map((l) => l.split('\t').slice(0, 30));
+        while (rows.length < i + cells.length) rows.push(rows[0].map(() => ''));
+        const wide = Math.max(rows[0].length, j + Math.max(...cells.map((l) => l.length)));
+        for (const x of rows) while (x.length < wide) x.push('');
+        cells.forEach((l, a) => l.forEach((v, b) => { rows[i + a][j + b] = v.trim(); }));
+        draw();
+        go(i, j);
+      });
       return h('td', {}, inp);
     })))));
   };
   draw();
-  const btn = (label: string, fn: () => void) => h('button', { class: 'ui-btn', onclick: () => { fn(); draw(); } }, label);
-  openDialog('Modifier le tableau', h('div', {},
-    h('div', { class: 'tbl-tools' },
-      btn('+ Ligne', () => rows.push(rows[0].map(() => ''))), btn('− Ligne', () => { if (rows.length > 1) rows.pop(); }),
-      btn('+ Colonne', () => { for (const r of rows) r.push(''); cols.push(1); }), btn('− Colonne', () => { if (rows[0].length > 1) { for (const r of rows) r.pop(); cols = cols.slice(0, -1); } })),
-    grid), [
+  const btn = (text: string, fn: () => void) => h('button', { class: 'ui-btn', onclick: () => { fn(); draw(); } }, text);
+  return h('div', {}, h('div', { class: 'tbl-tools' },
+    btn('+ Ligne', () => rows.push(rows[0].map(() => ''))), btn('− Ligne', () => { if (rows.length > min) rows.pop(); }),
+    btn('+ Colonne', () => { for (const r of rows) r.push(''); }), btn('− Colonne', () => { if (rows[0].length > min) for (const r of rows) r.pop(); })), grid);
+}
+function openElement(e: El): void {
+  if (e.type === 'table') editTable(e);
+  else if (e.type === 'chart') editChart(e);
+  else if (e.type === 'media') avDialog('play');
+}
+function editTable(t: TableEl): void {
+  const rows = t.rows.map((r) => [...r]);
+  openDialog('Modifier le tableau', gridEditor(rows, 1), [
     { label: 'Annuler' },
     { label: 'OK', primary: true, action: () => {
       const hh = Math.max(t.h, rows.length * 40);
+      const cols = rows[0].map((_, j) => t.cols[j] ?? 1);
       cur.deck.update(t.id, { rows, cols, h: rows.length === t.rows.length ? t.h : hh } as Partial<El>, 'Modifier le tableau');
     } },
   ]);
+}
+
+// ---------- Graphiques ----------
+const chartSel = (): ChartEl | undefined => { const s = sel(); return s.length === 1 && s[0].type === 'chart' ? s[0] : undefined; };
+const setChart = (patch: Partial<ChartEl>, label: string) => { const c = chartSel(); if (c) cur.deck.update(c.id, patch as Partial<El>, label); };
+function addChart(c: Pick<ChartEl, 'kind' | 'cats' | 'series'> & Partial<ChartEl>): ChartEl {
+  const { w: W, h: H } = SIZES[cur.deck.pres.size];
+  // Un espace réservé de contenu vide laisse sa place au graphique, comme dans PowerPoint.
+  const free = cur.deck.slide.elements.find((e): e is TextEl => e.type === 'text' && (e.ph === 'body' || e.ph === 'body2') && emptyHtml(e.html));
+  const w = Math.round(W * 0.7), hh = Math.round(H * 0.62);
+  const box = free ? { x: free.x, y: free.y, w: free.w, h: free.h } : { ...center(w, hh), w, h: hh };
+  const e: ChartEl = { id: uid(), type: 'chart', ...box, ...c };
+  editor.stopEdit();
+  cur.deck.addElement(e, 'Insérer un graphique');
+  if (free) { cur.deck.change('Insérer un graphique', () => { const els = cur.deck.slide.elements; els.splice(els.indexOf(free), 1); }); cur.deck.sel = [e.id]; cur.deck.emit(); }
+  return e;
+}
+const insertChart = (kind: ChartKind) => editChart(addChart({ kind, ...sampleChart(kind) }));
+/** Pose un graphique d'un classeur (déjà fait dans Tableur ou Excel), ou en crée un d'après une feuille. */
+async function chartFromFile(target?: ChartEl): Promise<void> {
+  const f = await openFile([{ description: 'Classeur', mime: 'application/octet-stream', extensions: ['.xlsx', '.xlsm', '.ods', '.csv', '.tsv'] }]);
+  if (f) await useChartFile(f.name, f.data, target);
+}
+async function useChartFile(name: string, data: ArrayBuffer, target?: ChartEl): Promise<void> {
+  let list: { label: string; c: NonNullable<ReturnType<Awaited<ReturnType<typeof chartSources>>[number]['make']>> }[];
+  try { list = (await chartSources(name, data)).flatMap((s) => { const c = s.make(); return c ? [{ label: s.label, c }] : []; }); } catch (e) {
+    console.error(e);
+    openDialog('Impossible d’ouvrir le classeur', h('p', {}, `« ${name} » n’a pas pu être lu. Choisissez un fichier .xlsx, .ods ou .csv.`));
+    return;
+  }
+  if (!list.length) { openDialog('Aucune donnée à représenter', h('p', {}, `« ${name} » ne contient ni graphique, ni colonne de nombres.`)); return; }
+  const use = (c: (typeof list)[number]['c']) => {
+    if (target) cur.deck.update(target.id, { cats: c.cats, series: c.series, fmt: c.fmt } as Partial<El>, 'Données du graphique');
+    else addChart(c);
+  };
+  if (list.length === 1) { use(list[0].c); return; }
+  const pick = h('select', { class: 'ui-input', size: String(Math.min(8, list.length)), 'aria-label': 'Graphique ou feuille' }, ...list.map((x, i) => h('option', { value: String(i), selected: i === 0 }, x.label))) as HTMLSelectElement;
+  openDialog('Choisir dans le classeur', h('label', { class: 'ui-field' }, `Contenu de « ${name} »`, pick), [{ label: 'Annuler' }, { label: 'OK', primary: true, action: () => use(list[Math.max(0, pick.selectedIndex)].c) }]);
+}
+function editChart(c: ChartEl): void {
+  const rows = toGrid(c), scatter = c.kind === 'scatter';
+  openDialog('Données du graphique', h('div', {},
+    h('p', { class: 'dlg-hint' }, `${scatter ? 'Première colonne : les abscisses.' : 'Première colonne : les catégories.'} Première ligne : le nom des séries. Vous pouvez coller des cellules copiées dans Tableur ou Excel.`),
+    gridEditor(rows, 2, (i, j) => (i === 0 ? (j === 0 ? 'Coin de la grille' : `Nom de la série ${j}`) : j === 0 ? `Catégorie ${i}` : `Série ${j}, valeur ${i}`))), [
+    { label: 'Annuler' },
+    { label: 'OK', primary: true, action: () => {
+      const d = fromGrid(rows, c.series);
+      if (!d.series.some((s) => s.values.some((v) => v !== null))) { toast('Saisissez au moins un nombre.'); return false; }
+      cur.deck.update(c.id, d as Partial<El>, 'Données du graphique');
+      return true;
+    } },
+  ]);
+}
+async function chartTitle(): Promise<void> {
+  const c = chartSel();
+  const t = c && await askText('Titre du graphique', 'Laissez vide pour ne pas afficher de titre', c.title ?? '');
+  if (c && t !== null && t !== undefined) cur.deck.update(c.id, { title: t.trim() || undefined } as Partial<El>, 'Titre du graphique');
+}
+async function chartAlt(): Promise<void> {
+  const c = chartSel();
+  const t = c && await askText('Texte de remplacement', 'Décrivez ce que montre le graphique pour les personnes qui utilisent un lecteur d’écran', c.alt ?? chartSummary(c));
+  if (c && t !== null && t !== undefined) cur.deck.update(c.id, { alt: t.trim() && t.trim() !== chartSummary(c) ? t.trim() : undefined } as Partial<El>, 'Texte de remplacement');
 }
 
 // ---------- Objets : forme, organisation ----------
@@ -813,7 +904,7 @@ function findDialog(replace: boolean): void {
     const norm = (t: string) => (caseS.checked ? t : t.toLowerCase());
     cur.deck.pres.slides.forEach((s, si) => {
       for (const e of s.elements) {
-        const txt = isTextual(e) ? plainText(e.html) : e.type === 'table' ? e.rows.flat().join('\n') : '';
+        const txt = isTextual(e) ? plainText(e.html) : e.type === 'table' ? e.rows.flat().join('\n') : e.type === 'chart' ? [e.title ?? '', ...e.cats, ...e.series.map((x) => x.name)].join('\n') : '';
         if (norm(txt).includes(norm(q))) out.push({ s: si, id: e.id });
       }
       if (norm(s.notes).includes(norm(q))) out.push({ s: si, id: '' });
@@ -850,6 +941,12 @@ function findDialog(replace: boolean): void {
             }
             e.html = doc.body.firstElementChild!.innerHTML;
           } else if (e.type === 'table') e.rows = e.rows.map((r) => r.map((c) => c.replace(re, () => { n++; return by.value; })));
+          else if (e.type === 'chart') {
+            const swap = (t: string) => t.replace(re, () => { n++; return by.value; });
+            e.cats = e.cats.map(swap);
+            e.series = e.series.map((x) => ({ ...x, name: swap(x.name) }));
+            if (e.title) e.title = swap(e.title);
+          }
         }
         s.notes = s.notes.replace(re, () => { n++; return by.value; });
       }
@@ -893,6 +990,7 @@ function elementMenu(x: number, y: number): void {
     { label: 'Dupliquer', action: duplicateSel },
     ...(isTextual(e) && els.length === 1 && !(e.type === 'shape' && isLine(e.shape)) ? [{ label: 'Modifier le texte', action: () => editor.startEdit(e.id, 'end') }] : []),
     ...(e.type === 'table' ? [{ label: 'Modifier le tableau…', action: () => editTable(e) }] : []),
+    ...(e.type === 'chart' ? [{ label: 'Modifier les données…', action: () => editChart(e) }] : []),
     ...(avSel() ? [{ label: 'Lire', action: () => avDialog('play') }, { label: 'Découper…', action: () => avDialog('trim') }] : []),
     ...(pic ? pictureTools.menu() : [{ label: 'Supprimer', action: () => cur.deck.removeSel() }]),
     { label: 'Premier plan', action: () => cur.deck.order('front') },
@@ -1045,7 +1143,11 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: 'Vidéo', icon: I.Film, size: 'large', action: () => void insertAv('video') },
       { type: 'button', label: 'Audio', icon: I.Volume2, size: 'large', action: () => void insertAv('audio') },
     ] },
-    { label: 'Illustrations', controls: [{ type: 'button', label: 'Formes', icon: I.Shapes, size: 'large', action: () => shapePicker('Formes', insertShape) }] },
+    { label: 'Illustrations', controls: [
+      { type: 'button', label: 'Formes', icon: I.Shapes, size: 'large', action: () => shapePicker('Formes', insertShape) },
+      { type: 'menu', label: 'Graphique', icon: I.ChartColumn, size: 'large', items: [
+        ...CHART_KINDS.map((k) => ({ label: k.label, action: () => insertChart(k.kind) })), { label: 'Depuis un classeur…', action: () => void chartFromFile() }] },
+    ] },
     { label: 'Texte', controls: [
       { type: 'button', label: 'Zone de texte', icon: I.TextCursorInput, size: 'large', action: insertTextBox },
       { type: 'button', label: 'En-tête et pied de page', icon: I.PanelBottom, size: 'large', action: footerDialog },
@@ -1193,6 +1295,30 @@ tabs.push({ id: 'media', label: 'Lecture', contextual: () => !!avSel(), groups: 
     { type: 'button', label: 'Remplacer', icon: I.RefreshCw, showLabel: true, action: () => void replaceAv() },
     { type: 'button', label: 'Enregistrer le fichier', icon: I.FileDown, showLabel: true, action: saveAv },
     { type: 'button', label: 'Taille et position', icon: I.Scaling, showLabel: true, action: sizeDialog },
+  ] },
+] });
+tabs.push({ id: 'chart', label: 'Graphique', contextual: () => !!chartSel(), groups: [
+  { label: 'Données', controls: [
+    { type: 'button', label: 'Modifier les données', icon: I.Table2, size: 'large', action: () => { const c = chartSel(); if (c) editChart(c); } },
+    { type: 'button', label: 'Depuis un classeur', icon: I.FileSpreadsheet, size: 'large', action: () => void chartFromFile(chartSel()) },
+  ] },
+  { label: 'Type', controls: [
+    { type: 'menu', label: 'Type de graphique', icon: I.ChartColumn, size: 'large', items: CHART_KINDS.map((k) => ({ label: k.label, action: () => setChart({ kind: k.kind }, 'Type de graphique'), isActive: () => chartSel()?.kind === k.kind })) },
+    { type: 'button', label: 'Empilé', icon: I.ChartColumnStacked, showLabel: true, isEnabled: () => ['col', 'bar', 'area'].includes(chartSel()?.kind ?? ''), isActive: () => !!chartSel()?.stacked, action: () => setChart({ stacked: !chartSel()?.stacked || undefined }, 'Empilé') },
+  ] },
+  { label: 'Présentation', collapse: 2, controls: [
+    { type: 'button', label: 'Titre', icon: I.Heading, size: 'large', action: () => void chartTitle() },
+    { type: 'select', label: 'Légende', width: 150, options: [{ value: 'auto', label: 'Légende automatique' }, { value: 'bottom', label: 'Légende en bas' }, { value: 'right', label: 'Légende à droite' }, { value: 'top', label: 'Légende en haut' }, { value: 'none', label: 'Sans légende' }],
+      getValue: () => chartSel()?.legend ?? 'auto', onChange: (v) => setChart({ legend: v === 'auto' ? undefined : v as ChartEl['legend'] }, 'Légende') },
+    { type: 'select', label: 'Taille du texte', width: 80, options: [10, 12, 14, 16, 18, 20, 24].map((n) => ({ value: String(n), label: `${n} pt` })), getValue: () => String(chartSel()?.size ?? 14), onChange: (v) => setChart({ size: Number(v) }, 'Taille du texte') },
+    { type: 'button', label: 'Afficher les valeurs', icon: I.Tag, showLabel: true, isActive: () => { const c = chartSel(); return !!c && (c.labels ?? (c.kind === 'pie' || c.kind === 'doughnut')); },
+      action: () => { const c = chartSel(); if (c) setChart({ labels: !(c.labels ?? (c.kind === 'pie' || c.kind === 'doughnut')) }, 'Afficher les valeurs'); } },
+  ] },
+  { label: 'Objet', collapse: 3, controls: [
+    { type: 'button', label: 'Texte de remplacement', icon: I.MessageSquareText, size: 'large', action: () => void chartAlt() },
+    { type: 'button', label: 'Taille et position', icon: I.Scaling, showLabel: true, action: sizeDialog },
+    { type: 'button', label: 'Premier plan', icon: I.BringToFront, showLabel: true, action: () => cur.deck.order('front') },
+    { type: 'button', label: 'Arrière-plan', icon: I.SendToBack, showLabel: true, action: () => cur.deck.order('back') },
   ] },
 ] });
 const ribbon = new Ribbon({ tabs, onFile: () => backstage() });
@@ -1392,8 +1518,7 @@ document.addEventListener('keydown', (e) => {
   });
   if ((e.key === 'Enter' || e.key === 'F2') && d.sel.length === 1) {
     const x = d.selected[0];
-    if (x.type === 'table') return run(() => editTable(x));
-    if (x.type === 'media') return run(() => avDialog('play'));
+    if (x.type === 'table' || x.type === 'chart' || x.type === 'media') return run(() => openElement(x));
     return run(() => editor.startEdit(x.id, 'all'));
   }
   // Une lettre tapée sur un objet sélectionné remplace son texte, comme dans PowerPoint.
@@ -1570,4 +1695,4 @@ Object.assign(window as object, { __diapoIncoming: () => void receiveAndroidFile
 })();
 
 // Pour les tests automatisés et le débogage.
-Object.assign(window as object, { __diapo: { editor, panel, docs, get cur() { return cur; }, cloneSlide } });
+Object.assign(window as object, { __diapo: { useChartFile, editor, panel, docs, get cur() { return cur; }, cloneSlide } });

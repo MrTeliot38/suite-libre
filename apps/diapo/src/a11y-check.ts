@@ -4,7 +4,7 @@ import { askText, contrast, type A11yIssue } from '@suite/ui';
 import type { Deck } from './doc';
 import { emptyHtml, isTextual, plainText, type El, type Slide } from './model';
 
-const KIND: Record<El['type'], string> = { text: 'Zone de texte', shape: 'Forme', image: 'Image', table: 'Tableau', media: 'Média' };
+const KIND: Record<El['type'], string> = { text: 'Zone de texte', shape: 'Forme', image: 'Image', table: 'Tableau', media: 'Média', chart: 'Graphique' };
 export const slideTitle = (s: Slide): string => {
   const t = s.elements.find((e) => e.type === 'text' && (e.ph === 'title' || e.ph === 'ctrTitle'));
   return t && isTextual(t) ? plainText(t.html).replace(/\n/g, ' ') : '';
