@@ -13,6 +13,7 @@ export interface ShortcutContext {
   stepSize: (dir: 1 | -1) => void; stepPoint: (dir: 1 | -1) => void;
   spelling: () => void; toggleRibbon: () => void; commandSearch: () => void; fontBox: () => void;
   closePanes: () => boolean;
+  comment: () => void; toggleTrack: () => void;
 }
 
 interface Shortcut {
@@ -53,6 +54,8 @@ export const SHORTCUTS: Shortcut[] = [
   { group: 'Édition', keys: 'Alt+Q', label: 'Rechercher une commande', match: (e, m) => !m && e.altKey && !e.shiftKey && k(e) === 'q', run: (c) => c.commandSearch() },
   { group: 'Édition', keys: 'Ctrl+Maj+C', label: 'Copier la mise en forme', match: (e, m) => shift(e, m, 'c'), run: (c) => formatPainter.copy(c.editor, false) },
   { group: 'Édition', keys: 'Ctrl+Maj+V', label: 'Coller la mise en forme', match: (e, m) => shift(e, m, 'v'), run: (c) => formatPainter.apply(c.editor) },
+  { group: 'Révision', keys: 'Ctrl+Maj+E', label: 'Suivi des modifications', match: (e, m) => shift(e, m, 'e'), run: (c) => c.toggleTrack() },
+  { group: 'Révision', keys: 'Ctrl+Alt+M', label: 'Nouveau commentaire', match: (e, m) => m && e.altKey && e.code === 'KeyM' && !e.getModifierState?.('AltGraph'), run: (c) => c.comment() },
   // Caractères
   { group: 'Caractères', keys: 'Ctrl+G ou Ctrl+B', label: 'Gras', match: (e, m) => plain(e, m, 'g') || plain(e, m, 'b'), run: (c) => run(c).toggleBold().run() },
   { group: 'Caractères', keys: 'Ctrl+I', label: 'Italique', match: (e, m) => plain(e, m, 'i'), run: (c) => run(c).toggleItalic().run() },

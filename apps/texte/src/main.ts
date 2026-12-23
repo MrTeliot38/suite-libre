@@ -9,7 +9,7 @@ import { accessibilityDialog, Shell, Ribbon, h, icon, openBackstage, openDialog,
 import { receiveSystemFiles, openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 import * as I from 'lucide';
-import { generateHTML, type JSONContent } from '@tiptap/core';
+import { generateHTML, getText, type JSONContent } from '@tiptap/core';
 import { EditorState, NodeSelection } from '@tiptap/pm/state';
 import { DocTabs } from '@suite/ui';
 import { createEditor, formatPainter, headings } from './editor';
@@ -22,6 +22,8 @@ import { drawState, SHAPES, setFootnoteHandler, type ShapeAttrs } from './object
 import { toDocx } from './docx-export';
 import { readDocx } from './docx-import';
 import { checkDocument } from './a11y-check';
+import { comments, finalDoc, hasReview } from './review';
+import { ReviewPane } from './review-pane';
 import { readOdt, toOdt } from './odt';
 import { readRtf, toRtf } from './rtf';
 import { pagesToImages } from './export-image';
@@ -64,6 +66,8 @@ const state = {
   mode: (phone() ? 'mobile' : 'page') as ViewMode,
   lang: 'fr' as Lang,
   pages: 1,
+  /** Suivi des modifications activé (enregistré dans le document, comme dans Word). */
+  track: false,
 };
 
 const shell = new Shell({
@@ -76,7 +80,8 @@ const pageEl = h('div', { class: 'page' });
 const scroller = h('div', { class: 'page-scroller' }, pageEl);
 shell.workspace.append(scroller);
 const spell = new SpellChecker();
-const editor = createEditor(pageEl, [spell.extension, SearchHighlight, TabLayout.configure({ onLayout: () => paginator.schedule() })]);
+const authorName = () => localStorage.getItem('suite.author')?.trim() ?? '';
+const editor = createEditor(pageEl, { tracking: () => state.track, author: () => authorName() || 'Auteur' }, [spell.extension, SearchHighlight, TabLayout.configure({ onLayout: () => paginator.schedule() })]);
 const run = () => editor.chain().focus();
 const paginator = new Paginator(editor, pageEl, {
   settings: () => state.page,
@@ -118,7 +123,42 @@ const nav = new NavPane(editor, (open) => {
   requestAnimationFrame(() => fitIfNeeded());
 });
 shell.root.append(nav.el);
-shell.regions({ document: () => editor.view.dom, focusDocument: () => editor.commands.focus(), panes: () => [nav.el] });
+// ---------- Révision : commentaires et suivi des modifications ----------
+/** Nom affiché sur les commentaires et les modifications ; demandé la première fois, gardé sur l'appareil. */
+async function askAuthor(force = false): Promise<string | null> {
+  if (authorName() && !force) return authorName();
+  const name = (await askText('Votre nom', 'Il apparaîtra sur vos commentaires et vos modifications, et sera enregistré dans le document.', authorName()))?.trim();
+  if (!name) return null;
+  localStorage.setItem('suite.author', name);
+  return name;
+}
+const review = new ReviewPane(editor, askAuthor, (open) => {
+  shell.root.classList.toggle('review-open', open);
+  ribbon.update();
+  requestAnimationFrame(() => fitIfNeeded());
+});
+shell.root.append(review.el);
+async function toggleTrack(): Promise<void> {
+  if (!state.track && !(await askAuthor())) return;
+  state.track = !state.track;
+  // La prochaine frappe porte (ou ne porte plus) la marque d'ajout.
+  editor.view.dispatch(editor.state.tr.setStoredMarks(null));
+  markDirty();
+  updateStatus();
+  ribbon.update();
+  toast(state.track ? 'Suivi des modifications activé.' : 'Suivi des modifications désactivé.');
+}
+type Markup = 'all' | 'final' | 'original';
+let markup: Markup = 'all';
+function setMarkup(m: Markup): void {
+  markup = m;
+  pageEl.classList.toggle('tc-final', m === 'final');
+  pageEl.classList.toggle('tc-original', m === 'original');
+  paginator.invalidate();
+  paginator.run();
+  ribbon.update();
+}
+shell.regions({ document: () => editor.view.dom, focusDocument: () => editor.commands.focus(), panes: () => [nav.el, review.el] });
 
 // ---------- Aides ----------
 const FONTS = Object.keys(FONT_STACKS);
@@ -411,6 +451,28 @@ const tabs: RibbonTab[] = [
     ] },
   ] },
   { id: 'review', label: 'Révision', groups: [
+    { label: 'Commentaires', controls: [
+      { type: 'button', label: 'Nouveau commentaire', icon: I.MessageSquarePlus, size: 'large', shortcut: 'Ctrl+Alt+M', action: () => void review.newComment() },
+      { type: 'menu', label: 'Supprimer', icon: I.MessageSquareX, items: [
+        { label: 'Supprimer ce commentaire', action: () => review.deleteComment() }, { label: 'Supprimer tous les commentaires', action: () => review.deleteAllComments() }] },
+      { type: 'button', label: 'Commentaire précédent', icon: I.ChevronLeft, action: () => review.stepComment(-1) },
+      { type: 'button', label: 'Commentaire suivant', icon: I.ChevronRight, action: () => review.stepComment(1) },
+      { type: 'button', label: 'Afficher les commentaires', icon: I.MessagesSquare, size: 'large', isActive: () => review.isOpen, action: () => review.toggle('comments') },
+    ] },
+    { label: 'Suivi', controls: [
+      { type: 'button', label: 'Suivi des modifications', icon: I.FilePen, size: 'large', shortcut: 'Ctrl+Maj+E', isActive: () => state.track, action: () => void toggleTrack() },
+      { type: 'select', label: 'Affichage des marques', width: 170, options: [{ value: 'all', label: 'Toutes les marques' }, { value: 'final', label: 'Sans marque (final)' }, { value: 'original', label: 'Original' }],
+        getValue: () => markup, onChange: (v) => setMarkup(v as Markup) },
+      { type: 'button', label: 'Liste des modifications', icon: I.ListTree, showLabel: true, action: () => review.toggle('changes') },
+    ] },
+    { label: 'Modifications', controls: [
+      { type: 'button', label: 'Accepter', icon: I.Check, size: 'large', action: () => review.resolve(true) },
+      { type: 'button', label: 'Refuser', icon: I.X, size: 'large', action: () => review.resolve(false) },
+      { type: 'button', label: 'Modification précédente', icon: I.ChevronLeft, action: () => review.stepChange(-1) },
+      { type: 'button', label: 'Modification suivante', icon: I.ChevronRight, action: () => review.stepChange(1) },
+      { type: 'menu', label: 'Tout accepter ou refuser', icon: I.ListChecks, items: [
+        { label: 'Accepter toutes les modifications', action: () => review.resolveAll(true) }, { label: 'Refuser toutes les modifications', action: () => review.resolveAll(false) }] },
+    ] },
     { label: 'Vérification', controls: [
       { type: 'button', label: 'Faute suivante', icon: I.SpellCheck2, size: 'large', shortcut: 'F7', action: spelling },
       { type: 'button', label: 'Vérification automatique', icon: I.SpellCheck, size: 'large', isActive: () => spell.enabled,
@@ -464,7 +526,8 @@ const viewBtn = (mode: ViewMode, ic: IconNode, label: string) => {
   return b;
 };
 const viewBtns = [viewBtn('mobile', I.Smartphone, 'Affichage mobile'), viewBtn('page', I.FileText, 'Page'), viewBtn('side', I.BookOpen, 'Côte à côte')];
-shell.statusLeft.append(pageInfo, words, langBtn);
+const trackBtn = h('button', { class: 'st-track', title: 'Suivi des modifications (Ctrl+Maj+E)', onclick: () => void toggleTrack() });
+shell.statusLeft.append(pageInfo, words, langBtn, trackBtn);
 shell.statusRight.append(...viewBtns,
   h('button', { 'aria-label': 'Zoom arrière', onclick: () => setZoom(state.zoom - 0.1) }, '−'), zoomRange,
   h('button', { 'aria-label': 'Zoom avant', onclick: () => setZoom(state.zoom + 0.1) }, '+'), zoomLabel);
@@ -528,6 +591,8 @@ function updateStatus(): void {
   const n = editor.storage.characterCount.words();
   words.textContent = `${n.toLocaleString('fr-FR')} mot${n > 1 ? 's' : ''}`;
   langBtn.textContent = state.lang === 'fr' ? 'Français (France)' : 'Anglais';
+  trackBtn.textContent = 'Suivi activé';
+  trackBtn.hidden = !state.track;
   for (const b of viewBtns) b.classList.toggle('active', b.dataset.mode === state.mode);
 }
 
@@ -545,7 +610,8 @@ async function confirmDiscard(): Promise<boolean> {
     { label: 'Enregistrer', primary: true, action: () => { save().then((ok) => resolve(ok)); } },
   ]));
 }
-function load(name: string, content: string | JSONContent, page: PageSettings = defaultPage(), handle?: unknown, format: SaveFormat = 'docx', libId?: string): void {
+function load(name: string, content: string | JSONContent, page: PageSettings = defaultPage(), handle?: unknown, format: SaveFormat = 'docx', libId?: string, track = false): void {
+  state.track = track;
   state.name = name;
   state.handle = handle;
   state.libId = libId;
@@ -579,7 +645,7 @@ let docCounter = 1;
 // ---------- Onglets : plusieurs documents ouverts ----------
 // Le document affiché vit dans l'éditeur et dans `state` ; les autres gardent leur état complet
 // (texte, historique d'annulation, sélection, mise en page), restauré tel quel au retour sur leur onglet.
-interface DocRec { id: number; name: string; handle: unknown; libId?: string; format: SaveFormat; dirty: boolean; page: PageSettings; lang: Lang; pm?: EditorState; scroll: number }
+interface DocRec { id: number; name: string; handle: unknown; libId?: string; format: SaveFormat; dirty: boolean; page: PageSettings; lang: Lang; track?: boolean; pm?: EditorState; scroll: number }
 let nextDocId = 1;
 const docs: DocRec[] = [];
 let current: DocRec = { id: nextDocId++, name: state.name, handle: undefined, format: 'docx', dirty: false, page: state.page, lang: state.lang, scroll: 0 };
@@ -594,14 +660,14 @@ shell.tabsSlot.append(docTabs.el);
 shell.root.classList.add('has-tabs');
 function stash(): void {
   Object.assign(current, { name: state.name, handle: state.handle, libId: state.libId, format: state.format, dirty: state.dirty,
-    page: state.page, lang: state.lang, pm: editor.state, scroll: scroller.scrollTop });
+    page: state.page, lang: state.lang, track: state.track, pm: editor.state, scroll: scroller.scrollTop });
 }
 /** Affiche un autre document ouvert. */
 function activate(d: DocRec, keepCurrent = true): void {
   if (d === current && keepCurrent) return;
   if (keepCurrent) stash();
   current = d;
-  Object.assign(state, { name: d.name, handle: d.handle, libId: d.libId, format: d.format, dirty: d.dirty, page: d.page });
+  Object.assign(state, { name: d.name, handle: d.handle, libId: d.libId, format: d.format, dirty: d.dirty, page: d.page, track: !!d.track });
   if (d.lang !== state.lang) { state.lang = d.lang; spell.setLang(d.lang); (editor.view.dom as HTMLElement).lang = d.lang; }
   applyTheme(pageEl, state.page);
   if (d.pm) editor.view.updateState(d.pm);
@@ -665,7 +731,9 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
       const r = ext === 'docx' ? await readDocx(data) : ext === 'odt' ? await readOdt(data) : readRtf(data);
       warnings = r.warnings;
       targetTab();
-      load(baseName(name), r.doc, r.page, handle, ext, libId);
+      load(baseName(name), r.doc, r.page, handle, ext, libId, 'track' in r && !!r.track);
+      // Document relu à plusieurs : le volet s'ouvre sur ce qu'il y a à voir.
+      if (hasReview(editor.state.doc) && !phone()) review.open(comments(editor.state.doc).length ? 'comments' : 'changes');
     } else {
       const r = await importToHtml(name, data);
       targetTab();
@@ -684,14 +752,17 @@ const docCss = () => `body{font-family:${FONT_STACKS[DOC_THEMES[state.page.theme
 const textWidthPx = () => ((state.page.landscape ? state.page.height : state.page.width) - state.page.margins.left - state.page.margins.right) * 96 / 25.4;
 
 async function save(saveAs = false, format: SaveFormat = state.format): Promise<boolean> {
-  const json = editor.getJSON();
+  // RTF, HTML et texte brut ne gardent pas la révision : ils reçoivent le texte final.
+  const flat = format !== 'docx' && format !== 'odt' && hasReview(editor.state.doc);
+  const doc = flat ? finalDoc(editor.state) : editor.state.doc;
+  const json = doc.toJSON() as JSONContent;
   const toc = headings(editor);
   let blob: Blob;
   try {
-    if (format === 'docx') blob = await toDocx(json, state.page, toc, state.name);
-    else if (format === 'odt') blob = await toOdt(json, state.page, toc, state.name);
+    if (format === 'docx') blob = await toDocx(json, state.page, toc, state.name, state.track);
+    else if (format === 'odt') blob = await toOdt(json, state.page, toc, state.name, state.track);
     else if (format === 'rtf') blob = await toRtf(await flattenDocImages(json, textWidthPx()), state.page, toc, state.name);
-    else if (format === 'txt') blob = new Blob([editor.getText({ blockSeparator: '\n' })], { type: 'text/plain;charset=utf-8' });
+    else if (format === 'txt') blob = new Blob([getText(doc, { blockSeparator: '\n' })], { type: 'text/plain;charset=utf-8' });
     else blob = new Blob([htmlDocument(state.name, generateHTML(await flattenDocImages(json, textWidthPx()), editor.extensionManager.extensions), docCss())], { type: 'text/html;charset=utf-8' });
   } catch (e) {
     console.error(e);
@@ -727,7 +798,7 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
     scheduleDraft();
     docTabs.render();
   }
-  toast(`Enregistré : ${res.name}`);
+  toast(flat ? `Enregistré : ${res.name}. Ce format ne garde ni les commentaires ni le suivi : le fichier contient le texte final.` : `Enregistré : ${res.name}`, flat ? 7000 : 3000);
   return true;
 }
 /** Pont vers l'application Android (MainActivity.kt) ; absent ailleurs. */
@@ -780,8 +851,8 @@ function writeDraft(): Promise<void> {
   clearTimeout(draftTimer);
   {
     const list = docs.filter((d) => (d === current ? state.dirty : d.dirty)).map((d) => d === current
-      ? { name: state.name, json: editor.getJSON(), page: state.page, lang: state.lang, format: state.format }
-      : { name: d.name, json: d.pm!.doc.toJSON() as JSONContent, page: d.page, lang: d.lang, format: d.format });
+      ? { name: state.name, json: editor.getJSON(), page: state.page, lang: state.lang, format: state.format, track: state.track }
+      : { name: d.name, json: d.pm!.doc.toJSON() as JSONContent, page: d.page, lang: d.lang, format: d.format, track: d.track });
     return list.length ? store.set('texte.drafts', list) : store.remove('texte.drafts');
   }
 }
@@ -841,7 +912,8 @@ function backstage(): void {
     { label: 'Quitter Texte', icon: I.Power, action: quit },
     { label: 'Options', icon: I.Settings, panel: () => h('div', { class: 'bs-list' },
       ...([['auto', 'Automatique (comme le système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const).map(([v, l]) =>
-        h('button', { class: getTheme() === v ? 'active' : '', onclick: () => { applyUiTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, `Thème : ${l}`)))) },
+        h('button', { class: getTheme() === v ? 'active' : '', onclick: () => { applyUiTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, `Thème : ${l}`))),
+      formatBtn('Votre nom', authorName() ? `${authorName()} (commentaires et modifications suivies)` : 'Pour les commentaires et les modifications suivies', I.UserPen, () => void askAuthor(true))) },
     { label: 'Aide', icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
       formatBtn('Raccourcis clavier', 'Les mêmes que Word (F1) ; ⌘ à la place de Ctrl sur iPad', I.Keyboard, shortcutsDialog),
       formatBtn('Rechercher une commande', 'Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)', I.Search, () => cmdSearch.focus())) },
@@ -904,7 +976,7 @@ window.addEventListener('app-viewport', () => { if (editor.isFocused) requestAni
 installShortcuts({
   editor, newDoc: () => newDoc(), open, save: () => save(), closeDoc: () => void closeDoc(), nextDoc: (step) => cycleDoc(step), saveAs: () => save(true), print,
   find: () => nav.open(), replace: () => findReplaceDialog(editor, true), link: setLink, footnote: insertFootnote,
-  stepSize, stepPoint, spelling, toggleRibbon, commandSearch: () => cmdSearch.focus(), fontBox: focusFontBox,
+  stepSize, stepPoint, spelling, toggleRibbon, commandSearch: () => cmdSearch.focus(), fontBox: focusFontBox, comment: () => void review.newComment(), toggleTrack: () => void toggleTrack(),
   closePanes: () => {
     if (document.querySelector('.ui-menu, .ribbon-popover, .ui-overlay')) return false;
     if (drawState.active) { setDrawing(false); return true; }
@@ -965,7 +1037,7 @@ Object.assign(window as object, { __texteIncoming: () => void receiveAndroidFile
 // ---------- Démarrage ----------
 (async () => {
   applyTheme(pageEl, state.page);
-  type Draft = { name: string; json?: JSONContent; html?: string; page: PageSettings; lang?: Lang; format?: SaveFormat };
+  type Draft = { name: string; json?: JSONContent; html?: string; page: PageSettings; lang?: Lang; format?: SaveFormat; track?: boolean };
   const legacy = await store.get<Draft>('texte.draft');
   const drafts = (await store.get<Draft[]>('texte.drafts')) ?? (legacy ? [legacy] : []);
   if (legacy) store.remove('texte.draft');
@@ -973,7 +1045,7 @@ Object.assign(window as object, { __texteIncoming: () => void receiveAndroidFile
     // Documents non enregistrés lors de la dernière fermeture : chacun revient dans son onglet.
     drafts.forEach((draft, i) => {
       if (i) targetTab();
-      load(draft.name, draft.json ?? draft.html ?? '<p></p>', normalizePage(draft.page), undefined, draft.format ?? 'docx');
+      load(draft.name, draft.json ?? draft.html ?? '<p></p>', normalizePage(draft.page), undefined, draft.format ?? 'docx', undefined, !!draft.track);
       if (draft.lang && draft.lang !== state.lang) setLang(draft.lang);
       state.dirty = true;
     });

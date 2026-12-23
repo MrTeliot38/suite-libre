@@ -5,9 +5,11 @@ import { PIC_MARK, preparePicture, type PicMeta } from './picture-io';
 import {
   AlignmentType, Document, ExternalHyperlink, FootnoteReferenceRun, Footer, Header, HeadingLevel, ImageRun, LevelFormat,
   HorizontalPositionAlign, HorizontalPositionRelativeFrom, type IFloating, Packer, PageBreak, TextWrappingSide, TextWrappingType, VerticalPositionRelativeFrom, PageNumber, PageOrientation, Paragraph, ShadingType, Table, TableCell, TableRow, TabStopType, TextRun, WidthType,
-  type IParagraphOptions, type ParagraphChild,
-  Tab,
+  type IParagraphOptions, type IRunOptions, type ParagraphChild,
+  Tab, CommentRangeEnd, CommentRangeStart, CommentReference, DeletedTextRun, InsertedTextRun, XmlAttributeComponent, XmlComponent,
+  type ICommentOptions,
 } from 'docx';
+import { commentRanges, initials, type ParaMark, type Stamp } from './review';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, firstFont, hfIsEmpty, type HeaderFooter, type PageSettings } from './page';
 import { parseTabs, type TocEntry } from './editor';
@@ -54,7 +56,20 @@ export async function toRaster(src: string): Promise<string> {
   });
 }
 
+/** Ajout ou suppression suivis (w:ins, w:del) autour d'un élément quelconque. */
+class RevAttrs extends XmlAttributeComponent<{ id: number; author: string; date: string }> {
+  protected readonly xmlKeys = { id: 'w:id', author: 'w:author', date: 'w:date' };
+}
+class Revision extends XmlComponent {
+  constructor(tag: 'w:ins' | 'w:del', a: { id: number; author: string; date: string }, child: XmlComponent) {
+    super(tag);
+    this.root.push(new RevAttrs(a), child);
+  }
+}
+
 interface Ctx {
+  /** Révision : numéros des modifications, début et fin des commentaires. */
+  rev: number; comments: ReturnType<typeof commentRanges>; commentIds: number[][];
   toc: TocEntry[]; notes: Record<number, { children: Paragraph[] }>; noteId: number; textW: number;
   /** Images flottantes à ancrer dans le paragraphe suivant. */
   float: ImageRun[];
@@ -93,26 +108,39 @@ const anchorPara = (ctx: Ctx) => new Paragraph({ children: ctx.float.splice(0), 
 
 async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild[]> {
   const out: ParagraphChild[] = [];
+  const stamp = (a: Record<string, unknown>) => ({ id: ++ctx.rev, author: (a as unknown as Stamp).author || 'Auteur inconnu', date: (a as unknown as Stamp).date || new Date(0).toISOString() });
   for (const n of nodes) {
-    if (n.type === 'hardBreak') { out.push(new TextRun({ text: '', break: 1 })); continue; }
+    for (const i of ctx.comments.starts.get(n) ?? []) for (const id of ctx.commentIds[i]) out.push(new CommentRangeStart(id));
+    out.push(...await one(n));
+    for (const i of ctx.comments.ends.get(n) ?? []) for (const id of ctx.commentIds[i]) out.push(new CommentRangeEnd(id), new TextRun({ children: [new CommentReference(id)] }));
+  }
+  return out;
+
+  async function one(n: JSONContent): Promise<ParagraphChild[]> {
+    const marks = Object.fromEntries((n.marks ?? []).map((m) => [m.type, m.attrs ?? {}]));
+    const { insertion, deletion } = marks;
+    /** Objets autres que du texte : entourés de w:ins ou w:del. */
+    const wrap = (r: ParagraphChild): ParagraphChild => {
+      if (deletion) r = new Revision('w:del', stamp(deletion), r as XmlComponent) as unknown as ParagraphChild;
+      if (insertion) r = new Revision('w:ins', stamp(insertion), r as XmlComponent) as unknown as ParagraphChild;
+      return r;
+    };
+    if (n.type === 'hardBreak') return [wrap(new TextRun({ text: '', break: 1 }))];
     if (n.type === 'footnote') {
       const id = ++ctx.noteId;
       ctx.notes[id] = { children: [new Paragraph({ children: [new TextRun({ text: n.attrs?.text ?? '', size: 18 })] })] };
-      out.push(new FootnoteReferenceRun(id));
-      continue;
+      return [wrap(new FootnoteReferenceRun(id))];
     }
     if (n.type === 'shape') {
       const a = n.attrs as ShapeAttrs;
       const png = await shapeToPng(a);
       const r = png && await image(png, a.width, a.height, `texte-shape:${JSON.stringify(a)}`);
-      if (r) out.push(r);
-      continue;
+      return r ? [wrap(r)] : [];
     }
-    if (n.type !== 'text' || !n.text) continue;
-    const marks = Object.fromEntries((n.marks ?? []).map((m) => [m.type, m.attrs ?? {}]));
+    if (n.type !== 'text' || !n.text) return [];
     const ts = marks.textStyle ?? {};
     const size = typeof ts.fontSize === 'string' ? parseFloat(ts.fontSize) : undefined;
-    const run = new TextRun({
+    const opts: IRunOptions = {
       // Les tabulations deviennent de vraies tabulations Word (<w:tab/>).
       ...(n.text.includes('\t') ? { children: n.text.split('\t').flatMap((t, k) => (k ? [new Tab(), ...(t ? [t] : [])] : t ? [t] : [])) } : { text: n.text }),
       bold: 'bold' in marks || undefined,
@@ -126,10 +154,11 @@ async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild
       size: size ? Math.round(size * 2) : undefined,
       shading: marks.highlight ? { type: ShadingType.CLEAR, color: 'auto', fill: hex(marks.highlight.color) ?? 'FFFF00' } : undefined,
       style: marks.link ? 'Hyperlink' : undefined,
-    });
-    out.push(marks.link?.href ? new ExternalHyperlink({ link: marks.link.href, children: [run] }) : run);
+    };
+    let run: ParagraphChild = deletion ? new DeletedTextRun({ ...opts, ...stamp(deletion) }) : insertion ? new InsertedTextRun({ ...opts, ...stamp(insertion) }) : new TextRun(opts);
+    if (deletion && insertion) run = new Revision('w:ins', stamp(insertion), run as XmlComponent) as unknown as ParagraphChild;
+    return [marks.link?.href ? new ExternalHyperlink({ link: marks.link.href, children: [run] }) : run];
   }
-  return out;
 }
 
 const twip = (mm: number) => Math.round(mm * 1440 / 25.4);
@@ -138,6 +167,13 @@ function indentOf(a: Record<string, unknown> | undefined): IParagraphOptions['in
   const l = Number(a?.indentLeft) || 0, r = Number(a?.indentRight) || 0, f = Number(a?.indentFirst) || 0;
   if (!l && !r && !f) return undefined;
   return { left: twip(l), right: r ? twip(r) : undefined, firstLine: f > 0 ? twip(f) : undefined, hanging: f < 0 ? twip(-f) : undefined };
+}
+
+/** Saut de paragraphe ajouté ou supprimé (suivi des modifications). */
+function paraMark(p: ParaMark | null | undefined, ctx: Ctx): IParagraphOptions['run'] {
+  if (!p) return undefined;
+  const a = { id: ++ctx.rev, author: p.author || 'Auteur inconnu', date: p.date || new Date(0).toISOString() };
+  return p.kind === 'ins' ? { insertion: a } : { deletion: a };
 }
 
 async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParagraphOptions> = {}, listLevel = -1): Promise<(Paragraph | Table)[]> {
@@ -149,6 +185,7 @@ async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParag
       alignment: align,
       spacing: ls ? { line: Math.round(240 * ls) } : undefined,
       indent: indentOf(n.attrs),
+      run: paraMark(n.attrs?.pmark as ParaMark | null, ctx),
       tabStops: parseTabs(n.attrs?.tabs).map((t) => ({ type: t.align, position: twip(t.pos), leader: t.leader && t.leader !== 'none' ? t.leader : undefined })),
     };
     // Une image flottante s'ancre au paragraphe qui la suit ; sinon dans un paragraphe à elle.
@@ -245,12 +282,23 @@ function hfParagraph(hf: HeaderFooter, title: string, widthTw: number): Paragrap
   });
 }
 
-export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntry[], title: string): Promise<Blob> {
+export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntry[], title: string, track = false): Promise<Blob> {
   const m = page.margins;
   const theme = DOC_THEMES[page.theme];
   const color = hex(theme.color);
   const textWmm = (page.landscape ? page.height : page.width) - m.left - m.right;
-  const ctx: Ctx = { toc, notes: {}, noteId: 0, textW: Math.round(textWmm * 96 / 25.4), float: [], origs: [] };
+  const ctx: Ctx = { toc, notes: {}, noteId: 0, textW: Math.round(textWmm * 96 / 25.4), float: [], origs: [], rev: 1000, comments: commentRanges(json), commentIds: [] };
+  // Commentaires : chaque réponse est un commentaire rattaché au premier, comme dans Word.
+  const comments: ICommentOptions[] = [];
+  for (const { data } of ctx.comments.list) {
+    const ids: number[] = [];
+    for (const c of [data, ...(data.replies ?? [])]) {
+      ids.push(comments.length);
+      comments.push({ id: comments.length, parentId: ids.length > 1 ? ids[0] : undefined, resolved: !!data.done, author: c.author, initials: initials(c.author), date: new Date(c.date || 0),
+        children: c.text.split('\n').map((t) => new Paragraph(t)) });
+    }
+    ctx.commentIds.push(ids);
+  }
   const levels = (format: (typeof LevelFormat)[keyof typeof LevelFormat], texts: string[]) =>
     texts.map((text, level) => ({ level, format, text, alignment: AlignmentType.LEFT,
       style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } } }));
@@ -263,6 +311,8 @@ export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntr
 
   const doc = new Document({
     title, creator: 'Texte',
+    comments: comments.length ? { children: comments } : undefined,
+    features: track ? { trackRevisions: true } : undefined,
     footnotes: ctx.notes,
     styles: {
       default: {

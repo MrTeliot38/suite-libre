@@ -7,6 +7,7 @@ import { anchorWrap, attrsFromMeta, drawingMlFx, readMeta } from './picture-io';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
 import type { TabStop } from './editor';
+import { newCommentId, type CommentData, type ParaMark, type Reply, type Stamp } from './review';
 /** twips (1/20 pt) → mm, arrondi au centième. */
 const mmOf = (tw: number) => Math.round(tw * 2540 / 1440 / 5) * 5 / 100; // au 0,05 mm près
 
@@ -26,7 +27,8 @@ interface RunProps { b?: boolean; i?: boolean; u?: boolean; strike?: boolean; ve
 interface ParaProps { jc?: string; line?: number; ind?: number; indR?: number; first?: number; tabs?: Map<number, TabStop>; numId?: string; ilvl?: number; pageBreakBefore?: boolean }
 interface Style { name: string; basedOn?: string; rPr?: El; pPr?: El; type: string }
 
-export interface DocxResult { doc: JSONContent; page: PageSettings; warnings: string[] }
+export interface DocxResult { doc: JSONContent; page: PageSettings; warnings: string[]; track?: boolean }
+interface Rev { ins?: Stamp; del?: Stamp }
 
 export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
   const zip = await JSZip.loadAsync(data);
@@ -113,6 +115,44 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
   const fnXml = await text('word/footnotes.xml');
   if (fnXml) for (const f of kids(parseXml(fnXml).documentElement, 'footnote'))
     if (!attr(f, 'type')) footnotes.set(attr(f, 'id')!, Array.from(f.getElementsByTagName('w:t')).map((t) => t.textContent).join('').trim());
+
+  // ---------- Commentaires : fil, réponses, état résolu ----------
+  const stampOf = (el: El): Stamp => ({ author: attr(el, 'author') ?? '', date: (attr(el, 'date') ?? '').replace(/\.\d+Z$/, 'Z') });
+  const threads = new Map<string, { id: string; data: CommentData }>();
+  const cmXml = await text('word/comments.xml');
+  if (cmXml) {
+    const ext = new Map<string, { done: boolean; parent: string | null }>();
+    const exXml = await text('word/commentsExtended.xml');
+    if (exXml) for (const e of kids(parseXml(exXml).documentElement, 'commentEx'))
+      ext.set(e.getAttribute('w15:paraId') ?? '', { done: ['1', 'true'].includes(e.getAttribute('w15:done') ?? ''), parent: e.getAttribute('w15:paraIdParent') });
+    const byPara = new Map<string, string>();
+    const list = kids(parseXml(cmXml).documentElement, 'comment').map((c) => {
+      const ps = Array.from(c.getElementsByTagName('w:p'));
+      const para = ps.at(-1)?.getAttribute('w14:paraId') ?? '';
+      const id = attr(c, 'id')!;
+      if (para) byPara.set(para, id);
+      const body = ps.map((p) => Array.from(p.getElementsByTagName('*')).map((t) => (t.localName === 't' ? t.textContent : t.localName === 'tab' ? '\t' : t.localName === 'br' ? '\n' : '')).join('')).join('\n').trim();
+      return { id, para, reply: { ...stampOf(c), text: body } as Reply };
+    });
+    for (const c of list) {
+      const e = ext.get(c.para);
+      let parent = e?.parent ? byPara.get(e.parent) : undefined;
+      for (let g = 0; parent && g < 20; g++) { const up = ext.get(list.find((x) => x.id === parent)?.para ?? '')?.parent; if (!up) break; parent = byPara.get(up); }
+      const root = parent ? threads.get(parent) : undefined;
+      if (root) { (root.data.replies ??= []).push(c.reply); continue; }
+      threads.set(c.id, { id: newCommentId(), data: { ...c.reply, ...(e?.done ? { done: true } : {}) } });
+    }
+  }
+  const openComments = new Set<string>(), seenComments = new Set<string>();
+  const reviewMarks = (rev: Rev): NonNullable<JSONContent['marks']> => [
+    ...(rev.ins ? [{ type: 'insertion', attrs: rev.ins }] : []), ...(rev.del ? [{ type: 'deletion', attrs: rev.del }] : []),
+    ...[...openComments].map((id) => ({ type: 'comment', attrs: { ...threads.get(id)! } }))];
+  const commentEdge = (n: El): boolean => {
+    const id = attr(n, 'id') ?? '';
+    if (n.localName === 'commentRangeStart') { if (threads.has(id)) { openComments.add(id); seenComments.add(id); } return true; }
+    if (n.localName === 'commentRangeEnd') { openComments.delete(id); return true; }
+    return false;
+  };
 
   // ---------- Images ----------
   const image = async (rid: string | null, relMap: Map<string, string>, folder = 'word/') => {
@@ -218,8 +258,15 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     if (pp.pageBreakBefore) out.push({ type: 'pageBreak' });
     let fieldDepth = 0;
 
-    const runs = async (parent: El, link?: string) => {
+    /** Ajoute un élément au paragraphe, avec ses marques de révision et ses commentaires. */
+    const push = (n: JSONContent, rev: Rev) => {
+      const extra = reviewMarks(rev);
+      if (extra.length) n.marks = [...(n.marks ?? []), ...extra];
+      cur.content!.push(n);
+    };
+    const runs = async (parent: El, link?: string, rev: Rev = {}) => {
       for (const node of kids(parent)) {
+        if (commentEdge(node)) continue;
         switch (node.localName) {
           case 'r': {
             const rp = parseRPr(kid(node, 'rPr'), { ...styleRun, ...parseRPr(styles.get(attr(kid(kid(node, 'rPr'), 'rStyle'), 'val') ?? '')?.rPr) });
@@ -232,43 +279,51 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
               }
               if (c.localName === 'instrText') continue;
               let t = '';
-              if (c.localName === 't') t = c.textContent ?? '';
+              if (c.localName === 't' || c.localName === 'delText') t = c.textContent ?? '';
+              else if (c.localName === 'commentReference') {
+                // Commentaire posé sur un point, sans passage : il s'attache au mot qui précède.
+                const id = attr(c, 'id') ?? '', last = cur.content!.at(-1);
+                if (threads.has(id) && !seenComments.has(id) && last) { seenComments.add(id); last.marks = [...(last.marks ?? []), { type: 'comment', attrs: { ...threads.get(id)! } }]; }
+                continue;
+              }
               else if (c.localName === 'tab') t = '\t';
               else if (c.localName === 'noBreakHyphen') t = '-';
               else if (c.localName === 'sym') t = String.fromCharCode(parseInt(attr(c, 'char') ?? '20', 16) || 32);
               else if (c.localName === 'br' || c.localName === 'cr') {
                 if (attr(c, 'type') === 'page') { cur = block(); blocks.push({ type: 'pageBreak' }, cur); }
-                else cur.content!.push({ type: 'hardBreak' });
+                else push({ type: 'hardBreak' }, rev);
                 continue;
               } else if (c.localName === 'footnoteReference') {
-                cur.content!.push({ type: 'footnote', attrs: { text: footnotes.get(attr(c, 'id')!) ?? '' } });
+                push({ type: 'footnote', attrs: { text: footnotes.get(attr(c, 'id')!) ?? '' } }, rev);
                 continue;
               } else if (c.localName === 'drawing' || c.localName === 'pict') {
-                await drawing(c);
+                await drawing(c, rev);
                 continue;
               }
-              if (t) cur.content!.push({ type: 'text', text: t, marks: marksFor(rp, !!level, link) });
+              if (t) push({ type: 'text', text: t, marks: marksFor(rp, !!level, link) }, rev);
             }
             break;
           }
           case 'hyperlink': {
             const rid = node.getAttribute('r:id');
-            await runs(node, rid ? docRels.get(rid) : undefined);
+            await runs(node, rid ? docRels.get(rid) : undefined, rev);
             break;
           }
-          case 'ins': case 'smartTag': case 'fldSimple': case 'customXml': await runs(node, link); break;
-          case 'sdt': await runs(kid(node, 'sdtContent')!, link); break;
+          case 'ins': case 'moveTo': await runs(node, link, { ...rev, ins: stampOf(node) }); break;
+          case 'del': case 'moveFrom': await runs(node, link, { ...rev, del: stampOf(node) }); break;
+          case 'smartTag': case 'fldSimple': case 'customXml': await runs(node, link, rev); break;
+          case 'sdt': await runs(kid(node, 'sdtContent')!, link, rev); break;
         }
       }
     };
-    const drawing = async (c: El) => {
+    const drawing = async (c: El, rev: Rev) => {
       const docPr = c.getElementsByTagName('wp:docPr')[0];
       const descr = docPr?.getAttribute('descr') ?? '';
       const ext = c.getElementsByTagName('wp:extent')[0];
       const w = ext ? Math.round(Number(ext.getAttribute('cx')) / 9525) : undefined;
       const h = ext ? Math.round(Number(ext.getAttribute('cy')) / 9525) : undefined;
       // Formes et dessins créés par Texte : on retrouve l'objet modifiable.
-      if (descr.startsWith('texte-shape:')) { try { cur.content!.push({ type: 'shape', attrs: JSON.parse(descr.slice(12)) }); return; } catch { /* image ordinaire */ } }
+      if (descr.startsWith('texte-shape:')) { try { push({ type: 'shape', attrs: JSON.parse(descr.slice(12)) }, rev); return; } catch { /* image ordinaire */ } }
       if (descr.startsWith('texte-ink:')) { try { cur = block(); blocks.push({ type: 'ink', attrs: JSON.parse(descr.slice(10)) }, cur); return; } catch { /* image ordinaire */ } }
       const blip = c.getElementsByTagName('a:blip')[0] ?? c.getElementsByTagName('v:imagedata')[0];
       const rid = blip?.getAttribute('r:embed') ?? blip?.getAttribute('r:id') ?? null;
@@ -294,11 +349,13 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
       blocks.push(img, cur);
     };
     await runs(p);
+    const pr = kid(pPr, 'rPr'), pi = kid(pr, 'ins') ?? kid(pr, 'moveTo'), pd = kid(pr, 'del') ?? kid(pr, 'moveFrom');
+    if (pi || pd) cur.attrs = { ...cur.attrs, pmark: { kind: pd ? 'del' : 'ins', ...stampOf((pd ?? pi)!) } as ParaMark };
     for (const b of blocks) {
       if ((b.type === 'paragraph' || b.type === 'heading') && !b.content!.length) delete b.content;
     }
     // On évite les paragraphes vides créés autour d'une image ou d'un saut de page.
-    const cleaned = blocks.length > 1 ? blocks.filter((b) => !((b.type === 'paragraph' || b.type === 'heading') && !b.content)) : blocks;
+    const cleaned = blocks.length > 1 ? blocks.filter((b) => !((b.type === 'paragraph' || b.type === 'heading') && !b.content && !b.attrs?.pmark)) : blocks;
     return { blocks: cleaned, pp, quote: isQuote(styleId), toc: isToc(styleId), level };
   };
 
@@ -387,7 +444,7 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
           await visit(kids(kid(n, 'sdtContent')));
         } else if (n.localName === 'customXml') {
           await visit(kids(n));
-        }
+        } else commentEdge(n);
       }
     };
     await visit(kids(parent));
@@ -427,7 +484,9 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     page.footer = await hf('footerReference');
   }
   if (!content.length) content.push({ type: 'paragraph' });
-  return { doc: { type: 'doc', content }, page, warnings: [...warnings] };
+  const setXml = await text('word/settings.xml');
+  const track = setXml ? on(kid(parseXml(setXml).documentElement, 'trackRevisions')) : false;
+  return { doc: { type: 'doc', content }, page, warnings: [...warnings], track };
 }
 
 /** Texte d'un en-tête ou pied de page Word, avec ses champs (numéro de page…), réparti en 3 zones. */

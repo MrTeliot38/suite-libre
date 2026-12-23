@@ -6,6 +6,7 @@ import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, t
 import { cssToMm, parseTabs, type TabStop, type TocEntry } from './editor';
 import { dataUrlBytes, imageSize, toRaster } from './docx-export';
 import { inkToPng, shapeToPng, type ShapeAttrs } from './objects';
+import { commentRanges, initials, newCommentId, type CommentData, type ParaMark, type Stamp } from './review';
 import { PIC_MARK, attrsFromMeta, preparePicture, readMeta, type PicMeta } from './picture-io';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -13,12 +14,13 @@ const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmln
   'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
   'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" ' +
   'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" ' +
+  'xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" ' +
   'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3"';
 
 // =====================================================================================
 // Écriture
 // =====================================================================================
-export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry[], title: string): Promise<Blob> {
+export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry[], title: string, track = false): Promise<Blob> {
   const zip = new JSZip();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.text', { compression: 'STORE' });
   const theme = DOC_THEMES[page.theme];
@@ -86,7 +88,54 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
     }
   };
 
+  // Révision : zones modifiées (texte supprimé gardé à part) et commentaires.
+  const cm = commentRanges(json);
+  let regions = '', regionN = 0, reopen = '';
+  const info = (s: Stamp) => `<office:change-info><dc:creator>${esc(s.author)}</dc:creator><dc:date>${esc((s.date || '1970-01-01T00:00:00Z').replace(/Z$/, ''))}</dc:date></office:change-info>`;
+  const region = (tag: 'insertion' | 'deletion', s: Stamp, inner = '') => {
+    const id = `ct${++regionN}`;
+    regions += `<text:changed-region xml:id="${id}" text:id="${id}"><text:${tag}>${info(s)}${inner}</text:${tag}></text:changed-region>`;
+    return id;
+  };
+  const annotation = (i: number): string => {
+    const { data } = cm.list[i];
+    return [data, ...(data.replies ?? [])].map((c, k) => `<office:annotation office:name="cm${i}${k ? `r${k}` : ''}"${k ? ` loext:parent-name="cm${i}"` : ''}${data.done ? ' loext:resolved="true"' : ''}>` +
+      `<dc:creator>${esc(c.author)}</dc:creator><dc:date>${esc((c.date || '1970-01-01T00:00:00Z').replace(/Z$/, ''))}</dc:date><loext:sender-initials>${esc(initials(c.author))}</loext:sender-initials>` +
+      `${c.text.split('\n').map((t) => `<text:p>${esc(t)}</text:p>`).join('')}</office:annotation>`).join('');
+  };
+  const annotationEnd = (i: number): string => [0, ...(cm.list[i].data.replies ?? []).map((_, k) => k + 1)].map((k) => `<office:annotation-end office:name="cm${i}${k ? `r${k}` : ''}"/>`).join('');
   const inline = async (nodes: JSONContent[] = []): Promise<string> => {
+    let out = reopen;
+    reopen = '';
+    for (const n of nodes) {
+      for (const i of cm.starts.get(n) ?? []) out += annotation(i);
+      const t = await piece([n]);
+      const ins = n.marks?.find((m) => m.type === 'insertion')?.attrs as Stamp | undefined, del = n.marks?.find((m) => m.type === 'deletion')?.attrs as Stamp | undefined;
+      if (del) out += `<text:change text:change-id="${region('deletion', del, `<text:p text:style-name="Standard">${t}</text:p>`)}"/>`;
+      else if (ins) { const id = region('insertion', ins); out += `<text:change-start text:change-id="${id}"/>${t}<text:change-end text:change-id="${id}"/>`; }
+      else out += t;
+      for (const i of cm.ends.get(n) ?? []) out += annotationEnd(i);
+    }
+    return out;
+  };
+  /** Contenu d'un paragraphe, avec sa marque de fin ajoutée (le passage continue dans le paragraphe suivant). */
+  const inlineOf = async (n: JSONContent): Promise<string> => {
+    const s = await inline(n.content), p = n.attrs?.pmark as ParaMark | null;
+    if (p?.kind !== 'ins') return s;
+    const id = region('insertion', p);
+    reopen = `<text:change-end text:change-id="${id}"/>`;
+    return `${s}<text:change-start text:change-id="${id}"/>`;
+  };
+  /** Paragraphe dont la fin est supprimée : le suivant s'y rattache, la coupure est notée. */
+  const joined = async (nodes: JSONContent[], i: number): Promise<[string, number]> => {
+    let s = await inlineOf(nodes[i]);
+    while ((nodes[i].attrs?.pmark as ParaMark | null)?.kind === 'del' && ['paragraph', 'heading'].includes(nodes[i + 1]?.type ?? '')) {
+      s += `<text:change text:change-id="${region('deletion', nodes[i].attrs!.pmark as ParaMark, '<text:p text:style-name="Standard"/><text:p text:style-name="Standard"/>')}"/>`;
+      s += await inlineOf(nodes[++i]);
+    }
+    return [s, i];
+  };
+  const piece = async (nodes: JSONContent[] = []): Promise<string> => {
     let out = '';
     for (const n of nodes) {
       if (n.type === 'hardBreak') { out += '<text:line-break/>'; continue; }
@@ -126,15 +175,18 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
   const takeFloats = () => { const f = floats; floats = ''; return f; };
   const block = async (nodes: JSONContent[] = [], parent = 'Standard'): Promise<string> => {
     let out = '';
-    for (const n of nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
       // Une image flottante s'ancre au paragraphe qui la suit ; sinon dans un paragraphe à elle.
       if (floats && !['paragraph', 'heading', 'image', 'blockquote', 'bulletList', 'orderedList'].includes(n.type ?? '')) out += `<text:p text:style-name="Standard">${takeFloats()}</text:p>`;
       switch (n.type) {
-        case 'paragraph': { const f = takeFloats(); out += `<text:p text:style-name="${pStyle(paraProps(n.attrs), parent)}">${f}${await inline(n.content)}</text:p>`; break; }
+        case 'paragraph': { const f = takeFloats(); const [s, to] = await joined(nodes, i); i = to; out += `<text:p text:style-name="${pStyle(paraProps(n.attrs), parent)}">${f}${s}</text:p>`; break; }
         case 'heading': {
           const l = n.attrs?.level ?? 1;
           const f = takeFloats();
-          out += `<text:h text:style-name="${pStyle(paraProps(n.attrs), `Heading_20_${l}`)}" text:outline-level="${l}">${f}${await inline(n.content)}</text:h>`;
+          const [s, to] = await joined(nodes, i);
+          i = to;
+          out += `<text:h text:style-name="${pStyle(paraProps(n.attrs), `Heading_20_${l}`)}" text:outline-level="${l}">${f}${s}</text:h>`;
           break;
         }
         case 'blockquote': out += await block(n.content, 'Quotations'); break;
@@ -211,6 +263,8 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
   };
   let body = await block(json.content);
   if (floats) body += `<text:p text:style-name="Standard">${takeFloats()}</text:p>`;
+  if (reopen) body += `<text:p text:style-name="Standard">${reopen}</text:p>`;
+  if (regions || track) body = `<text:tracked-changes${track ? '' : ' text:track-changes="false"'}>${regions}</text:tracked-changes>${body}`;
 
   const fontDecls = [...fonts].map((f) => `<style:font-face style:name="${esc(f)}" svg:font-family="'${esc(f)}'"/>`).join('');
   const autoP = [...pStyles].map(([k, name]) => {
@@ -286,7 +340,7 @@ const a = (el: El | null | undefined, name: string) => el?.getAttribute(name) ??
 
 interface StyleInfo { parent?: string; display?: string; text: Record<string, string>; para: Record<string, string>; graphic?: Record<string, string>; listBullet?: boolean }
 
-export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; page: PageSettings; warnings: string[] }> {
+export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; page: PageSettings; warnings: string[]; track?: boolean }> {
   const zip = await JSZip.loadAsync(data);
   const read = async (p: string) => (await zip.file(p)?.async('string')) ?? null;
   const contentXml = await read('content.xml');
@@ -366,14 +420,63 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
     return marks.length ? marks : undefined;
   };
 
-  const inline = async (el: El, tp: Record<string, string>, out: JSONContent[], blocksOut: JSONContent[], link?: string) => {
+  // Révision : zones modifiées et commentaires.
+  const childText = (el: El, name: string) => Array.from(el.getElementsByTagName(name))[0]?.textContent ?? '';
+  const stampOf = (el: El): Stamp => { const d = childText(el, 'dc:date'); return { author: childText(el, 'dc:creator'), date: d ? `${d.slice(0, 19)}Z` : '' }; };
+  const regions = new Map<string, { kind: string; stamp: Stamp; el: El }>();
+  const tracked = content.getElementsByTagName('text:tracked-changes')[0];
+  for (const r of kids(tracked)) {
+    const k = kids(r)[0];
+    if (k) regions.set(a(r, 'xml:id') ?? a(r, 'text:id') ?? '', { kind: k.localName, stamp: stampOf(kids(k).find((x) => x.localName === 'change-info') ?? k), el: k });
+  }
+  const threads = new Map<string, { id: string; data: CommentData }>();
+  for (const an of Array.from(content.getElementsByTagName('office:annotation'))) {
+    const name = a(an, 'office:name') ?? `§${threads.size}`;
+    const reply = { ...stampOf(an), text: kids(an).filter((x) => x.localName === 'p' || x.localName === 'list').map((x) => x.textContent ?? '').join('\n').trim() };
+    const parent = a(an, 'loext:parent-name') ? threads.get(a(an, 'loext:parent-name')!) : undefined;
+    if (parent) (parent.data.replies ??= []).push(reply);
+    else threads.set(name, { id: newCommentId(), data: { ...reply, ...(a(an, 'loext:resolved') === 'true' ? { done: true } : {}) } });
+  }
+  const ends = new Set(Array.from(content.getElementsByTagName('office:annotation-end')).map((x) => a(x, 'office:name')));
+  const openComments = new Set<string>(), openIns = new Map<string, Stamp>();
+  let deleting: Stamp | null = null;
+  const review = (n: JSONContent): JSONContent => {
+    const ins = deleting ? undefined : [...openIns.values()].at(-1);
+    const extra = [...(ins ? [{ type: 'insertion', attrs: ins }] : []), ...(deleting ? [{ type: 'deletion', attrs: deleting }] : []),
+      ...[...openComments].map((id) => ({ type: 'comment', attrs: { ...threads.get(id)! } }))];
+    return extra.length ? { ...n, marks: [...(n.marks ?? []), ...extra] } : n;
+  };
+  const inline = async (el: El, tp: Record<string, string>, target: JSONContent[], blocksOut: JSONContent[], link?: string) => {
+    const out = { push: (n: JSONContent) => target.push(review(n)) };
     for (const node of Array.from(el.childNodes)) {
+      if (node.nodeType === 1 && /^(change|change-start|change-end|annotation|annotation-end)$/.test((node as El).localName)) {
+        const c = node as El, id = a(c, 'text:change-id') ?? '', name = a(c, 'office:name') ?? '';
+        const reg = regions.get(id);
+        if (c.localName === 'change-start') { if (reg?.kind === 'insertion') openIns.set(id, reg.stamp); }
+        else if (c.localName === 'change-end') openIns.delete(id);
+        else if (c.localName === 'annotation-end') openComments.delete(name);
+        else if (c.localName === 'annotation') {
+          if (!threads.has(name)) continue;
+          if (ends.has(name)) openComments.add(name);
+          else if (target.length) { const last = target[target.length - 1]; last.marks = [...(last.marks ?? []), { type: 'comment', attrs: { ...threads.get(name)! } }]; }
+        } else if (reg?.kind === 'deletion') {
+          // Texte supprimé : remis à sa place, barré ; chaque paragraphe de plus est une coupure supprimée.
+          deleting = reg.stamp;
+          const ps = kids(reg.el).filter((x) => x.localName === 'p' || x.localName === 'h');
+          for (let i = 0; i < ps.length; i++) {
+            if (i) target.push({ type: '§break', attrs: { ...reg.stamp } });
+            await inline(ps[i], { ...tp, ...props(a(ps[i], 'text:style-name'), 'text') }, target, blocksOut);
+          }
+          deleting = null;
+        }
+        continue;
+      }
       if (node.nodeType === 3) { const t = (node.textContent ?? '').replace(/\s+/g, ' '); if (t) out.push({ type: 'text', text: t, marks: marksOf(tp, link) }); continue; }
       if (node.nodeType !== 1) continue;
       const c = node as El;
       switch (c.localName) {
-        case 'span': await inline(c, { ...tp, ...props(a(c, 'text:style-name'), 'text') }, out, blocksOut, link); break;
-        case 'a': await inline(c, tp, out, blocksOut, a(c, 'xlink:href') ?? undefined); break;
+        case 'span': await inline(c, { ...tp, ...props(a(c, 'text:style-name'), 'text') }, target, blocksOut, link); break;
+        case 'a': await inline(c, tp, target, blocksOut, a(c, 'xlink:href') ?? undefined); break;
         case 's': out.push({ type: 'text', text: ' '.repeat(Number(a(c, 'text:c') ?? 1)), marks: marksOf(tp, link) }); break;
         case 'tab': out.push({ type: 'text', text: '\t', marks: marksOf(tp, link) }); break;
         case 'line-break': out.push({ type: 'hardBreak' }); break;
@@ -407,7 +510,7 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
           break;
         }
         case 'soft-page-break': case 'bookmark': case 'bookmark-start': case 'bookmark-end': break;
-        default: await inline(c, tp, out, blocksOut, link);
+        default: await inline(c, tp, target, blocksOut, link);
       }
     }
   };
@@ -443,8 +546,21 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
     await inline(p, props(name, 'text'), inl, extra);
     if (pp['fo:break-before'] === 'page') out.push({ type: 'pageBreak' });
     const node: JSONContent = level ? { type: 'heading', attrs: { ...attrs, level }, content: inl } : { type: 'paragraph', attrs, content: inl };
+    if (openIns.size) node.attrs = { ...node.attrs, pmark: { kind: 'ins', ...[...openIns.values()].at(-1)! } as ParaMark };
+    if (inl.some((n) => n.type === '§break')) {
+      const base = { type: node.type, attrs: node.attrs };
+      let part: JSONContent[] = [];
+      for (const n of inl) {
+        if (n.type !== '§break') { part.push(n); continue; }
+        out.push({ ...base, attrs: { ...base.attrs, pmark: { kind: 'del', ...n.attrs } }, ...(part.length ? { content: part } : {}) });
+        part = [];
+      }
+      node.content = part;
+      inl.splice(0, inl.length, ...part);
+      if (!part.length) { delete node.content; out.push(node); }
+    }
     if (!inl.length) delete node.content;
-    if (inl.length || !extra.length) out.push(node);
+    if (inl.length || (!extra.length && !out.includes(node))) out.push(node);
     out.push(...extra);
     if (pp['fo:break-after'] === 'page') out.push({ type: 'pageBreak' });
     return names.some((n) => /quotation|citation/.test(n)) ? 'quote' : 'p';
@@ -553,5 +669,5 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
   page.header = hf('style:header');
   page.footer = hf('style:footer');
   page.differentFirst = !!mp?.getElementsByTagName('style:header-first')[0];
-  return { doc, page, warnings: [...warnings] };
+  return { doc, page, warnings: [...warnings], track: !!tracked && a(tracked, 'text:track-changes') !== 'false' };
 }

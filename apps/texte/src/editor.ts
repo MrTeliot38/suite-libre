@@ -12,6 +12,8 @@ import Superscript from '@tiptap/extension-superscript';
 import { CharacterCount, Placeholder } from '@tiptap/extensions';
 import { Footnote, Ink, Shape } from './objects';
 import { PaginationExtension } from './pagination';
+import Code from '@tiptap/extension-code';
+import { Review, type ReviewOptions } from './review';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -212,11 +214,14 @@ export const TableOfContents = Node.create({
   },
 });
 
-export function createEditor(mount: HTMLElement, extra: AnyExtension[] = []): Editor {
+export function createEditor(mount: HTMLElement, review: ReviewOptions, extra: AnyExtension[] = []): Editor {
   return new Editor({
     element: mount,
     extensions: [
-      StarterKit.configure({ link: { openOnClick: false, autolink: true }, heading: { levels: [1, 2, 3] } }),
+      StarterKit.configure({ code: false, link: { openOnClick: false, autolink: true }, heading: { levels: [1, 2, 3] } }),
+      // Le code en ligne accepte les marques de révision et les commentaires.
+      Code.extend({ excludes: 'bold italic strike underline textStyle highlight link subscript superscript' }),
+      Review.configure(review),
       TextStyle, Color, FontFamily, FontSize, ParagraphFormat,
       TextAlign.configure({ types: ['heading', 'paragraph'] }),
       Highlight.configure({ multicolor: true }),
