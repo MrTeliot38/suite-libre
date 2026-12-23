@@ -24,6 +24,7 @@ import { readDocx } from './docx-import';
 import { checkDocument } from './a11y-check';
 import { comments, finalDoc, hasReview } from './review';
 import { ReviewPane } from './review-pane';
+import { MailMerge, type MergeSource } from './merge-ui';
 import { readOdt, toOdt } from './odt';
 import { readRtf, toRtf } from './rtf';
 import { pagesToImages } from './export-image';
@@ -68,6 +69,8 @@ const state = {
   pages: 1,
   /** Suivi des modifications activé (enregistré dans le document, comme dans Word). */
   track: false,
+  /** Liste du publipostage liée à ce document. */
+  merge: undefined as MergeSource | undefined,
 };
 
 const shell = new Shell({
@@ -158,6 +161,16 @@ function setMarkup(m: Markup): void {
   paginator.run();
   ribbon.update();
 }
+// ---------- Publipostage ----------
+const merge = new MailMerge({
+  editor, get: () => state.merge, set: (s) => { state.merge = s; }, name: () => state.name,
+  json: () => finalDoc(editor.state).toJSON() as JSONContent,
+  openResult: (name, json) => { const page = state.page; targetTab(); load(name, json, page); markDirty(); },
+  print: () => print(),
+  toDocx: (json, name) => toDocx(json, state.page, headings(editor), name, false),
+  relayout: () => { relayoutTabs(editor.view); paginator.invalidate(); paginator.run(); },
+  update: () => ribbon.update(),
+});
 shell.regions({ document: () => editor.view.dom, focusDocument: () => editor.commands.focus(), panes: () => [nav.el, review.el] });
 
 // ---------- Aides ----------
@@ -450,6 +463,24 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: 'Insérer une note de bas de page', icon: I.TextQuote, size: 'large', shortcut: 'Ctrl+Alt+F', action: insertFootnote },
     ] },
   ] },
+  { id: 'mailings', label: 'Publipostage', groups: [
+    { label: 'Destinataires', controls: [
+      { type: 'button', label: 'Choisir la liste', icon: I.FileSpreadsheet, size: 'large', action: () => void merge.choose() },
+      { type: 'button', label: 'Destinataires', icon: I.Users, size: 'large', isEnabled: () => !!merge.source, action: () => merge.recipients() },
+    ] },
+    { label: 'Champs', controls: [
+      { type: 'menu', label: 'Insérer un champ', icon: I.TextCursorInput, size: 'large', get items() { return merge.fieldMenu(); } },
+      { type: 'button', label: 'Faire correspondre', icon: I.ArrowLeftRight, size: 'large', isEnabled: () => !!merge.source, action: () => merge.match() },
+    ] },
+    { label: 'Aperçu', controls: [
+      { type: 'button', label: 'Aperçu des résultats', icon: I.Eye, size: 'large', isEnabled: () => !!merge.source, isActive: () => merge.previewing, action: () => merge.togglePreview() },
+      { type: 'button', label: 'Destinataire précédent', icon: I.ChevronLeft, isEnabled: () => !!merge.source, action: () => merge.step(-1) },
+      { type: 'button', label: 'Destinataire suivant', icon: I.ChevronRight, isEnabled: () => !!merge.source, action: () => merge.step(1) },
+    ] },
+    { label: 'Terminer', controls: [
+      { type: 'button', label: 'Terminer et fusionner', icon: I.Mails, size: 'large', isEnabled: () => !!merge.source, action: () => merge.finish() },
+    ] },
+  ] },
   { id: 'review', label: 'Révision', groups: [
     { label: 'Commentaires', controls: [
       { type: 'button', label: 'Nouveau commentaire', icon: I.MessageSquarePlus, size: 'large', shortcut: 'Ctrl+Alt+M', action: () => void review.newComment() },
@@ -612,6 +643,7 @@ async function confirmDiscard(): Promise<boolean> {
 }
 function load(name: string, content: string | JSONContent, page: PageSettings = defaultPage(), handle?: unknown, format: SaveFormat = 'docx', libId?: string, track = false): void {
   state.track = track;
+  state.merge = undefined;
   state.name = name;
   state.handle = handle;
   state.libId = libId;
@@ -628,6 +660,7 @@ function load(name: string, content: string | JSONContent, page: PageSettings = 
   docTabs.render();
   paginator.run();
   spell.schedule(100);
+  if (merge.previewing) merge.refresh();
   updateStatus();
   ribbon.update();
 }
@@ -645,7 +678,7 @@ let docCounter = 1;
 // ---------- Onglets : plusieurs documents ouverts ----------
 // Le document affiché vit dans l'éditeur et dans `state` ; les autres gardent leur état complet
 // (texte, historique d'annulation, sélection, mise en page), restauré tel quel au retour sur leur onglet.
-interface DocRec { id: number; name: string; handle: unknown; libId?: string; format: SaveFormat; dirty: boolean; page: PageSettings; lang: Lang; track?: boolean; pm?: EditorState; scroll: number }
+interface DocRec { id: number; name: string; handle: unknown; libId?: string; format: SaveFormat; dirty: boolean; page: PageSettings; lang: Lang; track?: boolean; merge?: MergeSource; pm?: EditorState; scroll: number }
 let nextDocId = 1;
 const docs: DocRec[] = [];
 let current: DocRec = { id: nextDocId++, name: state.name, handle: undefined, format: 'docx', dirty: false, page: state.page, lang: state.lang, scroll: 0 };
@@ -660,14 +693,14 @@ shell.tabsSlot.append(docTabs.el);
 shell.root.classList.add('has-tabs');
 function stash(): void {
   Object.assign(current, { name: state.name, handle: state.handle, libId: state.libId, format: state.format, dirty: state.dirty,
-    page: state.page, lang: state.lang, track: state.track, pm: editor.state, scroll: scroller.scrollTop });
+    page: state.page, lang: state.lang, track: state.track, merge: state.merge, pm: editor.state, scroll: scroller.scrollTop });
 }
 /** Affiche un autre document ouvert. */
 function activate(d: DocRec, keepCurrent = true): void {
   if (d === current && keepCurrent) return;
   if (keepCurrent) stash();
   current = d;
-  Object.assign(state, { name: d.name, handle: d.handle, libId: d.libId, format: d.format, dirty: d.dirty, page: d.page, track: !!d.track });
+  Object.assign(state, { name: d.name, handle: d.handle, libId: d.libId, format: d.format, dirty: d.dirty, page: d.page, track: !!d.track, merge: d.merge });
   if (d.lang !== state.lang) { state.lang = d.lang; spell.setLang(d.lang); (editor.view.dom as HTMLElement).lang = d.lang; }
   applyTheme(pageEl, state.page);
   if (d.pm) editor.view.updateState(d.pm);
@@ -679,6 +712,7 @@ function activate(d: DocRec, keepCurrent = true): void {
   updateStatus();
   ribbon.update();
   rulers?.schedule();
+  if (merge.previewing) merge.refresh();
   scroller.scrollTop = d.scroll;
   docTabs.render();
 }
@@ -1061,4 +1095,4 @@ Object.assign(window as object, { __texteIncoming: () => void receiveAndroidFile
 })();
 
 // Pour les tests automatisés et le débogage.
-Object.assign(window as object, { __texte: { editor, paginator, state, MM_PX, docs } });
+Object.assign(window as object, { __texte: { merge, editor, paginator, state, MM_PX, docs } });

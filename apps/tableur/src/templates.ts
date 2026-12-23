@@ -129,12 +129,23 @@ function notes(): Workbook {
   const wb = new Workbook(false); wb.sheets.push(b.sheet); return wb;
 }
 
+function adherents(): Workbook {
+  const b = new Builder('Adhérents');
+  b.widths(80, 110, 120, 200, 90, 130, 200, 110, 100).freeze(1, 0);
+  b.row(0, 0, ['Civilité', 'Prénom', 'Nom', 'Adresse', 'Code postal', 'Ville', 'E-mail', 'Date de versement', 'Montant'], head('#0F9D7A'));
+  const gens = [['Mme', 'Claire', 'Martin', '12 rue des Lilas', 13001, 'Marseille', '', '15/01/2027', 144], ['M.', 'Karim', 'Bernard', '3 place du Marché', 1000, 'Bourg-en-Bresse', '', '18/01/2027', 180],
+    ['Mme', 'Sophie', 'Petit', '8 avenue Jean Jaurès', 38000, 'Grenoble', '', '02/02/2027', 114]];
+  for (let i = 0; i < 40; i++) for (let c = 0; c < 9; c++) b.put(1 + i, c, gens[i]?.[c] || null, { ...box, ...(c === 4 ? { fmt: '00000' } : c === 7 ? { fmt: 'dd/mm/yyyy' } : c === 8 ? { fmt: EURO } : {}) });
+  const wb = new Workbook(false); wb.sheets.push(b.sheet); return wb;
+}
+
 export interface Template { name: string; desc: string; make: () => Workbook }
 export const TEMPLATES: Template[] = [
   { name: 'Classeur vide', desc: 'Une feuille vierge', make: () => new Workbook() },
   { name: 'Budget mensuel', desc: 'Revenus, dépenses et reste à vivre', make: budget },
   { name: 'Trésorerie de section', desc: 'Journal des recettes et dépenses, solde, synthèse par catégorie', make: tresorerie },
   { name: 'Suivi des cotisations', desc: 'Une ligne par adhérent, un mois par colonne', make: cotisations },
+  { name: 'Fichier des adhérents', desc: 'Adresses et versements, prêt pour le publipostage de Texte', make: adherents },
   { name: 'Feuille de présence', desc: 'Réunions, formations, cours', make: presences },
   { name: 'Relevé de notes', desc: 'Moyenne pondérée et rang', make: notes },
 ];

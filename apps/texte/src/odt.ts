@@ -150,7 +150,7 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
         out += await frame(await shapeToPng(a), a.width, a.height, `texte-shape:${JSON.stringify(a)}`);
         continue;
       }
-      if (n.type !== 'text' || !n.text) continue;
+      if (n.type !== 'mergeField' && (n.type !== 'text' || !n.text)) continue;
       const marks = Object.fromEntries((n.marks ?? []).map((m) => [m.type, m.attrs ?? {}]));
       const ts = marks.textStyle ?? {};
       let props = '';
@@ -164,7 +164,7 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
       if (ts.fontSize) props += ` fo:font-size="${parseFloat(ts.fontSize)}pt"`;
       if (ts.fontFamily) { const f = firstFont(ts.fontFamily); fonts.add(f); props += ` style:font-name="${esc(f)}"`; }
       if (marks.highlight) props += ` fo:background-color="${marks.highlight.color ?? '#FFFF00'}"`;
-      let t = text(n.text);
+      let t = n.type === 'mergeField' ? `<text:database-display text:table-name="" text:table-type="table" text:column-name="${esc(n.attrs?.name ?? '')}" text:database-name="">${text(`«${n.attrs?.name ?? ''}»`)}</text:database-display>` : text(n.text!);
       if (props) t = `<text:span text:style-name="${tStyle(props)}">${t}</text:span>`;
       if (marks.link?.href) t = `<text:a xlink:type="simple" xlink:href="${esc(marks.link.href)}">${t}</text:a>`;
       out += t;
@@ -480,6 +480,7 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
         case 's': out.push({ type: 'text', text: ' '.repeat(Number(a(c, 'text:c') ?? 1)), marks: marksOf(tp, link) }); break;
         case 'tab': out.push({ type: 'text', text: '\t', marks: marksOf(tp, link) }); break;
         case 'line-break': out.push({ type: 'hardBreak' }); break;
+        case 'database-display': { const name = a(c, 'text:column-name'); if (name) out.push({ type: 'mergeField', attrs: { name }, marks: marksOf(tp, link) }); else await inline(c, tp, target, blocksOut, link); break; }
         case 'note': out.push({ type: 'footnote', attrs: { text: (c.getElementsByTagName('text:note-body')[0]?.textContent ?? '').trim() } }); break;
         case 'frame': {
           const desc = c.getElementsByTagName('svg:desc')[0]?.textContent ?? '';

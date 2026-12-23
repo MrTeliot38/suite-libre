@@ -45,7 +45,8 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
       if (n.type === 'hardBreak') { o += '\\line '; continue; }
       if (n.type === 'footnote') { o += `{\\super\\chftn}{\\footnote\\pard\\plain\\fs18{\\super\\chftn} ${esc(n.attrs?.text ?? '')}}`; continue; }
       if (n.type === 'shape') { const a = n.attrs as ShapeAttrs; o += await pict(await shapeToPng(a), a.width, a.height); continue; }
-      if (n.type !== 'text' || !n.text) continue;
+      const field = n.type === 'mergeField' ? String(n.attrs?.name ?? '') : null, plain = field !== null ? `«${field}»` : n.text;
+      if (field === null && n.type !== 'text' || !plain) continue;
       const marks = Object.fromEntries((n.marks ?? []).map((m) => [m.type, m.attrs ?? {}]));
       const ts = marks.textStyle ?? {};
       let f = base;
@@ -59,7 +60,8 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
       if (ts.fontSize) f += `\\fs${Math.round(parseFloat(ts.fontSize) * 2)}`;
       if (ts.fontFamily) f += `\\f${fi(firstFont(ts.fontFamily))}`;
       if (marks.highlight) f += `\\highlight${ci(marks.highlight.color ?? '#ffff00')}`;
-      const t = f ? `{${f} ${esc(n.text)}}` : `{${esc(n.text)}}`;
+      const t = f ? `{${f} ${esc(plain)}}` : `{${esc(plain)}}`;
+      if (field !== null) { o += `{\\field{\\*\\fldinst MERGEFIELD "${esc(field)}"}{\\fldrslt ${t}}}`; continue; }
       o += marks.link?.href ? `{\\field{\\*\\fldinst HYPERLINK "${esc(marks.link.href)}"}{\\fldrslt ${t}}}` : t;
     }
     return o;
@@ -198,6 +200,9 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
   let row: JSONContent[] = [], cellBlocks: JSONContent[] = [], rows: JSONContent[] = [];
   let pendingUnicodeSkip = 0;
   let fldInst = '';
+  /** Champ de fusion en attente : ajouté avec la mise en forme de sa valeur affichée. */
+  let mergeName = '';
+  const putMerge = (mk: JSONContent['marks']) => { if (mergeName) inline.push({ type: 'mergeField', attrs: { name: mergeName }, marks: mk }); mergeName = ''; };
   let deff = 0;
 
   const marks = (c: CharState, linkHref?: string) => {
@@ -233,6 +238,7 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
       case 'header': case 'footer': hfText += t; break;
       case 'pict': pictHex += t.replace(/[^0-9a-fA-F]/g, ''); break;
       case 'fldinst': fldInst += t; break;
+      case 'mergefield': putMerge(marks(g.ch)); break;
     }
   };
   const endPara = () => {
@@ -284,6 +290,7 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
       const ended = g;
       g = stack.pop() ?? g;
       if (ended.dest !== g.dest) {
+        if (ended.dest === 'mergefield') putMerge(marks(g.ch));
         if (ended.dest === 'footnote') { inline.push({ type: 'footnote', attrs: { text: noteText.trim() } }); noteText = ''; }
         if (ended.dest === 'header') { header = hfText; hfText = ''; }
         if (ended.dest === 'footer') { footer = hfText; hfText = ''; }
@@ -325,6 +332,8 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
       if (word === 'fldrslt') {
         // Champ « nombre de pages » d'un en-tête ou pied de page : on garde le champ, pas sa valeur figée.
         const parent = stack.at(-1)?.dest ?? null;
+        const mf = /^\s*MERGEFIELD\s+(?:"([^"]+)"|(\S+))/i.exec(fldInst);
+        if (mf && parent === null) { mergeName = mf[1] ?? mf[2]; g.dest = 'mergefield'; continue; }
         if (/NUMPAGES/.test(fldInst) && (parent === 'header' || parent === 'footer')) { hfText += '{PAGES}'; g.skip = true; g.dest = 'ignorable'; }
         else if (/^\s*PAGE\b/.test(fldInst) && (parent === 'header' || parent === 'footer')) { hfText += '{PAGE}'; g.skip = true; g.dest = 'ignorable'; }
         continue;

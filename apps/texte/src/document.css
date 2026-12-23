@@ -326,3 +326,21 @@ body.painter .doc-content { cursor: copy; }
 .tc-final [data-pk]::after, .tc-original [data-pk]::after { content: none; }
 .st-track { color: var(--accent-strong) !important; font-weight: 600; }
 @media print { .doc-content .cmt, .doc-content .cmt-active { background: transparent; border: 0; } .shell .review-pane { display: none !important; } .shell.review-open { grid-template-columns: minmax(0, 1fr) !important; } }
+
+/* ---------- Publipostage ---------- */
+.merge-field { background: rgba(67, 97, 238, .13); border-radius: 3px; padding: 0 1px; white-space: pre-wrap; }
+.merge-field.ProseMirror-selectednode { outline: 2px solid #4361ee; }
+.merge-preview { background: rgba(15, 157, 122, .13); }
+@media print { .merge-field { background: none; } }
+.mm-dlg fieldset { border: 1px solid var(--border); border-radius: 8px; margin: 0 0 12px; padding: 8px 12px 10px; }
+.mm-dlg legend { font-weight: 600; padding: 0 4px; }
+.mm-file { margin: 0 0 8px; color: var(--text-muted); }
+.mm-scroll { max-height: 46dvh; overflow: auto; border: 1px solid var(--border); border-radius: 6px; }
+.mm-table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.mm-table th { position: sticky; top: 0; background: var(--bg-ribbon); text-align: left; }
+.mm-table th, .mm-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.mm-match { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: center; margin: 6px 0; }
+.mm-sub { margin-left: 24px; }
+.mm-range { display: flex; align-items: center; gap: 6px; }
+.mm-num { width: 76px; }
+.mm-warn { border-left: 3px solid #d9822b; padding-left: 8px; }

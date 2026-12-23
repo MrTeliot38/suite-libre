@@ -257,6 +257,9 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     const blocks: JSONContent[] = [cur];
     if (pp.pageBreakBefore) out.push({ type: 'pageBreak' });
     let fieldDepth = 0;
+    /** Champ de fusion en cours de lecture : son code, puis sa valeur affichée (ignorée, sauf sa mise en forme). */
+    let instr = '', merge: { name: string; rp?: RunProps } | null = null;
+    const mergeName = (s: string) => { const m = /^\s*MERGEFIELD\s+(?:"([^"]+)"|(\S+))/i.exec(s); return m ? (m[1] ?? m[2]) : null; };
 
     /** Ajoute un élément au paragraphe, avec ses marques de révision et ses commentaires. */
     const push = (n: JSONContent, rev: Rev) => {
@@ -273,11 +276,18 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
             for (const c of kids(node)) {
               if (c.localName === 'fldChar') {
                 const t = attr(c, 'fldCharType');
-                if (t === 'begin') fieldDepth++;
-                else if (t === 'end') fieldDepth = Math.max(0, fieldDepth - 1);
+                if (t === 'begin') { fieldDepth++; instr = ''; }
+                else if (t === 'separate') { const name = mergeName(instr); if (name) merge = { name }; }
+                else if (t === 'end') {
+                  fieldDepth = Math.max(0, fieldDepth - 1);
+                  const name = merge?.name ?? mergeName(instr);
+                  if (name) push({ type: 'mergeField', attrs: { name }, marks: marksFor(merge?.rp ?? rp, !!level, link) }, rev);
+                  merge = null; instr = '';
+                }
                 continue;
               }
-              if (c.localName === 'instrText') continue;
+              if (c.localName === 'instrText' || c.localName === 'delInstrText') { instr += c.textContent ?? ''; continue; }
+              if (merge) { if (c.localName !== 'rPr') merge.rp ??= rp; continue; }
               let t = '';
               if (c.localName === 't' || c.localName === 'delText') t = c.textContent ?? '';
               else if (c.localName === 'commentReference') {
@@ -311,7 +321,13 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
           }
           case 'ins': case 'moveTo': await runs(node, link, { ...rev, ins: stampOf(node) }); break;
           case 'del': case 'moveFrom': await runs(node, link, { ...rev, del: stampOf(node) }); break;
-          case 'smartTag': case 'fldSimple': case 'customXml': await runs(node, link, rev); break;
+          case 'fldSimple': {
+            const name = mergeName(attr(node, 'instr') ?? '');
+            if (!name) { await runs(node, link, rev); break; }
+            push({ type: 'mergeField', attrs: { name }, marks: marksFor(parseRPr(kid(kid(node, 'r'), 'rPr'), { ...styleRun }), !!level, link) }, rev);
+            break;
+          }
+          case 'smartTag': case 'customXml': await runs(node, link, rev); break;
           case 'sdt': await runs(kid(node, 'sdtContent')!, link, rev); break;
         }
       }

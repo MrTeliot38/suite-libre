@@ -67,6 +67,15 @@ class Revision extends XmlComponent {
   }
 }
 
+/** Élément Word simple : une balise, un attribut éventuel et son texte. */
+class Raw extends XmlComponent {
+  constructor(tag: string, attrs?: Record<string, string>, text?: string) {
+    super(tag);
+    if (attrs) this.root.push({ _attr: attrs } as unknown as XmlComponent);
+    if (text !== undefined) this.root.push(text);
+  }
+}
+
 interface Ctx {
   /** Révision : numéros des modifications, début et fin des commentaires. */
   rev: number; comments: ReturnType<typeof commentRanges>; commentIds: number[][];
@@ -137,12 +146,13 @@ async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild
       const r = png && await image(png, a.width, a.height, `texte-shape:${JSON.stringify(a)}`);
       return r ? [wrap(r)] : [];
     }
-    if (n.type !== 'text' || !n.text) return [];
+    const field = n.type === 'mergeField' ? String(n.attrs?.name ?? '') : null;
+    if (field === null && (n.type !== 'text' || !n.text)) return [];
     const ts = marks.textStyle ?? {};
     const size = typeof ts.fontSize === 'string' ? parseFloat(ts.fontSize) : undefined;
     const opts: IRunOptions = {
       // Les tabulations deviennent de vraies tabulations Word (<w:tab/>).
-      ...(n.text.includes('\t') ? { children: n.text.split('\t').flatMap((t, k) => (k ? [new Tab(), ...(t ? [t] : [])] : t ? [t] : [])) } : { text: n.text }),
+      ...(!n.text ? {} : n.text.includes('\t') ? { children: n.text.split('\t').flatMap((t, k) => (k ? [new Tab(), ...(t ? [t] : [])] : t ? [t] : [])) } : { text: n.text }),
       bold: 'bold' in marks || undefined,
       italics: 'italic' in marks || undefined,
       underline: 'underline' in marks ? {} : undefined,
@@ -155,6 +165,12 @@ async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild
       shading: marks.highlight ? { type: ShadingType.CLEAR, color: 'auto', fill: hex(marks.highlight.color) ?? 'FFFF00' } : undefined,
       style: marks.link ? 'Hyperlink' : undefined,
     };
+    if (field !== null) {
+      // Champ de fusion : même écriture que Word (MERGEFIELD), relu par Word et LibreOffice.
+      const sp = { 'xml:space': 'preserve' }, char = (t: string) => new Raw('w:fldChar', { 'w:fldCharType': t });
+      const parts = [char('begin'), new Raw(deletion ? 'w:delInstrText' : 'w:instrText', sp, ` MERGEFIELD "${field.replace(/"/g, '')}" `), char('separate'), new Raw(deletion ? 'w:delText' : 'w:t', sp, `«${field}»`), char('end')];
+      return parts.map((c) => wrap(new TextRun({ ...opts, children: [c as unknown as string] })));
+    }
     let run: ParagraphChild = deletion ? new DeletedTextRun({ ...opts, ...stamp(deletion) }) : insertion ? new InsertedTextRun({ ...opts, ...stamp(insertion) }) : new TextRun(opts);
     if (deletion && insertion) run = new Revision('w:ins', stamp(insertion), run as XmlComponent) as unknown as ParagraphChild;
     return [marks.link?.href ? new ExternalHyperlink({ link: marks.link.href, children: [run] }) : run];
