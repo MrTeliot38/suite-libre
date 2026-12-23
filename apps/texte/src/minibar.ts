@@ -1,6 +1,7 @@
 // Mini-barre d'outils au-dessus du texte sélectionné, comme dans Word.
 // Très utile sur iPad et téléphone : les commandes courantes sont sous le doigt.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 import { h, icon, openMenu, type IconNode } from '@suite/ui';
@@ -22,26 +23,26 @@ export function createMiniBar(editor: Editor, scroller: HTMLElement): { hide: ()
     updaters.push(() => { const v = get(); bar.style.background = v; if (/^#[0-9a-f]{6}$/i.test(v)) input.value = v; });
     return h('label', { class: 'mb-btn rb-color', title: label }, icon(ic, 17), bar, input);
   };
-  const caseBtn: HTMLButtonElement = h('button', { class: 'mb-btn', title: 'Modifier la casse (Maj+F3)', 'aria-label': 'Modifier la casse',
+  const caseBtn: HTMLButtonElement = h('button', { class: 'mb-btn', title: $L('Modifier la casse (Maj+F3)'), 'aria-label': $L('Modifier la casse'),
     onclick: (e: Event) => { e.stopPropagation(); openMenu(caseBtn, CASE_MODES.map((m) => ({ label: m.label, action: () => changeCase(editor, m.mode) }))); } },
   icon(I.CaseSensitive, 19));
   const align = (v: 'left' | 'center' | 'right' | 'justify', label: string, ic: IconNode) =>
     btn(label, ic, () => run().setTextAlign(v).run(), () => editor.isActive({ textAlign: v }));
 
-  const bar = h('div', { class: 'mini-bar', role: 'toolbar', 'aria-label': 'Mise en forme rapide', onmousedown: keep },
-    btn('Gras (Ctrl+G)', I.Bold, () => run().toggleBold().run(), () => editor.isActive('bold')),
-    btn('Italique (Ctrl+I)', I.Italic, () => run().toggleItalic().run(), () => editor.isActive('italic')),
-    btn('Souligné (Ctrl+U)', I.Underline, () => run().toggleUnderline().run(), () => editor.isActive('underline')),
-    color('Couleur de police', I.Baseline, () => editor.getAttributes('textStyle').color ?? '#c00000', (c) => run().setColor(c).run()),
-    color('Surlignage', I.Highlighter, () => editor.getAttributes('highlight').color ?? '#ffff00', (c) => run().setHighlight({ color: c }).run()),
+  const bar = h('div', { class: 'mini-bar', role: 'toolbar', 'aria-label': $L('Mise en forme rapide'), onmousedown: keep },
+    btn($L('Gras (Ctrl+G)'), I.Bold, () => run().toggleBold().run(), () => editor.isActive('bold')),
+    btn($L('Italique (Ctrl+I)'), I.Italic, () => run().toggleItalic().run(), () => editor.isActive('italic')),
+    btn($L('Souligné (Ctrl+U)'), I.Underline, () => run().toggleUnderline().run(), () => editor.isActive('underline')),
+    color($L('Couleur de police'), I.Baseline, () => editor.getAttributes('textStyle').color ?? '#c00000', (c) => run().setColor(c).run()),
+    color($L('Surlignage'), I.Highlighter, () => editor.getAttributes('highlight').color ?? '#ffff00', (c) => run().setHighlight({ color: c }).run()),
     caseBtn,
     h('span', { class: 'mb-sep' }),
-    align('left', 'Aligner à gauche (Ctrl+Maj+G)', I.AlignLeft),
-    align('center', 'Centrer (Ctrl+E)', I.AlignCenter),
-    align('right', 'Aligner à droite (Ctrl+Maj+D)', I.AlignRight),
-    align('justify', 'Justifier (Ctrl+J)', I.AlignJustify),
+    align('left', $L('Aligner à gauche (Ctrl+Maj+G)'), I.AlignLeft),
+    align('center', $L('Centrer (Ctrl+E)'), I.AlignCenter),
+    align('right', $L('Aligner à droite (Ctrl+Maj+D)'), I.AlignRight),
+    align('justify', $L('Justifier (Ctrl+J)'), I.AlignJustify),
     h('span', { class: 'mb-sep' }),
-    btn('Puces', I.List, () => run().toggleBulletList().run(), () => editor.isActive('bulletList')),
+    btn($L('Puces'), I.List, () => run().toggleBulletList().run(), () => editor.isActive('bulletList')),
   );
   bar.hidden = true;
   document.body.append(bar);

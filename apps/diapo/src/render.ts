@@ -1,6 +1,7 @@
 // Affichage d'une diapositive en HTML : le même rendu sert à l'édition, aux miniatures, au diaporama,
 // à l'impression et à l'export en images.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale } from '@suite/ui/i18n';
 import { displayPicture, h, pictureStyle } from '@suite/ui';
 import { PROMPTS, bgCss, fontStack, slideBg, themeOf, type Theme } from './design';
 import { chartSummary, chartSvg } from './chart';
@@ -58,7 +59,7 @@ export function renderSlide(slide: Slide, pres: Presentation, opts: RenderOpts =
     const style = `color:${t.text};opacity:.75;font-family:${fontStack(t.body).replace(/"/g, "'")};font-size:${12 * PT}px`;
     const y = hh - 50;
     if (f.date) root.append(h('div', { class: 'el foot', style: `${style};left:${w * 0.069}px;top:${y}px;width:${w * 0.225}px` },
-      new Intl.DateTimeFormat('fr-FR').format(new Date())));
+      new Intl.DateTimeFormat(locale).format(new Date())));
     if (f.text) root.append(h('div', { class: 'el foot', style: `${style};left:${w * 0.33}px;top:${y}px;width:${w * 0.34}px;text-align:center` }, f.text));
     if (f.number && opts.number) root.append(h('div', { class: 'el foot', style: `${style};left:${w * 0.706}px;top:${y}px;width:${w * 0.225}px;text-align:right` }, String(opts.number)));
   }
@@ -170,7 +171,7 @@ function renderPic(e: PicEl): HTMLElement {
 function renderMedia(e: MediaEl): HTMLElement {
   const el = box(e);
   el.classList.add(`av-${e.kind}`);
-  el.append(h('img', { src: e.poster, alt: e.alt ?? e.name ?? (e.kind === 'video' ? 'Vidéo' : 'Son'), draggable: 'false' }));
+  el.append(h('img', { src: e.poster, alt: e.alt ?? e.name ?? (e.kind === 'video' ? $L('Vidéo') : $L('Son')), draggable: 'false' }));
   if (e.kind === 'video') {
     const s = svg('svg', { class: 'av-badge', viewBox: '0 0 48 48', width: 72, height: 72 });
     s.append(svg('circle', { cx: 24, cy: 24, r: 23, fill: '#000', 'fill-opacity': 0.55 }), svg('path', { d: 'M19 14L35 24L19 34Z', fill: '#fff' }));

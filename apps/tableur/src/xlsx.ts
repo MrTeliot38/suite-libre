@@ -1,6 +1,8 @@
 // Classeurs Excel (.xlsx) : lecture et écriture.
 // Valeurs, formules (y compris partagées), styles, formats de nombre, fusions, largeurs, volets figés.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, lang } from '@suite/ui/i18n';
+import { ACCOUNTING, DATE_CODE, DATE_TIME_CODE, MONEY, moneyCode } from './numfmt';
 import JSZip from 'jszip';
 import { Sheet, Workbook, CellError, colName, parseCellName, styleKey, type Cell, type Style, type Border, type BorderStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { shiftFormula } from './formula';
@@ -50,11 +52,11 @@ export const argb = (c: string) => 'FF' + c.replace('#', '').toUpperCase().padSt
 
 // Formats de nombre intégrés d'Excel (affichés à la française).
 const BUILTIN_FMT: Record<number, string> = {
-  0: 'General', 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 5: '#,##0 "€";-#,##0 "€"', 6: '#,##0 "€";[Red]-#,##0 "€"',
-  7: '#,##0.00 "€";-#,##0.00 "€"', 8: '#,##0.00 "€";[Red]-#,##0.00 "€"', 9: '0%', 10: '0.00%', 11: '0.00E+00', 12: '# ?/?', 13: '# ??/??',
-  14: 'dd/mm/yyyy', 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'hh:mm', 21: 'hh:mm:ss',
-  22: 'dd/mm/yyyy hh:mm', 37: '#,##0 ;(#,##0)', 38: '#,##0 ;[Red](#,##0)', 39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;[Red](#,##0.00)',
-  44: '_-* #,##0.00 "€"_-;-* #,##0.00 "€"_-;_-* "-"?? "€"_-;_-@_-', 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 48: '##0.0E+0', 49: '@',
+  0: 'General', 1: '0', 2: '0.00', 3: '#,##0', 4: '#,##0.00', 5: `${moneyCode(0)};-${moneyCode(0)}`, 6: `${moneyCode(0)};[Red]-${moneyCode(0)}`,
+  7: `${MONEY};-${MONEY}`, 8: `${MONEY};[Red]-${MONEY}`, 9: '0%', 10: '0.00%', 11: '0.00E+00', 12: '# ?/?', 13: '# ??/??',
+  14: DATE_CODE, 15: 'd-mmm-yy', 16: 'd-mmm', 17: 'mmm-yy', 18: 'h:mm AM/PM', 19: 'h:mm:ss AM/PM', 20: 'hh:mm', 21: 'hh:mm:ss',
+  22: DATE_TIME_CODE, 37: '#,##0 ;(#,##0)', 38: '#,##0 ;[Red](#,##0)', 39: '#,##0.00;(#,##0.00)', 40: '#,##0.00;[Red](#,##0.00)',
+  44: lang === 'fr' ? '_-* #,##0.00 "€"_-;-* #,##0.00 "€"_-;_-* "-"?? "€"_-;_-@_-' : ACCOUNTING, 45: 'mm:ss', 46: '[h]:mm:ss', 47: 'mm:ss.0', 48: '##0.0E+0', 49: '@',
 };
 const BUILTIN_ID: Record<string, number> = { General: 0, '0': 1, '0.00': 2, '#,##0': 3, '#,##0.00': 4, '0%': 9, '0.00%': 10, '0.00E+00': 11, '@': 49 };
 
@@ -161,18 +163,18 @@ export async function readXlsx(data: ArrayBuffer): Promise<ReadResult> {
   let images = 0, unsupported = 0;
   let active = +(attr(all(wbXml, 'workbookView')[0], 'activeTab') ?? 0);
   for (const se of sheetEls) {
-    const name = attr(se, 'name') ?? `Feuil${wb.sheets.length + 1}`;
+    const name = attr(se, 'name') ?? $L('Feuil{0}', wb.sheets.length + 1);
     const rid = se.getAttribute('r:id') ?? Array.from(se.attributes).find((a) => a.localName === 'id')?.value ?? '';
     let target = relTarget.get(rid) ?? '';
     if (!target) continue;
     target = target.startsWith('/') ? target.slice(1) : 'xl/' + target.replace(/^\.\//, '');
     const xml = await text(target);
-    if (!xml) { warnings.push(`feuille « ${name} » illisible`); continue; }
-    if (attr(se, 'state') === 'hidden' || attr(se, 'state') === 'veryHidden') warnings.push(`la feuille masquée « ${name} » est affichée`);
+    if (!xml) { warnings.push($L('feuille « {0} » illisible', name)); continue; }
+    if (attr(se, 'state') === 'hidden' || attr(se, 'state') === 'veryHidden') warnings.push($L('la feuille masquée « {0} » est affichée', name));
     const sheet = new Sheet(name.slice(0, 31));
     const sheetDoc = parseXml(xml);
     readSheet(sheetDoc, sheet, shared, xfs, date1904);
-    try { readSheetExtras(sheetDoc.documentElement, sheet, dxfs); } catch { warnings.push(`certaines règles de la feuille « ${name} » n’ont pas pu être lues`); }
+    try { readSheetExtras(sheetDoc.documentElement, sheet, dxfs); } catch { warnings.push($L('certaines règles de la feuille « {0} » n’ont pas pu être lues', name)); }
     // Graphiques et images (dessin relié à la feuille), commentaires.
     const dir = target.replace(/[^/]+$/, '');
     const srelsXml = await text(`${dir}_rels/${target.split('/').pop()}.rels`);
@@ -187,17 +189,17 @@ export async function readXlsx(data: ArrayBuffer): Promise<ReadResult> {
     for (const rel of srels) {
       if (!/\/comments$/.test(attr(rel, 'Type') ?? '')) continue;
       const cx = await text(pathOf(attr(rel, 'Target') ?? ''));
-      if (cx) try { readComments(sheet, cx); } catch { warnings.push(`les commentaires de la feuille « ${name} » n’ont pas pu être lus`); }
+      if (cx) try { readComments(sheet, cx); } catch { warnings.push($L('les commentaires de la feuille « {0} » n’ont pas pu être lus', name)); }
     }
     wb.sheets.push(sheet);
   }
-  if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
+  if (!wb.sheets.length) wb.sheets.push(new Sheet($L('Feuil1')));
   const custom = await text('docProps/custom.xml');
   const tcdProp = custom ? all(parseXml(custom), 'property').find((p) => attr(p, 'name') === 'TableurTCD') : undefined;
   if (tcdProp?.textContent) pivotsFromJson(wb.sheets, tcdProp.textContent);
-  if (unsupported) warnings.push(`${unsupported} objet${unsupported > 1 ? 's' : ''} (graphique d’un type non pris en charge, forme…) ne ${unsupported > 1 ? 'sont' : 'est'} pas affiché${unsupported > 1 ? 's' : ''}`);
-  if (images) warnings.push(`${images} image${images > 1 ? 's' : ''} d’un format non pris en charge ne ${images > 1 ? 'sont' : 'est'} pas affichée${images > 1 ? 's' : ''}`);
-  if (zip.file(/^xl\/pivotTables\//).length) warnings.push('les tableaux croisés dynamiques sont gardés comme simples valeurs');
+  if (unsupported) warnings.push($L('{0} objet{1} (graphique d’un type non pris en charge, forme…) ne {2} pas affiché{3}', unsupported, unsupported > 1 ? 's' : '', unsupported > 1 ? 'sont' : 'est', unsupported > 1 ? 's' : ''));
+  if (images) warnings.push($L('{0} image{1} d’un format non pris en charge ne {2} pas affichée{3}', images, images > 1 ? 's' : '', images > 1 ? 'sont' : 'est', images > 1 ? 's' : ''));
+  if (zip.file(/^xl\/pivotTables\//).length) warnings.push($L('les tableaux croisés dynamiques sont gardés comme simples valeurs'));
   active = Math.min(Math.max(0, active), wb.sheets.length - 1);
   return { wb, warnings, active };
 }

@@ -1,5 +1,6 @@
 // Modèle du classeur : feuilles, cellules, styles. Indépendant de l'affichage et des formats de fichier.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import type { PicFx } from '@suite/ui';
 
 /** Erreur de calcul, avec son code anglais (celui des fichiers) ; l'affichage la traduit. */
@@ -186,14 +187,14 @@ export class Sheet {
 
 export class Workbook {
   sheets: Sheet[] = [];
-  constructor(empty = true) { if (empty) this.sheets.push(new Sheet('Feuil1')); }
+  constructor(empty = true) { if (empty) this.sheets.push(new Sheet($L('Feuil1'))); }
   sheet(name: string): Sheet | undefined {
     const n = name.toLowerCase();
     return this.sheets.find((s) => s.name.toLowerCase() === n);
   }
   /** Nom libre pour une nouvelle feuille : Feuil2, Feuil3… */
   nextSheetName(): string {
-    for (let i = this.sheets.length + 1; ; i++) if (!this.sheet(`Feuil${i}`)) return `Feuil${i}`;
+    for (let i = this.sheets.length + 1; ; i++) if (!this.sheet($L('Feuil{0}', i))) return $L('Feuil{0}', i);
   }
 }
 

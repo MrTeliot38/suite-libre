@@ -6,6 +6,7 @@
 // par un espace. Comme le flux a une période fixe (hauteur de page + espace), il peut aussi être
 // réparti en colonnes CSS : c'est ainsi qu'est obtenu l'affichage « Côte à côte ».
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -384,7 +385,7 @@ export class Paginator {
     const hf = (which: 'header' | 'footer', data: HeaderFooter, k: number, x: number, y: number) => {
       const el = document.createElement('div');
       el.className = `pg-hf ${which} ${hfIsEmpty(data) ? 'empty' : ''}`;
-      el.title = `Double-cliquez pour modifier ${which === 'header' ? "l'en-tête" : 'le pied de page'}`;
+      el.title = $L('Double-cliquez pour modifier {0}', which === 'header' ? $L('l\'en-tête') : $L('le pied de page'));
       Object.assign(el.style, { left: px(x + g.mLeft), width: px(g.textW) });
       if (which === 'header') el.style.top = px(y + hfTop);
       else el.style.top = px(y + g.pageH - hfBottom);
@@ -418,7 +419,7 @@ export class Paginator {
           const sup = document.createElement('sup');
           sup.textContent = String(note.n);
           d.append(sup, ' ', note.text || '…');
-          d.title = 'Cliquez pour modifier la note';
+          d.title = $L('Cliquez pour modifier la note');
           d.addEventListener('click', () => this.hooks.editFootnote(note.pos));
           box.append(d);
         }

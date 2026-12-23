@@ -2,6 +2,7 @@
 // En interne et dans les fichiers, les formules sont en anglais (« SUM(A1:B2,3.5) ») ;
 // à l'écran, elles sont en français (« SOMME(A1:B2;3,5) »), comme dans Excel en français.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, lang } from '@suite/ui/i18n';
 import { colIndex, colName } from './model';
 import { ERROR_EN, ERROR_FR } from './numfmt';
 
@@ -53,6 +54,10 @@ const EN_OF_FR: Record<string, string> = Object.fromEntries(Object.entries(FR_NA
 /** Nom anglais d'une fonction tapée en français ou en anglais. */
 export const toEnName = (n: string) => { const u = n.toUpperCase().replace(/^_XLFN\./, ''); return EN_OF_FR[u] ?? u; };
 export const toFrName = (en: string) => FR_NAMES[en] ?? en;
+/** Nom affiché d'une fonction, dans la langue de l'interface. */
+export const localName = (en: string) => (lang === 'fr' ? toFrName(en) : en);
+/** Séparateur des arguments. */
+export const ARG_SEP = lang === 'fr' ? ';' : ',';
 
 // ---------- Lecture ----------
 interface Tok { t: 'num' | 'str' | 'err' | 'id' | 'op' | 'lp' | 'rp' | 'sep' | 'lb' | 'rb' | 'rowsep' | 'colon' | 'pct' | 'sheet'; v: string; n?: number }
@@ -75,7 +80,7 @@ function tokenize(src: string, loc: Locale): Tok[] {
         if (src[i] === '"') { if (src[i + 1] === '"') { s += '"'; i += 2; continue; } break; }
         s += src[i++];
       }
-      if (src[i] !== '"') throw new FormulaError('Guillemet fermant manquant');
+      if (src[i] !== '"') throw new FormulaError($L('Guillemet fermant manquant'));
       i++;
       toks.push({ t: 'str', v: s });
       continue;
@@ -88,7 +93,7 @@ function tokenize(src: string, loc: Locale): Tok[] {
         s += src[i++];
       }
       i++;
-      if (src[i] !== '!') throw new FormulaError('Nom de feuille incorrect');
+      if (src[i] !== '!') throw new FormulaError($L('Nom de feuille incorrect'));
       i++;
       toks.push({ t: 'sheet', v: s });
       continue;
@@ -97,7 +102,7 @@ function tokenize(src: string, loc: Locale): Tok[] {
       const all = { ...ERROR_FR, ...ERROR_EN };
       const hit = Object.keys(all).concat(Object.values(ERROR_FR)).sort((a, b) => b.length - a.length)
         .find((e) => src.substr(i, e.length).toUpperCase() === e.toUpperCase());
-      if (!hit) throw new FormulaError('Erreur inconnue');
+      if (!hit) throw new FormulaError($L('Erreur inconnue'));
       toks.push({ t: 'err', v: ERROR_EN[hit.toUpperCase()] ?? hit.toUpperCase() });
       i += hit.length;
       continue;
@@ -139,7 +144,8 @@ function tokenize(src: string, loc: Locale): Tok[] {
     if (ch === sep) { toks.push({ t: inArr && loc === 'fr' ? 'rowsep' : 'sep', v: ch }); i++; continue; }
     // Tolérance : virgule en anglais saisie par erreur dans une formule française, et inversement.
     if (loc === 'fr' && ch === ',' && !inArr) { toks.push({ t: 'sep', v: ch }); i++; continue; }
-    throw new FormulaError(`Caractère inattendu : ${ch}`);
+    if (loc === 'en' && ch === ';') { toks.push({ t: 'sep', v: ch }); i++; continue; }
+    throw new FormulaError($L('Caractère inattendu : {0}', ch));
   }
   return toks;
 }
@@ -154,7 +160,7 @@ export function parse(src: string, loc: Locale = 'en'): Node {
   const peek = () => toks[p];
   const eat = (t: Tok['t'], v?: string) => {
     const tk = toks[p];
-    if (!tk || tk.t !== t || (v !== undefined && tk.v !== v)) throw new FormulaError('Formule incomplète ou mal formée');
+    if (!tk || tk.t !== t || (v !== undefined && tk.v !== v)) throw new FormulaError($L('Formule incomplète ou mal formée'));
     p++;
     return tk;
   };
@@ -198,7 +204,7 @@ export function parse(src: string, loc: Locale = 'en'): Node {
   }
   function primary(): Node {
     const t = peek();
-    if (!t) throw new FormulaError('Formule incomplète');
+    if (!t) throw new FormulaError($L('Formule incomplète'));
     if (t.t === 'num') {
       p++;
       // Lignes entières : « 1:3 ».
@@ -228,7 +234,7 @@ export function parse(src: string, loc: Locale = 'en'): Node {
     if (t.t === 'sheet') {
       p++;
       const a = toks[p++];
-      if (!a) throw new FormulaError('Référence incomplète');
+      if (!a) throw new FormulaError($L('Référence incomplète'));
       return refOrRange(t.v, a);
     }
     if (t.t === 'id') {
@@ -252,7 +258,7 @@ export function parse(src: string, loc: Locale = 'en'): Node {
       if (up === 'FAUX' || up === 'FALSE') return { k: 'bool', v: false };
       return refOrRange(undefined, t);
     }
-    throw new FormulaError('Formule mal formée');
+    throw new FormulaError($L('Formule mal formée'));
   }
   function refOrRange(sheet: string | undefined, a: Tok): Node {
     if (a.t === 'num' && peek()?.t === 'colon') { p++; const b = toks[p++]; return wholeRows(sheet, a.v, b?.v ?? ''); }
@@ -263,7 +269,7 @@ export function parse(src: string, loc: Locale = 'en'): Node {
         p++;
         let b = toks[p++];
         if (b?.t === 'sheet') b = toks[p++];
-        if (!b || !CELL_RE.test(b.v)) throw new FormulaError('Plage incorrecte');
+        if (!b || !CELL_RE.test(b.v)) throw new FormulaError($L('Plage incorrecte'));
         const r2 = ref(b.v);
         return { k: 'range', sheet, r1: r1.r, c1: r1.c, r2: r2.r, c2: r2.c, ar1: r1.ar, ac1: r1.ac, ar2: r2.ar, ac2: r2.ac };
       }
@@ -275,23 +281,23 @@ export function parse(src: string, loc: Locale = 'en'): Node {
       return { k: 'range', sheet, r1: 0, r2: MAX_ROW, c1: colIndex(a.v.replace('$', '')), c2: colIndex(b.v.replace('$', '')),
         ar1: true, ar2: true, ac1: a.v.startsWith('$'), ac2: b.v.startsWith('$'), whole: 'col' };
     }
-    if (sheet !== undefined) throw new FormulaError('Référence incorrecte');
+    if (sheet !== undefined) throw new FormulaError($L('Référence incorrecte'));
     return { k: 'name', v: a.v };
   }
   function wholeRows(sheet: string | undefined, a: string, b: string): Node {
     const ra = parseInt(a.replace('$', ''), 10) - 1, rb = parseInt(b.replace('$', ''), 10) - 1;
-    if (!(ra >= 0) || !(rb >= 0)) throw new FormulaError('Plage incorrecte');
+    if (!(ra >= 0) || !(rb >= 0)) throw new FormulaError($L('Plage incorrecte'));
     return { k: 'range', sheet, r1: ra, r2: rb, c1: 0, c2: MAX_COL, ar1: a.startsWith('$'), ar2: b.startsWith('$'), ac1: true, ac2: true, whole: 'row' };
   }
   function ref(s: string): { r: number; c: number; ar: boolean; ac: boolean } {
     const m = /^(\$?)([A-Za-z]{1,3})(\$?)(\d+)$/.exec(s)!;
     const c = colIndex(m[2]), r = parseInt(m[4], 10) - 1;
-    if (c > MAX_COL || r > MAX_ROW || r < 0) throw new FormulaError('Référence hors de la feuille');
+    if (c > MAX_COL || r > MAX_ROW || r < 0) throw new FormulaError($L('Référence hors de la feuille'));
     return { r, c, ac: !!m[1], ar: !!m[3] };
   }
 
   const node = expr();
-  if (p < toks.length) throw new FormulaError('Formule mal formée');
+  if (p < toks.length) throw new FormulaError($L('Formule mal formée'));
   return node;
 }
 
@@ -334,11 +340,11 @@ export function print(n: Node, loc: Locale = 'en'): string {
 }
 
 /** Traduit une formule stockée (anglais) pour l'affichage ; laisse le texte tel quel s'il est illisible. */
-export function toLocal(f: string, loc: Locale = 'fr'): string {
+export function toLocal(f: string, loc: Locale = lang): string {
   try { return print(parse(f, 'en'), loc); } catch { return f; }
 }
 /** Traduit une formule saisie (français) en anglais pour le stockage. Lève FormulaError si elle est mal formée. */
-export function fromLocal(f: string, loc: Locale = 'fr'): string {
+export function fromLocal(f: string, loc: Locale = lang): string {
   return print(parse(f, loc), 'en');
 }
 
@@ -428,7 +434,7 @@ function mapRefs(n: Node, fn: (n: Node) => Node): Node {
 }
 
 /** Références d'une formule (pour les colorier pendant la saisie). */
-export function refsOf(src: string, loc: Locale = 'fr'): { sheet?: string; r1: number; c1: number; r2: number; c2: number }[] {
+export function refsOf(src: string, loc: Locale = lang): { sheet?: string; r1: number; c1: number; r2: number; c2: number }[] {
   let node: Node;
   // Formule en cours de saisie : on ferme les parenthèses et guillemets laissés ouverts.
   const quotes = (src.match(/"/g) ?? []).length % 2 ? '"' : '';

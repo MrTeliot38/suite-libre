@@ -5,6 +5,7 @@
 //   et on les retire en les tirant hors de la règle. Double-clic : boîte « Tabulations ».
 // Alt pendant le glissement : réglage fin, sans aimantation.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, dec } from '@suite/ui/i18n';
 import type { Editor } from '@tiptap/core';
 import { h } from '@suite/ui';
 import { MM_PX, type Margins, type PageGeometry, type PageSettings } from './page';
@@ -24,8 +25,8 @@ export interface RulerHost {
 }
 
 const T = 22; // épaisseur des règles
-const cm = (mm: number) => `${(mm / 10).toFixed(2).replace('.', ',')} cm`;
-const TAB_NAMES: Record<TabAlign, string> = { left: 'gauche', center: 'centrée', right: 'droite', decimal: 'décimale' };
+const cm = (mm: number) => `${dec((mm / 10).toFixed(2))} cm`;
+const TAB_NAMES: Record<TabAlign, string> = { left: $L('gauche'), center: $L('centrée'), right: $L('droite'), decimal: $L('décimale') };
 const TAB_ICON: Record<TabAlign, string> = {
   left: '<path d="M4 2v8h7"/>',
   center: '<path d="M7 2v8M2 10h10"/>',
@@ -95,8 +96,8 @@ export class Rulers {
     const order: TabAlign[] = ['left', 'center', 'right', 'decimal'];
     this.tabType = set ?? order[(order.indexOf(this.tabType) + 1) % order.length];
     this.corner.innerHTML = svg(TAB_ICON[this.tabType]);
-    this.corner.title = `Tabulation ${TAB_NAMES[this.tabType]} — cliquez pour changer de type, puis cliquez sur la règle pour poser un taquet`;
-    this.corner.setAttribute('aria-label', `Type de tabulation : ${TAB_NAMES[this.tabType]}`);
+    this.corner.title = $L('Tabulation {0} — cliquez pour changer de type, puis cliquez sur la règle pour poser un taquet', TAB_NAMES[this.tabType]);
+    this.corner.setAttribute('aria-label', $L('Type de tabulation : {0}', TAB_NAMES[this.tabType]));
   }
 
   // ---------- Géométrie ----------
@@ -254,12 +255,12 @@ export class Rulers {
     };
     const down = '<path d="M1 1h10v3L6 8 1 4z" fill="var(--ruler-mark)"/>';
     const up = '<path d="M1 8h10V5L6 1 1 5z" fill="var(--ruler-mark)"/>';
-    at('first', f.originX + px(i.left + i.first), 'first', svg(down, 12, 9), `Retrait de 1re ligne : ${cm(i.left + i.first)}`);
-    at('hanging', f.originX + px(i.left), 'hanging', svg(up, 12, 9), `Retrait négatif : ${cm(i.left)}`);
-    at('left', f.originX + px(i.left), 'left', svg('<rect x="1" y="1" width="10" height="5" fill="var(--ruler-mark)"/>', 12, 7), `Retrait gauche : ${cm(i.left)}`);
-    at('right', f.rightX - px(i.right), 'right', svg(up, 12, 9), `Retrait droit : ${cm(i.right)}`);
+    at('first', f.originX + px(i.left + i.first), 'first', svg(down, 12, 9), $L('Retrait de 1re ligne : {0}', cm(i.left + i.first)));
+    at('hanging', f.originX + px(i.left), 'hanging', svg(up, 12, 9), $L('Retrait négatif : {0}', cm(i.left)));
+    at('left', f.originX + px(i.left), 'left', svg('<rect x="1" y="1" width="10" height="5" fill="var(--ruler-mark)"/>', 12, 7), $L('Retrait gauche : {0}', cm(i.left)));
+    at('right', f.rightX - px(i.right), 'right', svg(up, 12, 9), $L('Retrait droit : {0}', cm(i.right)));
     parseTabs(f.block.attrs.tabs).forEach((t, k) =>
-      at('tab', f.originX + px(t.pos), 'tab', svg(TAB_ICON[t.align]), `Tabulation ${TAB_NAMES[t.align]} : ${cm(t.pos)} — glissez hors de la règle pour la retirer`, { 'data-index': String(k) }));
+      at('tab', f.originX + px(t.pos), 'tab', svg(TAB_ICON[t.align]), $L('Tabulation {0} : {1} — glissez hors de la règle pour la retirer', TAB_NAMES[t.align], cm(t.pos)), { 'data-index': String(k) }));
   }
 
   // ---------- Glisser-déposer ----------
@@ -322,25 +323,25 @@ export class Rulers {
         const clampL = (v: number) => Math.max(-m.left, Math.min(textMm - 10, v));
         if (kind === 'first') {
           const abs = clampL(mm);
-          this.showGuide(true, f.originX + abs * mmPx, `Retrait de 1re ligne : ${cm(abs)}`, ev.clientX, ev.clientY);
+          this.showGuide(true, f.originX + abs * mmPx, $L('Retrait de 1re ligne : {0}', cm(abs)), ev.clientX, ev.clientY);
           result = () => editor.chain().focus().setIndents({ first: abs - i0.left }).run();
         } else if (kind === 'hanging' || kind === 'left') {
           const left = clampL(mm);
           // Le rectangle entraîne la 1re ligne avec lui ; le triangle du bas la laisse en place.
           const first = kind === 'left' ? i0.first : i0.left + i0.first - left;
-          this.showGuide(true, f.originX + left * mmPx, `${kind === 'left' ? 'Retrait gauche' : 'Retrait négatif'} : ${cm(left)}`, ev.clientX, ev.clientY);
+          this.showGuide(true, f.originX + left * mmPx, `${kind === 'left' ? $L('Retrait gauche') : $L('Retrait négatif')} : ${cm(left)}`, ev.clientX, ev.clientY);
           result = () => editor.chain().focus().setIndents({ left, first }).run();
         } else if (kind === 'right') {
           const fromRight = snap((f.rightX - ev.clientX) / mmPx, ev);
           const right = Math.max(-m.right, Math.min(textMm - 10, fromRight));
           target!.style.left = `${f.rightX - right * mmPx - this.hr.getBoundingClientRect().left}px`;
-          this.showGuide(true, f.rightX - right * mmPx, `Retrait droit : ${cm(right)}`, ev.clientX, ev.clientY);
+          this.showGuide(true, f.rightX - right * mmPx, $L('Retrait droit : {0}', cm(right)), ev.clientX, ev.clientY);
           result = () => editor.chain().focus().setIndents({ right }).run();
         } else if (kind === 'tab') {
           const away = Math.abs(ev.clientY - (this.hr.getBoundingClientRect().top + T / 2)) > T * 1.5;
           target!.classList.toggle('removing', away);
           const pos = Math.max(0, mm);
-          this.showGuide(true, f.originX + pos * mmPx, away ? 'Relâchez pour retirer la tabulation' : `Tabulation ${TAB_NAMES[tabs0[idx].align]} : ${cm(pos)}`, ev.clientX, ev.clientY);
+          this.showGuide(true, f.originX + pos * mmPx, away ? $L('Relâchez pour retirer la tabulation') : $L('Tabulation {0} : {1}', TAB_NAMES[tabs0[idx].align], cm(pos)), ev.clientX, ev.clientY);
           result = () => {
             const list = tabs0.filter((_, k) => k !== idx);
             if (!away) list.push({ ...tabs0[idx], pos });
@@ -361,7 +362,7 @@ export class Rulers {
         const other = left ? m.right : m.left;
         value = Math.max(0, Math.min(f.g.pageW / MM_PX - other - 10, ev.altKey ? Math.round(raw * 10) / 10 : Math.round(raw)));
         const at = left ? s.left + value * mmPx : s.right - value * mmPx;
-        this.showGuide(true, at, `${left ? 'Marge de gauche' : 'Marge de droite'} : ${cm(value)}`, ev.clientX, ev.clientY);
+        this.showGuide(true, at, `${left ? $L('Marge de gauche') : $L('Marge de droite')} : ${cm(value)}`, ev.clientX, ev.clientY);
       }, (_ev, cancelled) => { if (!cancelled) this.host.setMargins({ ...m, [left ? 'left' : 'right']: value }); });
       return;
     }
@@ -373,7 +374,7 @@ export class Rulers {
       this.drag(e, this.hr, (ev) => {
         pos = Math.max(0, snap((ev.clientX - f.originX) / mmPx, ev));
         away = Math.abs(ev.clientY - (this.hr.getBoundingClientRect().top + T / 2)) > T * 1.5;
-        this.showGuide(true, f.originX + pos * mmPx, away ? 'Relâchez pour annuler' : `Tabulation ${TAB_NAMES[this.tabType]} : ${cm(pos)}`, ev.clientX, ev.clientY);
+        this.showGuide(true, f.originX + pos * mmPx, away ? $L('Relâchez pour annuler') : $L('Tabulation {0} : {1}', TAB_NAMES[this.tabType], cm(pos)), ev.clientX, ev.clientY);
       }, (_ev, cancelled) => {
         if (cancelled || away || pos <= 0) return;
         const list: TabStop[] = tabs0.filter((t) => Math.abs(t.pos - pos) > 0.5);
@@ -397,7 +398,7 @@ export class Rulers {
       const other = top ? m.bottom : m.top;
       value = Math.max(0, Math.min(f.g.pageH / MM_PX - other - 20, ev.altKey ? Math.round(raw * 10) / 10 : Math.round(raw)));
       const at = top ? s.top + value * mmPx : s.bottom - value * mmPx;
-      this.showGuide(false, at, `${top ? 'Marge du haut' : 'Marge du bas'} : ${cm(value)}`, ev.clientX, ev.clientY);
+      this.showGuide(false, at, `${top ? $L('Marge du haut') : $L('Marge du bas')} : ${cm(value)}`, ev.clientX, ev.clientY);
     }, (_ev, cancelled) => { if (!cancelled) this.host.setMargins({ ...m, [top ? 'top' : 'bottom']: value }); });
   }
 }

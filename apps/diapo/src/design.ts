@@ -1,5 +1,6 @@
 // Thèmes (couleurs, polices, fond, décor) et dispositions (emplacements du titre et du contenu).
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { SIZES, uid, type Background, type El, type LayoutKey, type Placeholder, type Presentation, type ShapeKind, type Slide, type SlideSize, type TextEl } from './model';
 
 /** Élément de décor du thème, en fractions de la diapositive. */
@@ -23,25 +24,25 @@ export interface Theme {
 }
 
 export const THEMES: Theme[] = [
-  { key: 'office', name: 'Blanc', heading: 'Calibri Light', body: 'Calibri', bg: { type: 'color', color: '#FFFFFF' },
+  { key: 'office', name: $L('Blanc'), heading: 'Calibri Light', body: 'Calibri', bg: { type: 'color', color: '#FFFFFF' },
     title: '#1F1F1F', text: '#262626', accents: ['#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47'], decor: [] },
   { key: 'diapo', name: 'Orange', heading: 'Calibri', body: 'Calibri', bg: { type: 'color', color: '#FFFFFF' },
     title: '#B45F00', text: '#2B2B2B', accents: ['#F08C00', '#4361EE', '#0F9D7A', '#D1495B', '#6C757D', '#FFC857'],
     decor: [{ shape: 'rect', x: 0, y: 0, w: 0.018, h: 1, color: '#F08C00' }, { shape: 'rect', x: 0, y: 0.93, w: 1, h: 0.07, color: '#F08C00', opacity: 0.12, on: 'content' },
       { shape: 'rect', x: 0, y: 0.62, w: 1, h: 0.012, color: '#F08C00', on: 'title' }] },
-  { key: 'syndical', name: 'Rouge', heading: 'Arial', body: 'Arial', bg: { type: 'color', color: '#FFFFFF' },
+  { key: 'syndical', name: $L('Rouge'), heading: 'Arial', body: 'Arial', bg: { type: 'color', color: '#FFFFFF' },
     titleBg: { type: 'color', color: '#C8102E' }, title: '#C8102E', text: '#222222', titleOnTitle: '#FFFFFF', textOnTitle: '#FFE3E6',
     accents: ['#C8102E', '#1D3557', '#F4A261', '#2A9D8F', '#6D6875', '#E9C46A'],
     decor: [{ shape: 'rect', x: 0, y: 0, w: 1, h: 0.025, color: '#C8102E', on: 'content' }, { shape: 'rect', x: 0.07, y: 0.235, w: 0.12, h: 0.008, color: '#C8102E', on: 'content' }] },
-  { key: 'ocean', name: 'Océan', heading: 'Calibri', body: 'Calibri', bg: { type: 'gradient', from: '#0B3C5D', to: '#1D6996', angle: 135 },
+  { key: 'ocean', name: $L('Océan'), heading: 'Calibri', body: 'Calibri', bg: { type: 'gradient', from: '#0B3C5D', to: '#1D6996', angle: 135 },
     title: '#FFFFFF', text: '#E8F1F8', accents: ['#5BC0EB', '#FDE74C', '#9BC53D', '#E55934', '#FA7921', '#C3E3F7'], decor: [] },
-  { key: 'ardoise', name: 'Ardoise', heading: 'Calibri', body: 'Calibri', bg: { type: 'color', color: '#1F2933' },
+  { key: 'ardoise', name: $L('Ardoise'), heading: 'Calibri', body: 'Calibri', bg: { type: 'color', color: '#1F2933' },
     title: '#F5F7FA', text: '#CBD2D9', accents: ['#F08C00', '#3EBD93', '#47A3F3', '#EF4E4E', '#F7D070', '#9AA5B1'],
     decor: [{ shape: 'rect', x: 0.07, y: 0.235, w: 0.08, h: 0.01, color: '#F08C00', on: 'content' }] },
   { key: 'nature', name: 'Nature', heading: 'Cambria', body: 'Calibri', bg: { type: 'color', color: '#F6F8F1' },
     title: '#2D6A4F', text: '#1B2D23', accents: ['#40916C', '#95D5B2', '#D4A373', '#E76F51', '#264653', '#B7B7A4'],
     decor: [{ shape: 'ellipse', x: 0.78, y: -0.25, w: 0.4, h: 0.62, color: '#95D5B2', opacity: 0.35 }, { shape: 'ellipse', x: -0.08, y: 0.82, w: 0.25, h: 0.38, color: '#40916C', opacity: 0.18 }] },
-  { key: 'papier', name: 'Papier', heading: 'Cambria', body: 'Cambria', bg: { type: 'color', color: '#FBF7EF' },
+  { key: 'papier', name: $L('Papier'), heading: 'Cambria', body: 'Cambria', bg: { type: 'color', color: '#FBF7EF' },
     title: '#5C3D2E', text: '#3A2E26', accents: ['#B85C38', '#E0C097', '#5C3D2E', '#2D4263', '#C84B31', '#ECDBBA'],
     decor: [{ shape: 'rect', x: 0.04, y: 0.05, w: 0.92, h: 0.9, color: '#E0C097', opacity: 0.0 }] },
   { key: 'violet', name: 'Violet', heading: 'Calibri Light', body: 'Calibri', bg: { type: 'gradient', from: '#3A0CA3', to: '#7209B7', angle: 160 },
@@ -55,17 +56,17 @@ export const themeOf = (p: Presentation): Theme => {
 };
 
 export const LAYOUTS: { key: LayoutKey; name: string }[] = [
-  { key: 'title', name: 'Diapositive de titre' },
-  { key: 'titleContent', name: 'Titre et contenu' },
-  { key: 'section', name: 'En-tête de section' },
-  { key: 'twoContent', name: 'Deux contenus' },
-  { key: 'titleOnly', name: 'Titre seul' },
-  { key: 'blank', name: 'Vide' },
+  { key: 'title', name: $L('Diapositive de titre') },
+  { key: 'titleContent', name: $L('Titre et contenu') },
+  { key: 'section', name: $L('En-tête de section') },
+  { key: 'twoContent', name: $L('Deux contenus') },
+  { key: 'titleOnly', name: $L('Titre seul') },
+  { key: 'blank', name: $L('Vide') },
 ];
 
 export const PROMPTS: Partial<Record<Placeholder, string>> = {
-  title: 'Cliquez pour ajouter un titre', ctrTitle: 'Cliquez pour ajouter un titre', subTitle: 'Cliquez pour ajouter un sous-titre',
-  body: 'Cliquez pour ajouter du texte', body2: 'Cliquez pour ajouter du texte',
+  title: $L('Cliquez pour ajouter un titre'), ctrTitle: $L('Cliquez pour ajouter un titre'), subTitle: $L('Cliquez pour ajouter un sous-titre'),
+  body: $L('Cliquez pour ajouter du texte'), body2: $L('Cliquez pour ajouter du texte'),
 };
 
 interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; size: number; align?: TextEl['align']; valign?: TextEl['valign']; list?: boolean }

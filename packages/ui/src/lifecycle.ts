@@ -1,6 +1,7 @@
 /// <reference types="vite-plugin-pwa/client" />
 // Cycle de vie de l'application : mises à jour proposées (jamais imposées) et « Quitter ».
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from './i18n';
 import { registerSW } from 'virtual:pwa-register';
 import { h } from './dom';
 import { openDialog } from './dialog';
@@ -20,10 +21,10 @@ export function offerUpdates(appName: string, beforeReload: () => Promise<void> 
     onNeedRefresh() {
       if (asked) return;
       asked = true;
-      openDialog('Mise à jour disponible', h('p', {},
-        `Une nouvelle version de ${appName} est prête. Les documents non enregistrés sont gardés et rouverts juste après.`), [
-        { label: 'Plus tard' },
-        { label: 'Mettre à jour', primary: true, action: () => { void Promise.resolve(beforeReload()).then(() => update(true)); } },
+      openDialog($L('Mise à jour disponible'), h('p', {},
+        $L('Une nouvelle version de {0} est prête. Les documents non enregistrés sont gardés et rouverts juste après.', appName)), [
+        { label: $L('Plus tard') },
+        { label: $L('Mettre à jour'), primary: true, action: () => { void Promise.resolve(beforeReload()).then(() => update(true)); } },
       ]);
     },
     onRegisteredSW(_url, reg) {
@@ -56,11 +57,11 @@ export async function quitApp(o: QuitOptions): Promise<void> {
   if (n) {
     const ok = await new Promise<boolean>((resolve) => {
       let done = false;
-      openDialog(`Quitter ${o.appName}`, h('p', {},
-        n > 1 ? `${n} documents ont des modifications non enregistrées. Elles seront perdues.`
-          : 'Le document a des modifications non enregistrées. Elles seront perdues.'), [
-        { label: 'Annuler' },
-        { label: 'Quitter sans enregistrer', primary: true, action: () => { done = true; resolve(true); } },
+      openDialog($L('Quitter {0}', o.appName), h('p', {},
+        n > 1 ? $L('{0} documents ont des modifications non enregistrées. Elles seront perdues.', n)
+          : $L('Le document a des modifications non enregistrées. Elles seront perdues.')), [
+        { label: $L('Annuler') },
+        { label: $L('Quitter sans enregistrer'), primary: true, action: () => { done = true; resolve(true); } },
       ], () => { if (!done) resolve(false); });
     });
     if (!ok) return;
@@ -78,11 +79,11 @@ export async function quitApp(o: QuitOptions): Promise<void> {
   window.close();
   setTimeout(() => {
     document.body.replaceChildren(h('div', { class: 'app-closed' },
-      h('h1', {}, `${o.appName} est fermé`),
-      h('p', {}, 'Vos documents enregistrés restent dans vos dossiers et dans « Sur cet appareil ».'),
+      h('h1', {}, $L('{0} est fermé', o.appName)),
+      h('p', {}, $L('Vos documents enregistrés restent dans vos dossiers et dans « Sur cet appareil ».')),
       h('p', {}, isApple()
-        ? 'Pour quitter complètement, balayez vers le haut depuis le bas de l’écran, puis faites glisser l’application vers le haut.'
-        : 'Vous pouvez fermer cet onglet ou cette fenêtre.'),
-      h('button', { class: 'app-closed-btn', onclick: () => location.reload() }, `Rouvrir ${o.appName}`)));
+        ? $L('Pour quitter complètement, balayez vers le haut depuis le bas de l’écran, puis faites glisser l’application vers le haut.')
+        : $L('Vous pouvez fermer cet onglet ou cette fenêtre.')),
+      h('button', { class: 'app-closed-btn', onclick: () => location.reload() }, $L('Rouvrir {0}', o.appName))));
   }, 300);
 }

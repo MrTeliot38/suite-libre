@@ -1,12 +1,13 @@
 // Vérification orthographique pendant la frappe : soulignement ondulé rouge et suggestions.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, lang as uiLang, type UiLang } from '@suite/ui/i18n';
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
 import { store } from '@suite/platform';
 import { h } from '@suite/ui';
 
-export type Lang = 'fr' | 'en';
+export type Lang = UiLang;
 const key = new PluginKey<DecorationSet>('spell');
 const WORD = /[\p{L}][\p{L}\p{M}'’-]*[\p{L}]|[\p{L}]/gu;
 
@@ -23,7 +24,7 @@ const norm = (w: string) => w.replace(/’/g, "'").replace(/^['-]+|['-]+$/g, '')
 
 export class SpellChecker {
   enabled = true;
-  lang: Lang = 'fr';
+  lang: Lang = uiLang;
   private cache = new Map<string, boolean>(); // `${lang}:${mot}` → correct ?
   private ignored = new Set<string>();
   private custom: string[] = [];
@@ -136,15 +137,15 @@ export class SpellChecker {
     const replace = (s: string) => { this.editor.chain().focus().insertContentAt({ from: deco.from, to: deco.to }, s).run(); close(); };
     menu.replaceChildren(
       ...(suggestions.length ? suggestions.map((s) => h('button', { class: 'spell-sugg', onclick: () => replace(s) }, s))
-        : [h('div', { class: 'spell-loading' }, 'Aucune suggestion')]),
+        : [h('div', { class: 'spell-loading' }, $L('Aucune suggestion'))]),
       h('hr', {}),
-      h('button', { onclick: () => { this.ignored.add(word); close(); this.schedule(0); } }, 'Ignorer tout'),
+      h('button', { onclick: () => { this.ignored.add(word); close(); this.schedule(0); } }, $L('Ignorer tout')),
       h('button', { onclick: async () => {
         this.custom.push(word);
         await store.set('spell.custom', this.custom);
         await call({ type: 'add', lang: this.lang, word });
         close(); this.schedule(0);
-      } }, 'Ajouter au dictionnaire'));
+      } }, $L('Ajouter au dictionnaire')));
     place();
   }
 }

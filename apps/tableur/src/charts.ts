@@ -1,13 +1,14 @@
 // Graphiques : lecture des données d'une plage et dessin en SVG (affichage, impression, export).
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { Sheet, type Chart, type ChartKind } from './model';
 import { formatValue } from './numfmt';
 import type { Engine } from './calc';
 
 export const PALETTE = ['#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47', '#264478', '#9E480E', '#636363', '#997300'];
 export const CHART_KINDS: { kind: ChartKind; label: string }[] = [
-  { kind: 'col', label: 'Histogramme' }, { kind: 'bar', label: 'Barres' }, { kind: 'line', label: 'Courbes' },
-  { kind: 'area', label: 'Aires' }, { kind: 'pie', label: 'Secteurs' }, { kind: 'doughnut', label: 'Anneau' }, { kind: 'scatter', label: 'Nuage de points' },
+  { kind: 'col', label: $L('Histogramme') }, { kind: 'bar', label: $L('Barres') }, { kind: 'line', label: $L('Courbes') },
+  { kind: 'area', label: $L('Aires') }, { kind: 'pie', label: $L('Secteurs') }, { kind: 'doughnut', label: $L('Anneau') }, { kind: 'scatter', label: $L('Nuage de points') },
 ];
 
 export interface Series { name: string; values: (number | null)[]; color: string; ref?: string; nameRef?: string }
@@ -64,7 +65,7 @@ export function chartData(ch: Chart, sheet: Sheet, engine: Engine): ChartData | 
     const values = items.map((i) => { const v = val(s, i); return typeof v === 'number' ? v : null; });
     fmt ??= items.map((i) => cell(s, i)?.s?.fmt).find((f) => f);
     series.push({
-      name: headRow ? text(s, 0) || `Série ${s - s0 + 1}` : `Série ${s - s0 + 1}`,
+      name: headRow ? text(s, 0) || $L('Série {0}', s - s0 + 1) : $L('Série {0}', s - s0 + 1),
       values, color: PALETTE[(s - s0) % PALETTE.length],
       ref: ref(s, i0, s, nInner - 1), nameRef: headRow ? ref(s, 0, s, 0) : undefined,
     });
@@ -94,7 +95,7 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
   const font = `font-family="${look.font.replace(/"/g, "'")}"`;
   const parts: string[] = [`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" ${font}>`, ...(look.bg ? [`<rect width="${w}" height="${h}" fill="${look.bg}"/>`] : [])];
   if (!data || !data.series.length) {
-    parts.push(`<text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="13" fill="${look.text}">Aucune donnée numérique à représenter</text></svg>`);
+    parts.push(`<text x="${w / 2}" y="${h / 2}" text-anchor="middle" font-size="13" fill="${look.text}">${$L('Aucune donnée numérique à représenter')}</text></svg>`);
     return parts.join('');
   }
   const fmtNum = (v: number) => formatValue(v, data.fmt && !/[dmyhs]/i.test(data.fmt.replace(/"[^"]*"/g, '')) ? data.fmt : undefined).text;

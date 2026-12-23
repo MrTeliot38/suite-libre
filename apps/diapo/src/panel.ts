@@ -1,6 +1,7 @@
 // Volet des diapositives : miniatures numérotées, sélection multiple, glisser pour réordonner,
 // menu (clic droit, appui long). À gauche sur grand écran, en bande horizontale sur téléphone.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { h } from '@suite/ui';
 import type { Deck } from './doc';
 import { SIZES } from './model';
@@ -23,9 +24,9 @@ export class SlidePanel {
   private indicator = h('div', { class: 'drop-line' });
 
   constructor(public deck: Deck, private hooks: PanelHooks) {
-    this.list = h('div', { class: 'thumbs', role: 'listbox', 'aria-label': 'Diapositives', tabindex: '0' });
+    this.list = h('div', { class: 'thumbs', role: 'listbox', 'aria-label': $L('Diapositives'), tabindex: '0' });
     this.el = h('aside', { class: 'slide-panel' }, this.list,
-      h('button', { class: 'thumb-add', title: 'Nouvelle diapositive (Ctrl+M)', 'aria-label': 'Nouvelle diapositive', onclick: () => hooks.add() }, '+'));
+      h('button', { class: 'thumb-add', title: $L('Nouvelle diapositive (Ctrl+M)'), 'aria-label': $L('Nouvelle diapositive'), onclick: () => hooks.add() }, '+'));
     this.list.addEventListener('pointerdown', (e) => this.down(e));
     this.list.addEventListener('pointermove', (e) => this.move(e));
     this.list.addEventListener('pointerup', (e) => this.up(e));
@@ -58,7 +59,7 @@ export class SlidePanel {
       const box = h('div', { class: 'thumb-view', style: `width:${this.thumbW}px;height:${SIZES[d.pres.size].h * k}px` }, view);
       const active = i === d.cur;
       return h('div', { class: `thumb${active ? ' active' : ''}${d.slideSel.has(s.id) && d.slideSel.size > 1 ? ' picked' : ''}${s.hidden ? ' hidden-slide' : ''}`,
-        'data-id': s.id, id: `th-${s.id}`, role: 'option', 'aria-selected': String(active), 'aria-label': `Diapositive ${i + 1}${s.hidden ? ' (masquée)' : ''}, ${slideTitle(s) || 'sans titre'}` },
+        'data-id': s.id, id: `th-${s.id}`, role: 'option', 'aria-selected': String(active), 'aria-label': $L('Diapositive {0}{1}, {2}', i + 1, s.hidden ? $L(' (masquée)') : '', slideTitle(s) || $L('sans titre')) },
       h('span', { class: 'thumb-no' }, String(i + 1), s.transition && s.transition.effect !== 'none' ? h('span', { class: 'thumb-fx', title: 'Transition' }, '★') : ''), box);
     });
     void hiddenNo;

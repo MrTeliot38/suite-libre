@@ -1,8 +1,9 @@
 // Graphiques des diapositives : dessin (avec le code de Tableur), données, écriture et lecture PowerPoint / OpenDocument.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, dec, locale } from '@suite/ui/i18n';
 import { renderChart, chartData, CHART_KINDS, type ChartData, type ChartLook } from '../../tableur/src/charts';
 import { Sheet, Workbook, type Chart, type ChartKind } from '../../tableur/src/model';
-import { parseFrNumber } from '../../tableur/src/numfmt';
+import { parseNumber } from '../../tableur/src/numfmt';
 import { fontStack, type Theme } from './design';
 import type { ChartEl } from './model';
 import { mix, shade } from './render';
@@ -22,8 +23,8 @@ function look(e: ChartEl, t: Theme): ChartLook {
 }
 
 export function dataOf(e: ChartEl, palette: string[]): ChartData {
-  const d: ChartData = { categories: e.cats, series: e.series.map((s, i) => ({ name: s.name || `Série ${i + 1}`, values: e.cats.map((_, k) => s.values[k] ?? null), color: s.color ?? palette[i % palette.length] })), fmt: e.fmt };
-  if (e.kind === 'scatter') { const xs = e.cats.map((c) => parseFrNumber(c)); if (xs.some((v) => v !== null)) d.xs = xs; }
+  const d: ChartData = { categories: e.cats, series: e.series.map((s, i) => ({ name: s.name || $L('Série {0}', i + 1), values: e.cats.map((_, k) => s.values[k] ?? null), color: s.color ?? palette[i % palette.length] })), fmt: e.fmt };
+  if (e.kind === 'scatter') { const xs = e.cats.map((c) => parseNumber(c)); if (xs.some((v) => v !== null)) d.xs = xs; }
   return d;
 }
 const asChart = (e: ChartEl, w = e.w, h = e.h): Chart => ({ id: e.id, kind: e.kind, data: '', title: e.title, legend: e.legend, labels: e.labels, stacked: e.stacked, x: 0, y: 0, w, h });
@@ -38,28 +39,28 @@ export function chartSvg(e: ChartEl, t: Theme): string {
 export function chartSummary(e: ChartEl): string {
   const names = e.series.map((s) => s.name).filter(Boolean).join(', ');
   return `${kindLabel(e.kind)}${e.title ? ` : ${e.title}` : ''}. ${e.series.length === 1 && e.cats.length <= 8
-    ? e.cats.map((c, i) => `${c} ${e.series[0].values[i] ?? 'vide'}`).join(', ') : `${names}, de ${e.cats[0] ?? ''} à ${e.cats.at(-1) ?? ''}`}.`;
+    ? e.cats.map((c, i) => `${c} ${e.series[0].values[i] ?? $L('vide')}`).join(', ') : $L('{0}, de {1} à {2}', names, e.cats[0] ?? '', e.cats.at(-1) ?? '')}.`;
 }
 
 /** Données d'exemple d'un nouveau graphique, à remplacer. */
 export function sampleChart(kind: ChartKind): Pick<ChartEl, 'cats' | 'series'> {
-  if (kind === 'pie' || kind === 'doughnut') return { cats: ['Part 1', 'Part 2', 'Part 3', 'Part 4'], series: [{ name: 'Répartition', values: [45, 25, 20, 10] }] };
-  if (kind === 'scatter') return { cats: ['1', '2', '3', '4', '5'], series: [{ name: 'Mesures', values: [2, 3.5, 3, 5, 6.5] }] };
-  return { cats: ['Trim. 1', 'Trim. 2', 'Trim. 3', 'Trim. 4'], series: [{ name: 'Série 1', values: [4.3, 2.5, 3.5, 4.5] }, { name: 'Série 2', values: [2.4, 4.4, 1.8, 2.8] }] };
+  if (kind === 'pie' || kind === 'doughnut') return { cats: [$L('Part 1'), $L('Part 2'), $L('Part 3'), $L('Part 4')], series: [{ name: $L('Répartition'), values: [45, 25, 20, 10] }] };
+  if (kind === 'scatter') return { cats: ['1', '2', '3', '4', '5'], series: [{ name: $L('Mesures'), values: [2, 3.5, 3, 5, 6.5] }] };
+  return { cats: [$L('Trim. 1'), $L('Trim. 2'), $L('Trim. 3'), $L('Trim. 4')], series: [{ name: $L('Série 1'), values: [4.3, 2.5, 3.5, 4.5] }, { name: $L('Série 2'), values: [2.4, 4.4, 1.8, 2.8] }] };
 }
 
 // ---------- Grille de saisie ----------
-const numText = (v: number | null) => (v === null ? '' : String(v).replace('.', ','));
+const numText = (v: number | null) => (v === null ? '' : dec(v));
 export const toGrid = (e: Pick<ChartEl, 'cats' | 'series'>): string[][] => [['', ...e.series.map((s) => s.name)], ...e.cats.map((c, i) => [c, ...e.series.map((s) => numText(s.values[i] ?? null))])];
 /** Relit la grille ; les lignes et les colonnes vides à la fin sont ignorées, « 12,5 % » et « 1 200 € » sont acceptés. */
 export function fromGrid(rows: string[][], old: ChartEl['series'] = []): Pick<ChartEl, 'cats' | 'series'> {
   let R = rows.length, C = Math.max(...rows.map((r) => r.length));
   while (R > 2 && rows[R - 1].every((c) => !c.trim())) R--;
   while (C > 2 && rows.every((r) => !(r[C - 1] ?? '').trim())) C--;
-  const val = (s: string) => { const pct = /%\s*$/.test(s), n = parseFrNumber(s.replace(/[%€$£]/g, '')); return n === null ? null : pct ? n / 100 : n; };
+  const val = (s: string) => { const pct = /%\s*$/.test(s), n = parseNumber(s.replace(/[%€$£]/g, '')); return n === null ? null : pct ? n / 100 : n; };
   return {
     cats: rows.slice(1, R).map((r) => r[0].trim()),
-    series: Array.from({ length: C - 1 }, (_, j) => ({ name: (rows[0][j + 1] ?? '').trim() || `Série ${j + 1}`, values: rows.slice(1, R).map((r) => val(r[j + 1] ?? '')), ...(old[j]?.color ? { color: old[j].color } : {}) })),
+    series: Array.from({ length: C - 1 }, (_, j) => ({ name: (rows[0][j + 1] ?? '').trim() || $L('Série {0}', j + 1), values: rows.slice(1, R).map((r) => val(r[j + 1] ?? '')), ...(old[j]?.color ? { color: old[j].color } : {}) })),
   };
 }
 
@@ -82,12 +83,12 @@ export async function chartSources(name: string, data: ArrayBuffer): Promise<Cha
     return { kind: ch.kind, cats: ch.kind === 'scatter' && d.xs ? d.xs.map(numText) : d.categories, series, title: ch.title, legend: ch.legend, labels: ch.labels, stacked: ch.stacked, fmt: own ? d.fmt : d.fmt };
   };
   const out: ChartSource[] = [];
-  for (const s of wb.sheets) s.charts.forEach((ch, i) => out.push({ label: `Graphique « ${ch.title || `${kindLabel(ch.kind)} ${i + 1}`} » (${s.name})`, make: from(ch, s, true) }));
+  for (const s of wb.sheets) s.charts.forEach((ch, i) => out.push({ label: $L('Graphique « {0} » ({1})', ch.title || `${kindLabel(ch.kind)} ${i + 1}`, s.name), make: from(ch, s, true) }));
   for (const s of wb.sheets) {
     const u = s.used();
     if (u.rows < 1 || u.cols < 0) continue;
     const { colName, quote } = { colName: (await import('../../tableur/src/model')).colName, quote: (n: string) => `'${n.replace(/'/g, "''")}'` };
-    out.push({ label: `Données de la feuille « ${s.name} »`, make: from({ id: 'x', kind: 'col', data: `${quote(s.name)}!$A$1:$${colName(u.cols)}$${u.rows + 1}`, x: 0, y: 0, w: 1, h: 1 }, s, false) });
+    out.push({ label: $L('Données de la feuille « {0} »', s.name), make: from({ id: 'x', kind: 'col', data: `${quote(s.name)}!$A$1:$${colName(u.cols)}$${u.rows + 1}`, x: 0, y: 0, w: 1, h: 1 }, s, false) });
   }
   return out;
 }
@@ -99,8 +100,8 @@ async function workbook(e: ChartEl, sheetName: string) {
   const wb = new Workbook(false), s = new Sheet(sheetName);
   wb.sheets.push(s);
   const put = (r: number, c: number, v: string | number | null) => { if (v !== null && v !== '') s.cells.set(Sheet.key(r, c), { v, s: typeof v === 'number' && e.fmt ? { fmt: e.fmt } : undefined }); };
-  e.series.forEach((x, j) => put(0, j + 1, x.name || `Série ${j + 1}`));
-  e.cats.forEach((c, i) => { put(i + 1, 0, e.kind === 'scatter' ? parseFrNumber(c) ?? c : c); e.series.forEach((x, j) => put(i + 1, j + 1, x.values[i] ?? null)); });
+  e.series.forEach((x, j) => put(0, j + 1, x.name || $L('Série {0}', j + 1)));
+  e.cats.forEach((c, i) => { put(i + 1, 0, e.kind === 'scatter' ? parseNumber(c) ?? c : c); e.series.forEach((x, j) => put(i + 1, j + 1, x.values[i] ?? null)); });
   return { wb, sheet: s, engine: new Engine(wb) };
 }
 function dataWithRefs(e: ChartEl, palette: string[], sheet: string): ChartData {
@@ -114,8 +115,8 @@ const xmlLook = (e: ChartEl, t: Theme) => { const l = look(e, t); return { palet
 
 export async function chartPptx(e: ChartEl, t: Theme): Promise<{ xml: string; xlsx: Blob }> {
   const [{ chartXml }, { writeXlsx }] = await Promise.all([import('../../tableur/src/xlsx-extra'), import('../../tableur/src/xlsx')]);
-  const { wb, sheet, engine } = await workbook(e, 'Feuil1'), l = xmlLook(e, t);
-  const xml = chartXml({ ...asChart(e), data: 'Feuil1!$A$1' }, sheet, engine, { ...l, data: dataWithRefs(e, l.palette, 'Feuil1'), tail: '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData>' });
+  const { wb, sheet, engine } = await workbook(e, $L('Feuil1')), l = xmlLook(e, t);
+  const xml = chartXml({ ...asChart(e), data: `${$L('Feuil1')}!$A$1` }, sheet, engine, { ...l, data: dataWithRefs(e, l.palette, $L('Feuil1')), tail: '<c:externalData r:id="rId1"><c:autoUpdate val="0"/></c:externalData>' });
   return { xml, xlsx: await writeXlsx(wb) };
 }
 
@@ -172,10 +173,10 @@ export function readChartPart(doc: Document, colorOf: (holder: Element | undefin
     if (v.fmt && v.fmt !== 'General') fmt ??= v.fmt;
     const sp = kid(s, 'spPr');
     const color = pie ? undefined : colorOf(kind === 'line' ? kid(sp, 'ln', 'solidFill') ?? kid(sp, 'solidFill') : kind === 'scatter' ? kid(s, 'marker', 'spPr', 'solidFill') : kid(sp, 'solidFill'));
-    return { name: points(kid(s, 'tx')).get.get(0) ?? kid(s, 'tx', 'v')?.textContent ?? `Série ${i + 1}`, raw: v.get, color };
+    return { name: points(kid(s, 'tx')).get.get(0) ?? kid(s, 'tx', 'v')?.textContent ?? $L('Série {0}', i + 1), raw: v.get, color };
   });
   const isDate = catsOf.fmt && /[dmy]/i.test(catsOf.fmt.replace(/"[^"]*"|\[[^\]]*\]/g, '')) && !/^(General|Standard)$/i.test(catsOf.fmt);
-  const cat = (i: number) => { const c = catsOf.get.get(i); if (c === undefined) return catsOf.n ? '' : String(i + 1); return isDate && Number.isFinite(Number(c)) ? new Date(Date.UTC(1899, 11, 30) + Number(c) * 864e5).toLocaleDateString('fr-FR', { timeZone: 'UTC' }) : kind === 'scatter' ? c.replace('.', ',') : c; };
+  const cat = (i: number) => { const c = catsOf.get.get(i); if (c === undefined) return catsOf.n ? '' : String(i + 1); return isDate && Number.isFinite(Number(c)) ? new Date(Date.UTC(1899, 11, 30) + Number(c) * 864e5).toLocaleDateString(locale, { timeZone: 'UTC' }) : kind === 'scatter' ? dec(c) : c; };
   const lbl = kid(sers[0], 'dLbls') ?? kid(g0, 'dLbls');
   const shown = ['showVal', 'showPercent'].some((k) => val(kid(lbl, k)) === '1');
   const lp = val(kid(chart, 'legend', 'legendPos'));
@@ -217,6 +218,6 @@ export async function readChartOdf(xml: string): Promise<Read | null> {
   return { ...rest, cats: rows.slice(1).map((r) => { const c = r[shift] ?? ''; return typeof c === 'number' ? numText(c) : c; }),
     series: Array.from({ length: m - 1 - shift }, (_, j) => {
       const c = at(kid(style(at(sers[j], 'style-name')), 'graphic-properties'), base.kind === 'line' || base.kind === 'scatter' ? 'stroke-color' : 'fill-color');
-      return { name: String(rows[0][j + 1 + shift] ?? '') || `Série ${j + 1}`, values: rows.slice(1).map((r) => num(r[j + 1 + shift])), ...(c && !pie ? { color: c.toUpperCase() } : {}) };
+      return { name: String(rows[0][j + 1 + shift] ?? '') || $L('Série {0}', j + 1), values: rows.slice(1).map((r) => num(r[j + 1 + shift])), ...(c && !pie ? { color: c.toUpperCase() } : {}) };
     }), labels: base.labels ?? (pie ? false : undefined), size: parseFloat(at(text, 'font-size') ?? '') || undefined, color: at(text, 'color')?.toUpperCase() };
 }

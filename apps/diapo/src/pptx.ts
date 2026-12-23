@@ -3,6 +3,7 @@
 // Lecture : héritage masque › disposition › diapositive pour les positions, le texte et les fonds ; formes, images,
 // tableaux, groupes (aplatis), notes, transitions, animations.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale } from '@suite/ui/i18n';
 import JSZip from 'jszip';
 import { bakePicture, drawingMlFx, hasFx, type PicFx } from '@suite/ui';
 import { LAYOUTS, THEMES, layoutFrames, themeOf, type Theme } from './design';
@@ -66,7 +67,7 @@ function rPr(r: Partial<Run>, base: { size?: number; color?: string; font?: stri
   const color = r.color ?? base.color;
   const font = r.font ?? base.font;
   const b = r.b || base.bold;
-  const attrs = ['lang="fr-FR"', size ? `sz="${Math.round(size * 100)}"` : '', b ? 'b="1"' : '', r.i ? 'i="1"' : '', r.u ? 'u="sng"' : '', r.s ? 'strike="sngStrike"' : '', 'dirty="0"'].filter(Boolean).join(' ');
+  const attrs = ['lang="${locale}"', size ? `sz="${Math.round(size * 100)}"` : '', b ? 'b="1"' : '', r.i ? 'i="1"' : '', r.u ? 'u="sng"' : '', r.s ? 'strike="sngStrike"' : '', 'dirty="0"'].filter(Boolean).join(' ');
   const inner = (color ? `<a:solidFill><a:srgbClr val="${hex(color)}"/></a:solidFill>` : '') + (r.hl ? `<a:highlight><a:srgbClr val="${hex(r.hl)}"/></a:highlight>` : '')
     + (font ? `<a:latin typeface="${x(font)}"/><a:cs typeface="${x(font)}"/>` : '');
   return inner ? `<${tag} ${attrs}>${inner}</${tag}>` : `<${tag} ${attrs}/>`;
@@ -150,7 +151,7 @@ function mediaXml(e: MediaEl, ctx: Ctx): string {
   ctx.spids.set(e.id, id);
   const ms = (s: number) => Math.max(0, Math.round(s * 1000));
   const trim = e.from !== undefined || e.to !== undefined ? `<p14:trim${e.from ? ` st="${ms(e.from)}"` : ''}${e.to !== undefined && e.dur ? ` end="${ms(e.dur - e.to)}"` : ''}/>` : '';
-  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${x(e.name ?? (e.kind === 'video' ? `Vidéo ${id}` : `Son ${id}`))}"${e.alt ? ` descr="${x(e.alt)}"` : ''}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>`
+  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${x(e.name ?? (e.kind === 'video' ? $L('Vidéo {0}', id) : $L('Son {0}', id)))}"${e.alt ? ` descr="${x(e.alt)}"` : ''}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>`
     + `<p:nvPr><a:${e.kind}File r:link="${link}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${embed}">${trim}</p14:media></p:ext></p:extLst></p:nvPr></p:nvPicPr>`
     + `<p:blipFill><a:blip r:embed="${img}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(e)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
 }
@@ -158,7 +159,7 @@ function mediaXml(e: MediaEl, ctx: Ctx): string {
 function shapeXml(e: ShapeEl, t: Theme, ctx: Ctx): string {
   const id = ctx.id++;
   ctx.spids.set(e.id, id);
-  const name = x(e.name ?? `Forme ${id}`);
+  const name = x(e.name ?? $L('Forme {0}', id));
   const shadow = e.shadow ? '<a:effectLst><a:outerShdw blurRad="50800" dist="38100" dir="2700000" algn="tl" rotWithShape="0"><a:prstClr val="black"><a:alpha val="40000"/></a:prstClr></a:outerShdw></a:effectLst>' : '';
   if (isLine(e.shape)) {
     const ends = (e.shape === 'doubleArrow' ? '<a:headEnd type="triangle"/>' : '') + (e.shape !== 'line' ? '<a:tailEnd type="triangle"/>' : '');
@@ -176,7 +177,7 @@ function textXml(e: TextEl, ctx: Ctx, number: number, footer: Presentation['foot
   const id = ctx.id++;
   ctx.spids.set(e.id, id);
   const isPh = !!e.ph;
-  const name = x(e.name ?? (e.ph ? { title: 'Titre', ctrTitle: 'Titre', subTitle: 'Sous-titre', body: 'Espace réservé du contenu', body2: 'Espace réservé du contenu', footer: 'Pied de page', sldNum: 'Numéro de diapositive', date: 'Date' }[e.ph] : 'ZoneTexte'));
+  const name = x(e.name ?? (e.ph ? { title: $L('Titre'), ctrTitle: $L('Titre'), subTitle: $L('Sous-titre'), body: $L('Espace réservé du contenu'), body2: $L('Espace réservé du contenu'), footer: $L('Pied de page'), sldNum: $L('Numéro de diapositive'), date: 'Date' }[e.ph] : $L('ZoneTexte')));
   const geom = isPh ? '' : '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>';
   const fill = e.fill !== undefined ? fillXml(e.fill) : isPh ? '' : '<a:noFill/>';
   const ln = e.line ? lineXml(e.line, '') : '';
@@ -184,7 +185,7 @@ function textXml(e: TextEl, ctx: Ctx, number: number, footer: Presentation['foot
   let body: string;
   if (e.ph === 'sldNum') body = `<a:p><a:pPr algn="r"/><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum">${rPr({}, base)}<a:t>${number}</a:t></a:fld>${rPr({}, base, 'a:endParaRPr')}</a:p>`;
   else if (e.ph === 'footer') body = `<a:p><a:pPr algn="ctr"/><a:r>${rPr({}, base)}<a:t>${x(footer?.text ?? '')}</a:t></a:r></a:p>`;
-  else if (e.ph === 'date') body = `<a:p><a:fld id="{8B7D4C6A-58E9-4B5B-8E1E-6C3C2C1E2D11}" type="datetime1">${rPr({}, base)}<a:t>${new Intl.DateTimeFormat('fr-FR').format(new Date())}</a:t></a:fld></a:p>`;
+  else if (e.ph === 'date') body = `<a:p><a:fld id="{8B7D4C6A-58E9-4B5B-8E1E-6C3C2C1E2D11}" type="datetime1">${rPr({}, base)}<a:t>${new Intl.DateTimeFormat(locale).format(new Date())}</a:t></a:fld></a:p>`;
   else if (emptyHtml(e.html) && isPh) body = `<a:p>${rPr({}, base, 'a:endParaRPr')}</a:p>`;
   else body = parasXml(e.html, base, true);
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${name}"/><p:cNvSpPr${isPh ? '><a:spLocks noGrp="1"/></p:cNvSpPr>' : ' txBox="1"/>'}<p:nvPr>${e.ph ? phXml(e.ph) : ''}</p:nvPr></p:nvSpPr>`
@@ -207,7 +208,7 @@ function tableXml(e: TableEl, t: Theme, ctx: Ctx): string {
     const paras = lines.map((l) => `<a:p><a:r>${rPr({ b: head }, { size: e.size ?? 18, color: head ? '#FFFFFF' : '#222222' })}<a:t>${x(l)}</a:t></a:r></a:p>`).join('');
     return `<a:tc><a:txBody><a:bodyPr/><a:lstStyle/>${paras}</a:txBody><a:tcPr anchor="ctr">${border('lnL')}${border('lnR')}${border('lnT')}${border('lnB')}<a:solidFill><a:srgbClr val="${hex(bg)}"/></a:solidFill></a:tcPr></a:tc>`;
   }).join('')}</a:tr>`).join('');
-  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${x(e.name ?? `Tableau ${id}`)}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>`
+  return `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="${id}" name="${x(e.name ?? $L('Tableau {0}', id))}"/><p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr><p:nvPr/></p:nvGraphicFramePr>`
     + `${xfrm(e, false, false, 'p:xfrm')}<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr firstRow="${e.header !== false ? 1 : 0}" bandRow="${e.banded !== false ? 1 : 0}"/>`
     + `<a:tblGrid>${widths.map((w) => `<a:gridCol w="${w}"/>`).join('')}</a:tblGrid>${rows}</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`;
 }
@@ -355,9 +356,9 @@ function layoutPh(f: ReturnType<typeof layoutFrames>[number], id: number, t: The
   const color = title ? (onTitle && t.titleOnTitle ? t.titleOnTitle : t.title) : (onTitle && t.textOnTitle ? t.textOnTitle : t.text);
   const algn = f.align === 'center' ? 'ctr' : f.align === 'right' ? 'r' : 'l';
   const lst = f.list ? '' : `<a:lvl1pPr marL="0" indent="0" algn="${algn}"><a:buNone/><a:defRPr sz="${f.size * 100}"><a:solidFill><a:srgbClr val="${hex(color)}"/></a:solidFill></a:defRPr></a:lvl1pPr>`;
-  const prompt = title ? 'Cliquez pour ajouter un titre' : f.ph === 'subTitle' ? 'Cliquez pour ajouter un sous-titre' : 'Cliquez pour ajouter du texte';
+  const prompt = title ? $L('Cliquez pour ajouter un titre') : f.ph === 'subTitle' ? $L('Cliquez pour ajouter un sous-titre') : $L('Cliquez pour ajouter du texte');
   return `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="${x(prompt)}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr>${phXml(f.ph)}</p:nvPr></p:nvSpPr><p:spPr>${xfrm(f)}</p:spPr>`
-    + `<p:txBody>${bodyPr(f.valign ?? 'top', true)}<a:lstStyle>${lst}</a:lstStyle><a:p><a:r><a:rPr lang="fr-FR"/><a:t>${x(prompt)}</a:t></a:r></a:p></p:txBody></p:sp>`;
+    + `<p:txBody>${bodyPr(f.valign ?? 'top', true)}<a:lstStyle>${lst}</a:lstStyle><a:p><a:r><a:rPr lang="${locale}"/><a:t>${x(prompt)}</a:t></a:r></a:p></p:txBody></p:sp>`;
 }
 
 export async function writePptx(pres: Presentation): Promise<Blob> {
@@ -390,9 +391,9 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
   const masterSp = [
     layoutPh(mFrames[0], 2, t, 'titleContent').replace('<p:ph type="title"/>', '<p:ph type="title"/>'),
     layoutPh({ ...mFrames[1], ph: 'body' }, 3, t, 'titleContent').replace('<p:ph idx="1"/>', '<p:ph type="body" idx="1"/>'),
-    `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Date"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="dt" sz="half" idx="10"/></p:nvPr></p:nvSpPr><p:spPr>${xfrm({ x: W * 0.069, y: H - 50, w: W * 0.225, h: 34 })}</p:spPr><p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="l"><a:defRPr sz="1200"><a:solidFill><a:srgbClr val="${hex(t.text)}"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:endParaRPr lang="fr-FR"/></a:p></p:txBody></p:sp>`,
-    `<p:sp><p:nvSpPr><p:cNvPr id="5" name="Pied de page"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="ftr" sz="quarter" idx="11"/></p:nvPr></p:nvSpPr><p:spPr>${xfrm({ x: W * 0.33, y: H - 50, w: W * 0.34, h: 34 })}</p:spPr><p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="1200"><a:solidFill><a:srgbClr val="${hex(t.text)}"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:endParaRPr lang="fr-FR"/></a:p></p:txBody></p:sp>`,
-    `<p:sp><p:nvSpPr><p:cNvPr id="6" name="Numéro de diapositive"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="12"/></p:nvPr></p:nvSpPr><p:spPr>${xfrm({ x: W * 0.706, y: H - 50, w: W * 0.225, h: 34 })}</p:spPr><p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="r"><a:defRPr sz="1200"><a:solidFill><a:srgbClr val="${hex(t.text)}"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="fr-FR"/><a:t>‹N°›</a:t></a:fld><a:endParaRPr lang="fr-FR"/></a:p></p:txBody></p:sp>`,
+    `<p:sp><p:nvSpPr><p:cNvPr id="4" name="Date"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="dt" sz="half" idx="10"/></p:nvPr></p:nvSpPr><p:spPr>${xfrm({ x: W * 0.069, y: H - 50, w: W * 0.225, h: 34 })}</p:spPr><p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="l"><a:defRPr sz="1200"><a:solidFill><a:srgbClr val="${hex(t.text)}"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:endParaRPr lang="${locale}"/></a:p></p:txBody></p:sp>`,
+    `<p:sp><p:nvSpPr><p:cNvPr id="5" name="${$L('Pied de page')}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="ftr" sz="quarter" idx="11"/></p:nvPr></p:nvSpPr><p:spPr>${xfrm({ x: W * 0.33, y: H - 50, w: W * 0.34, h: 34 })}</p:spPr><p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="1200"><a:solidFill><a:srgbClr val="${hex(t.text)}"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:endParaRPr lang="${locale}"/></a:p></p:txBody></p:sp>`,
+    `<p:sp><p:nvSpPr><p:cNvPr id="6" name="${$L('Numéro de diapositive')}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="12"/></p:nvPr></p:nvSpPr><p:spPr>${xfrm({ x: W * 0.706, y: H - 50, w: W * 0.225, h: 34 })}</p:spPr><p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle><a:lvl1pPr algn="r"><a:defRPr sz="1200"><a:solidFill><a:srgbClr val="${hex(t.text)}"/></a:solidFill></a:defRPr></a:lvl1pPr></a:lstStyle><a:p><a:fld id="{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}" type="slidenum"><a:rPr lang="${locale}"/><a:t>‹N°›</a:t></a:fld><a:endParaRPr lang="${locale}"/></a:p></p:txBody></p:sp>`,
   ].join('');
   const masterBgXml = await bgRef(t.bg, masterBg.ctx);
   const masterRels = [...LAYOUTS.map((l, i) => ({ id: `rId${i + 1}`, type: 'slideLayout', target: `../slideLayouts/slideLayout${i + 1}.xml` })),
@@ -416,8 +417,8 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
 
   // ----- Masque des notes -----
   zip.file('ppt/notesMasters/notesMaster1.xml', `${HEAD}<p:notesMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${grpHead}`
-    + '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Image de la diapositive"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp>'
-    + '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="fr-FR"/></a:p></p:txBody></p:sp>'
+    + '<p:sp><p:nvSpPr><p:cNvPr id="2" name="' + $L('Image de la diapositive') + '"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg" idx="2"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="1143000"/><a:ext cx="5486400" cy="3086100"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln w="12700"><a:solidFill><a:prstClr val="black"/></a:solidFill></a:ln></p:spPr></p:sp>'
+    + '<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" sz="quarter" idx="3"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="685800" y="4400550"/><a:ext cx="5486400" cy="3600450"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:endParaRPr lang="${locale}"/></a:p></p:txBody></p:sp>'
     + '</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>'
     + '<p:notesStyle><a:lvl1pPr marL="0" algn="l" defTabSz="914400" rtl="0" eaLnBrk="1" latinLnBrk="0" hangingPunct="1"><a:defRPr sz="1200" kern="1200"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mn-lt"/><a:ea typeface="+mn-ea"/><a:cs typeface="+mn-cs"/></a:defRPr></a:lvl1pPr></p:notesStyle></p:notesMaster>');
   zip.file('ppt/notesMasters/_rels/notesMaster1.xml.rels', rels([{ id: 'rId1', type: 'theme', target: '../theme/theme2.xml' }]));
@@ -457,9 +458,9 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
     zip.file(`ppt/slides/_rels/slide${i + 1}.xml.rels`, rels(ctx.rels));
     over.push(`<Override PartName="/ppt/slides/slide${i + 1}.xml" ContentType="${ct}.slide+xml"/>`);
     // Notes du présentateur.
-    const notes = s.notes.split('\n').map((l) => `<a:p><a:r><a:rPr lang="fr-FR" dirty="0"/><a:t>${x(l)}</a:t></a:r></a:p>`).join('') || '<a:p><a:endParaRPr lang="fr-FR"/></a:p>';
+    const notes = s.notes.split('\n').map((l) => `<a:p><a:r><a:rPr lang="${locale}" dirty="0"/><a:t>${x(l)}</a:t></a:r></a:p>`).join('') || '<a:p><a:endParaRPr lang="${locale}"/></a:p>';
     zip.file(`ppt/notesSlides/notesSlide${i + 1}.xml`, `${HEAD}<p:notes ${NS}><p:cSld><p:spTree>${grpHead}`
-      + '<p:sp><p:nvSpPr><p:cNvPr id="2" name="Image de la diapositive"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>'
+      + '<p:sp><p:nvSpPr><p:cNvPr id="2" name="' + $L('Image de la diapositive') + '"/><p:cNvSpPr><a:spLocks noGrp="1" noRot="1" noChangeAspect="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldImg"/></p:nvPr></p:nvSpPr><p:spPr/></p:sp>'
       + `<p:sp><p:nvSpPr><p:cNvPr id="3" name="Notes"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/>${notes}</p:txBody></p:sp>`
       + '</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>');
     zip.file(`ppt/notesSlides/_rels/notesSlide${i + 1}.xml.rels`, rels([{ id: 'rId1', type: 'notesMaster', target: '../notesMasters/notesMaster1.xml' }, { id: 'rId2', type: 'slide', target: `../slides/slide${i + 1}.xml` }]));
@@ -487,7 +488,7 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
   const titleText = firstTitle ? htmlToParas(firstTitle.html).map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim() : '';
   zip.file('docProps/core.xml', `${HEAD}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">`
     + `${titleText ? `<dc:title>${x(titleText)}</dc:title>` : ''}<dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${now}</dcterms:modified></cp:coreProperties>`);
-  zip.file('docProps/app.xml', `${HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Diapo</Application><Slides>${n}</Slides><PresentationFormat>${pres.size === '4:3' ? 'Affichage à l’écran (4:3)' : 'Grand écran'}</PresentationFormat></Properties>`);
+  zip.file('docProps/app.xml', `${HEAD}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Diapo</Application><Slides>${n}</Slides><PresentationFormat>${pres.size === '4:3' ? $L('Affichage à l’écran (4:3)') : $L('Grand écran')}</PresentationFormat></Properties>`);
   zip.file('_rels/.rels', rels([{ id: 'rId1', type: 'officeDocument', target: 'ppt/presentation.xml' },
     { id: 'rId2', type: 'http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties', target: 'docProps/core.xml' },
     { id: 'rId3', type: 'extended-properties', target: 'docProps/app.xml' }]));
@@ -652,7 +653,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
     const f = zip.file(p);
     if (!f) return null;
     const mime = mimeOf(p);
-    if (mime === 'image/emf' || mime === 'image/wmf') { warnings.add('certaines images (EMF, WMF) ne peuvent pas être affichées'); return null; }
+    if (mime === 'image/emf' || mime === 'image/wmf') { warnings.add($L('certaines images (EMF, WMF) ne peuvent pas être affichées')); return null; }
     const url = bytesToDataUrl(await f.async('uint8array'), mime);
     media.set(p, url);
     return url;
@@ -667,7 +668,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
   const size: SlideSize = cx / cy < 1.55 ? '4:3' : '16:9';
   const { w: W, h: H } = SIZES[size];
   const kx = W / (cx / EMU), ky = H / (cy / EMU);
-  if (Math.abs(cx / cy - W / H) > 0.03) warnings.add('format des diapositives adapté');
+  if (Math.abs(cx / cy - W / H) > 0.03) warnings.add($L('format des diapositives adapté'));
 
   // ----- Thème -----
   const themeRel = relOf(pres, 'theme');
@@ -776,7 +777,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
       const bodyLvl = path(txStyles, 'bodyStyle', 'lvl1pPr');
       const masterBg = (mp && await bgOf(kid(md, 'cSld'), mp, cm)) ?? { type: 'color', color: th.colors[cm.bg1 ?? 'lt1'] ?? '#FFFFFF' } as Background;
       customTheme = {
-        name: themePart?.doc.documentElement.getAttribute('name') || 'Thème du fichier', heading: th.major, body: th.minor, bg: masterBg,
+        name: themePart?.doc.documentElement.getAttribute('name') || $L('Thème du fichier'), heading: th.major, body: th.minor, bg: masterBg,
         title: colorOf(kid(kid(titleLvl, 'defRPr'), 'solidFill'), th, cm) ?? th.colors[cm.tx1 ?? 'dk1'] ?? '#000000',
         text: colorOf(kid(kid(bodyLvl, 'defRPr'), 'solidFill'), th, cm) ?? th.colors[cm.tx1 ?? 'dk1'] ?? '#000000',
         accents: [1, 2, 3, 4, 5, 6].map((i) => th.colors[`accent${i}`] ?? '#4472C4'),
@@ -922,7 +923,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
           if (!xf) continue;
           const b = boxOf(xf, tf);
           const geom = kid(kid(el, 'spPr'), 'prstGeom')?.getAttribute('prst') ?? (kid(kid(el, 'spPr'), 'custGeom') ? 'rect' : 'rect');
-          if (kid(kid(el, 'spPr'), 'custGeom')) warnings.add('les formes libres sont remplacées par des rectangles');
+          if (kid(kid(el, 'spPr'), 'custGeom')) warnings.add($L('les formes libres sont remplacées par des rectangles'));
           const id = uid();
           ids.set(spid, id);
           if (ph && ['dt', 'ftr', 'sldNum', 'hdr'].includes(ph.type)) {
@@ -972,7 +973,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
           const KNOWN: ShapeKind[] = ['rect', 'roundRect', 'ellipse', 'triangle', 'rtTriangle', 'diamond', 'pentagon', 'hexagon', 'octagon', 'parallelogram', 'trapezoid', 'star5', 'heart', 'rightArrow', 'leftArrow', 'upArrow', 'downArrow', 'leftRightArrow', 'chevron', 'homePlate', 'wedgeRectCallout', 'wedgeEllipseCallout', 'cloud', 'plus'];
           const alias: Record<string, ShapeKind> = { flowChartProcess: 'rect', snip1Rect: 'rect', round1Rect: 'roundRect', round2SameRect: 'roundRect', flowChartAlternateProcess: 'roundRect', flowChartConnector: 'ellipse', star4: 'star5', star6: 'star5', star7: 'star5', star8: 'star5', wedgeRoundRectCallout: 'wedgeRectCallout', cloudCallout: 'cloud', flowChartDecision: 'diamond', notchedRightArrow: 'rightArrow', stripedRightArrow: 'rightArrow', mathPlus: 'plus', cube: 'rect', can: 'rect', flowChartTerminator: 'roundRect', ellipseRibbon: 'rect', frame: 'rect', donut: 'ellipse', pie: 'ellipse', arc: 'ellipse', blockArc: 'ellipse' };
           let kind: ShapeKind = KNOWN.includes(geom as ShapeKind) ? geom as ShapeKind : alias[geom] ?? 'rect';
-          if (!KNOWN.includes(geom as ShapeKind) && !alias[geom]) warnings.add('certaines formes sont simplifiées');
+          if (!KNOWN.includes(geom as ShapeKind) && !alias[geom]) warnings.add($L('certaines formes sont simplifiées'));
           if (kind === 'rect' && geom === 'roundRect') kind = 'roundRect';
           const shadow = !!desc(kid(el, 'spPr'), 'outerShdw') || (!!num(path(el, 'style', 'effectRef')?.getAttribute('idx')) && false);
           out.push({ id, type: 'shape', shape: kind, x: b.x, y: b.y, w: b.w, h: b.h, rot: b.rot, flipH: b.flipH || undefined, flipV: b.flipV || undefined,
@@ -989,7 +990,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
           const avLink = desc(el, 'videoFile') ?? desc(el, 'audioFile'), avEmbed = desc(el, 'media');
           if ((avLink || avEmbed) && !inherited) {
             const at = [avEmbed?.getAttribute('r:embed'), avLink?.getAttribute('r:link')].map((k) => (k ? owner.rels.get(k)?.target : '')).find((k) => k && zip.file(k));
-            if (!at) warnings.add('certaines vidéos ou sons sont liés à un fichier extérieur (leur image est gardée)');
+            if (!at) warnings.add($L('certaines vidéos ou sons sont liés à un fichier extérieur (leur image est gardée)'));
             else {
               const bx = boxOf(xf, tf);
               const id = uid();
@@ -1036,7 +1037,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
             const read = cp && readChartPart(cp.doc, (h) => colorOf(h, th, cm));
             if (read) {
               const { mixed, ...c } = read, b = boxOf(xf, tf), id = uid();
-              if (mixed) warnings.add('les graphiques combinés sont affichés avec un seul type');
+              if (mixed) warnings.add($L('les graphiques combinés sont affichés avec un seul type'));
               ids.set(spid, id);
               const alt = desc(el, 'cNvPr')?.getAttribute('descr') || undefined;
               const ce: ChartEl = { id, type: 'chart', ...c, x: b.x, y: b.y, w: b.w, h: b.h, name: elName };
@@ -1050,7 +1051,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
           }
           if (!tbl || !xf) {
             const uri = desc(el, 'graphicData')?.getAttribute('uri') ?? '';
-            warnings.add(uri.includes('chart') ? 'certains types de graphiques ne sont pas pris en charge' : uri.includes('diagram') ? 'les graphiques SmartArt ne sont pas pris en charge' : 'certains objets ne sont pas pris en charge');
+            warnings.add(uri.includes('chart') ? $L('certains types de graphiques ne sont pas pris en charge') : uri.includes('diagram') ? $L('les graphiques SmartArt ne sont pas pris en charge') : $L('certains objets ne sont pas pris en charge'));
             continue;
           }
           const b = boxOf(xf, tf);
@@ -1151,10 +1152,10 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
     }
     // Durée du fichier ; la fin du découpage est notée par rapport à elle.
     for (const e of elements) if (e.type === 'media') {
-      try { e.dur = (await probeAv(getAv(e.media)!.url, 'audio')).dur; } catch { warnings.add(`« ${e.name ?? 'un média'} » est dans un format que cet appareil ne lit pas (il est conservé)`); }
+      try { e.dur = (await probeAv(getAv(e.media)!.url, 'audio')).dur; } catch { warnings.add($L('« {0} » est dans un format que cet appareil ne lit pas (il est conservé)', e.name ?? $L('un média'))); }
       if (e.to !== undefined) e.to = e.dur ? e.dur + e.to : undefined;
     }
-    if (desc(sroot, 'oleObj')) warnings.add('les objets incorporés ne sont pas pris en charge');
+    if (desc(sroot, 'oleObj')) warnings.add($L('les objets incorporés ne sont pas pris en charge'));
     shapeNo += elements.length;
     footerSeen.push([layout === 'title', slideFooter]);
     slides.push({ id: uid('s'), layout, elements, notes, bg, transition, hidden: sroot.getAttribute('show') === '0' || undefined, under: under.length ? under : undefined });

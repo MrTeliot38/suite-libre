@@ -1,6 +1,7 @@
 // Document ouvert : classeur, feuille active, sélection, calcul et historique (Annuler / Rétablir).
 // Toutes les modifications passent par ici, ce qui permet de les annuler.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { Sheet, Workbook, norm, shiftRange, type Cell, type Range, type Style, type AutoFilter, type FilterCrit, type CondRule, type Validation, type Chart, type Picture, type Pivot, isEmptyStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { Engine } from './calc';
 import { adjustFormula, fromLocal, renameSheetInFormula, shiftFormula, FormulaError } from './formula';
@@ -165,13 +166,13 @@ export class SpreadDoc {
         cell = { v: p.v, s: s2 };
       }
     }
-    this.change('Saisie', () => this.write(sheet, r, c, cell));
+    this.change($L('Saisie'), () => this.write(sheet, r, c, cell));
   }
 
   /** Applique une saisie à toute une plage (Ctrl+Entrée). */
   inputRange(range: Range, text: string): void {
     const g = norm(range);
-    this.change('Saisie', () => {
+    this.change($L('Saisie'), () => {
       const f0 = text.startsWith('=') && text.length > 1 ? fromLocal(text.slice(1)) : null;
       for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
         if (f0) { const old = this.sheet.get(r, c); this.write(this.sheet, r, c, { v: null, f: shiftFormula(f0, r - g.r1, c - g.c1), s: old?.s }); }
@@ -183,7 +184,7 @@ export class SpreadDoc {
   clear(range: Range, what: 'all' | 'contents' | 'formats' = 'contents'): void {
     const g = norm(range);
     const s = this.sheet;
-    this.change('Effacer', () => {
+    this.change($L('Effacer'), () => {
       for (const key of [...s.cells.keys()]) {
         const r = Math.floor(key / 16384), c = key % 16384;
         if (r < g.r1 || r > g.r2 || c < g.c1 || c > g.c2) continue;
@@ -198,7 +199,7 @@ export class SpreadDoc {
 
   // ---------- Mise en forme ----------
   /** Applique une modification de style à la plage (les cellules vides reçoivent aussi le style). */
-  style(range: Range, patch: Partial<Style> | ((s: Style) => Partial<Style>), label = 'Mise en forme'): void {
+  style(range: Range, patch: Partial<Style> | ((s: Style) => Partial<Style>), label = $L('Mise en forme')): void {
     const g = norm(range);
     const s = this.sheet;
     // Colonnes ou lignes entières : seules les cellules existantes sont touchées (au-delà, cela ferait des millions de cellules).
@@ -221,8 +222,8 @@ export class SpreadDoc {
   borders(range: Range, kind: 'all' | 'outer' | 'none' | 'bottom' | 'top' | 'left' | 'right' | 'thickOuter', color = '#000000'): void {
     const g = norm(range);
     const b = { style: kind === 'thickOuter' ? 'medium' : 'thin', color } as const;
-    this.style(g, () => ({}), 'Bordures');
-    this.change('Bordures', () => {
+    this.style(g, () => ({}), $L('Bordures'));
+    this.change($L('Bordures'), () => {
       for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
         const cell = this.sheet.get(r, c);
         const st: Style = { ...(cell?.s ?? {}) };
@@ -243,7 +244,7 @@ export class SpreadDoc {
     const g = norm(range);
     if (g.r1 === g.r2 && g.c1 === g.c2) return;
     const s = this.sheet;
-    this.change('Fusionner', () => {
+    this.change($L('Fusionner'), () => {
       this.structural(s, () => {
         s.merges = s.merges.filter((m) => m.r2 < g.r1 || m.r1 > g.r2 || m.c2 < g.c1 || m.c1 > g.c2);
         s.merges.push({ ...g });
@@ -260,29 +261,29 @@ export class SpreadDoc {
   unmerge(range: Range): void {
     const g = norm(range);
     const s = this.sheet;
-    this.change('Annuler la fusion', () => this.structural(s, () => { s.merges = s.merges.filter((m) => m.r2 < g.r1 || m.r1 > g.r2 || m.c2 < g.c1 || m.c1 > g.c2); }));
+    this.change($L('Annuler la fusion'), () => this.structural(s, () => { s.merges = s.merges.filter((m) => m.r2 < g.r1 || m.r1 > g.r2 || m.c2 < g.c1 || m.c1 > g.c2); }));
   }
 
   setColWidth(cols: number[], w: number): void {
     const s = this.sheet;
-    this.change('Largeur de colonne', () => this.structural(s, () => { const repin = pinPictures(s); for (const c of cols) { if (w === DEFAULT_COL_W) s.colW.delete(c); else s.colW.set(c, Math.max(0, Math.round(w))); } repin(); }));
+    this.change($L('Largeur de colonne'), () => this.structural(s, () => { const repin = pinPictures(s); for (const c of cols) { if (w === DEFAULT_COL_W) s.colW.delete(c); else s.colW.set(c, Math.max(0, Math.round(w))); } repin(); }));
   }
   setRowHeight(rows: number[], h: number): void {
     const s = this.sheet;
-    this.change('Hauteur de ligne', () => this.structural(s, () => { const repin = pinPictures(s); for (const r of rows) { if (h === DEFAULT_ROW_H) s.rowH.delete(r); else s.rowH.set(r, Math.max(0, Math.round(h))); } repin(); }));
+    this.change($L('Hauteur de ligne'), () => this.structural(s, () => { const repin = pinPictures(s); for (const r of rows) { if (h === DEFAULT_ROW_H) s.rowH.delete(r); else s.rowH.set(r, Math.max(0, Math.round(h))); } repin(); }));
   }
   freeze(rows: number, cols: number): void {
     const s = this.sheet;
-    this.change('Figer les volets', () => this.structural(s, () => { s.frozenRows = rows; s.frozenCols = cols; }));
+    this.change($L('Figer les volets'), () => this.structural(s, () => { s.frozenRows = rows; s.frozenCols = cols; }));
   }
   setGridlines(on: boolean): void {
     const s = this.sheet;
-    this.change('Quadrillage', () => this.structural(s, () => { s.gridlines = on; }));
+    this.change($L('Quadrillage'), () => this.structural(s, () => { s.gridlines = on; }));
   }
 
   // ---------- Lignes et colonnes ----------
-  insert(axis: 'row' | 'col', at: number, count: number): void { this.shiftLines(axis, at, count, 'Insérer'); }
-  remove(axis: 'row' | 'col', at: number, count: number): void { this.shiftLines(axis, at, -count, 'Supprimer'); }
+  insert(axis: 'row' | 'col', at: number, count: number): void { this.shiftLines(axis, at, count, $L('Insérer')); }
+  remove(axis: 'row' | 'col', at: number, count: number): void { this.shiftLines(axis, at, -count, $L('Supprimer')); }
   private shiftLines(axis: 'row' | 'col', at: number, count: number, label: string): void {
     const target = this.sheet;
     this.change(label, () => this.allSheets(() => {
@@ -346,7 +347,7 @@ export class SpreadDoc {
 
   // ---------- Feuilles ----------
   addSheet(at = this.wb.sheets.length, sheet?: Sheet): void {
-    this.change('Nouvelle feuille', () => this.allSheets(() => {
+    this.change($L('Nouvelle feuille'), () => this.allSheets(() => {
       this.wb.sheets.splice(at, 0, sheet ?? new Sheet(this.wb.nextSheetName()));
       this.active = at;
       this.sel = { r: 0, c: 0, range: { r1: 0, c1: 0, r2: 0, c2: 0 } };
@@ -354,13 +355,13 @@ export class SpreadDoc {
   }
   renameSheet(i: number, name: string): string | null {
     name = name.trim();
-    if (!name) return 'Le nom ne peut pas être vide.';
-    if (name.length > 31) return 'Le nom est limité à 31 caractères.';
-    if (/[\\/?*[\]:]/.test(name)) return 'Le nom ne peut pas contenir \\ / ? * [ ] :';
+    if (!name) return $L('Le nom ne peut pas être vide.');
+    if (name.length > 31) return $L('Le nom est limité à 31 caractères.');
+    if (/[\\/?*[\]:]/.test(name)) return $L('Le nom ne peut pas contenir \\ / ? * [ ] :');
     const other = this.wb.sheet(name);
-    if (other && other !== this.wb.sheets[i]) return 'Une autre feuille porte déjà ce nom.';
+    if (other && other !== this.wb.sheets[i]) return $L('Une autre feuille porte déjà ce nom.');
     const old = this.wb.sheets[i].name;
-    this.change('Renommer la feuille', () => this.allSheets(() => {
+    this.change($L('Renommer la feuille'), () => this.allSheets(() => {
       for (const s of this.wb.sheets) {
         for (const cell of s.cells.values()) if (cell.f !== undefined) cell.f = renameSheetInFormula(cell.f, old, name);
         for (const ch of s.charts) ch.data = renameSheetInFormula(ch.data, old, name);
@@ -373,14 +374,14 @@ export class SpreadDoc {
   }
   deleteSheet(i: number): void {
     if (this.wb.sheets.length < 2) return;
-    this.change('Supprimer la feuille', () => this.allSheets(() => {
+    this.change($L('Supprimer la feuille'), () => this.allSheets(() => {
       this.wb.sheets.splice(i, 1);
       this.active = Math.min(this.active, this.wb.sheets.length - 1);
     }));
   }
   moveSheet(i: number, to: number): void {
     if (to < 0 || to >= this.wb.sheets.length || to === i) return;
-    this.change('Déplacer la feuille', () => this.allSheets(() => {
+    this.change($L('Déplacer la feuille'), () => this.allSheets(() => {
       const [s] = this.wb.sheets.splice(i, 1);
       this.wb.sheets.splice(to, 0, s);
       this.active = to;
@@ -402,7 +403,7 @@ export class SpreadDoc {
   fill(src: Range, dst: Range): void {
     const g = norm(src), d = norm(dst);
     const s = this.sheet;
-    this.change('Recopier', () => {
+    this.change($L('Recopier'), () => {
       const vertical = d.c1 === g.c1 && d.c2 === g.c2;
       const lines = vertical ? g.c2 - g.c1 + 1 : g.r2 - g.r1 + 1;
       const len = vertical ? g.r2 - g.r1 + 1 : g.c2 - g.c1 + 1;
@@ -434,7 +435,7 @@ export class SpreadDoc {
   /** Copie d'une plage vers une autre position (coller), formules décalées. */
   paste(cells: { dr: number; dc: number; cell?: Cell; srcR: number; srcC: number }[], at: { r: number; c: number }, mode: 'all' | 'values' | 'formats' = 'all'): void {
     const s = this.sheet;
-    this.change('Coller', () => {
+    this.change($L('Coller'), () => {
       for (const p of cells) {
         const r = at.r + p.dr, c = at.c + p.dc;
         const src = p.cell;
@@ -450,7 +451,7 @@ export class SpreadDoc {
   /** Active (plage) ou retire (null) le filtre automatique de la feuille. */
   setAutoFilter(range: Range | null): void {
     const s = this.sheet;
-    this.change(range ? 'Filtrer' : 'Retirer le filtre', () => this.structural(s, () => {
+    this.change(range ? $L('Filtrer') : $L('Retirer le filtre'), () => this.structural(s, () => {
       s.autoFilter = range ? { range: norm(range), cols: {} } : undefined;
       s.filtered.clear();
     }));
@@ -459,7 +460,7 @@ export class SpreadDoc {
   filterColumn(c: number, crit: FilterCrit | null, r2?: number): void {
     const s = this.sheet;
     if (!s.autoFilter) return;
-    this.change('Filtrer', () => this.structural(s, () => {
+    this.change($L('Filtrer'), () => this.structural(s, () => {
       const af = s.autoFilter!;
       if (r2 !== undefined && r2 > af.range.r2) af.range.r2 = r2;
       if (crit) af.cols[c] = crit; else delete af.cols[c];
@@ -469,22 +470,22 @@ export class SpreadDoc {
   clearFilters(): void {
     const s = this.sheet;
     if (!s.autoFilter) return;
-    this.change('Effacer les filtres', () => this.structural(s, () => { s.autoFilter!.cols = {}; s.filtered.clear(); }));
+    this.change($L('Effacer les filtres'), () => this.structural(s, () => { s.autoFilter!.cols = {}; s.filtered.clear(); }));
   }
   reapplyFilter(): void {
     const s = this.sheet;
     if (!s.autoFilter) return;
-    this.change('Réappliquer le filtre', () => this.structural(s, () => applyFilter(s)));
+    this.change($L('Réappliquer le filtre'), () => this.structural(s, () => applyFilter(s)));
   }
 
   // ---------- Mise en forme conditionnelle ----------
   addCond(rule: CondRule): void {
     const s = this.sheet;
-    this.change('Mise en forme conditionnelle', () => this.structural(s, () => { s.cond.unshift(structuredClone(rule)); }));
+    this.change($L('Mise en forme conditionnelle'), () => this.structural(s, () => { s.cond.unshift(structuredClone(rule)); }));
   }
   setCond(rules: CondRule[]): void {
     const s = this.sheet;
-    this.change('Gérer les règles', () => this.structural(s, () => { s.cond = structuredClone(rules); }));
+    this.change($L('Gérer les règles'), () => this.structural(s, () => { s.cond = structuredClone(rules); }));
   }
   /** Efface les règles qui touchent la plage (ou toute la feuille). */
   clearCond(range?: Range): void {
@@ -492,7 +493,7 @@ export class SpreadDoc {
     const g = range && norm(range);
     const hit = (x: Range) => !g || (x.r1 <= g.r2 && x.r2 >= g.r1 && x.c1 <= g.c2 && x.c2 >= g.c1);
     if (!s.cond.some((x) => hit(x.range))) return;
-    this.change('Effacer les règles', () => this.structural(s, () => { s.cond = s.cond.filter((x) => !hit(x.range)); }));
+    this.change($L('Effacer les règles'), () => this.structural(s, () => { s.cond = s.cond.filter((x) => !hit(x.range)); }));
   }
 
   // ---------- Validation des données ----------
@@ -500,7 +501,7 @@ export class SpreadDoc {
   setValidation(range: Range, v: Omit<Validation, 'range'> | null): void {
     const s = this.sheet;
     const g = norm(range);
-    this.change('Validation des données', () => this.structural(s, () => {
+    this.change($L('Validation des données'), () => this.structural(s, () => {
       // On découpe les validations existantes qui recouvrent la plage.
       const out: Validation[] = [];
       for (const x of s.validations) {
@@ -522,10 +523,10 @@ export class SpreadDoc {
   // ---------- Graphiques ----------
   addChart(ch: Chart): void {
     const s = this.sheet;
-    this.change('Insérer un graphique', () => this.structural(s, () => { s.charts.push(structuredClone(ch)); }));
+    this.change($L('Insérer un graphique'), () => this.structural(s, () => { s.charts.push(structuredClone(ch)); }));
   }
   /** Modifie un graphique ou une image (position, taille, réglages). */
-  updateChart(id: string, patch: Partial<Chart> | Partial<Picture>, label = 'Modifier le graphique'): void {
+  updateChart(id: string, patch: Partial<Chart> | Partial<Picture>, label = $L('Modifier le graphique')): void {
     const s = this.sheet;
     const obj = s.charts.find((x) => x.id === id) ?? s.images.find((x) => x.id === id);
     if (!obj) return;
@@ -534,7 +535,7 @@ export class SpreadDoc {
   removeChart(id: string): void {
     const s = this.sheet;
     const pic = s.images.some((x) => x.id === id);
-    this.change(pic ? 'Supprimer l’image' : 'Supprimer le graphique', () => this.structural(s, () => {
+    this.change(pic ? $L('Supprimer l’image') : $L('Supprimer le graphique'), () => this.structural(s, () => {
       s.charts = s.charts.filter((x) => x.id !== id);
       s.images = s.images.filter((x) => x.id !== id);
     }));
@@ -547,21 +548,21 @@ export class SpreadDoc {
   }
   addImage(p: Picture): void {
     const s = this.sheet;
-    this.change('Insérer une image', () => this.structural(s, () => { s.images.push({ ...p }); }));
+    this.change($L('Insérer une image'), () => this.structural(s, () => { s.images.push({ ...p }); }));
   }
 
   // ---------- Tableaux croisés dynamiques ----------
   /** Crée ou met à jour un tableau croisé sur la feuille donnée (la feuille active par défaut). Renvoie un message d'erreur ou null. */
-  applyPivot(p: Pivot, target = this.sheet, label = 'Tableau croisé dynamique'): string | null {
+  applyPivot(p: Pivot, target = this.sheet, label = $L('Tableau croisé dynamique')): string | null {
     const src = pivotSource(p, target, this.engine);
-    if (!src) return 'La source doit comporter une ligne de titres et au moins une ligne de données.';
+    if (!src) return $L('La source doit comporter une ligne de titres et au moins une ligne de données.');
     const out = computePivot(p, src);
     const g: Range = { r1: p.r, c1: p.c, r2: p.r + out.length - 1, c2: p.c + Math.max(...out.map((r) => r.length)) - 1 };
     // Le résultat ne doit pas recouvrir la source (sur la même feuille).
     const a = this.engine.areaOf(p.source, target);
-    if (a && a.sheet === target && !(g.r2 < a.r1 || g.r1 > a.r2 || g.c2 < a.c1 || g.c1 > a.c2)) return 'Le tableau croisé recouvrirait les données source : choisissez un autre emplacement.';
+    if (a && a.sheet === target && !(g.r2 < a.r1 || g.r1 > a.r2 || g.c2 < a.c1 || g.c1 > a.c2)) return $L('Le tableau croisé recouvrirait les données source : choisissez un autre emplacement.');
     const other = target.pivots.find((x) => x.id !== p.id && x.area && !(g.r2 < x.area.r1 || g.r1 > x.area.r2 || g.c2 < x.area.c1 || g.c1 > x.area.c2));
-    if (other) return 'Un autre tableau croisé occupe déjà cet emplacement.';
+    if (other) return $L('Un autre tableau croisé occupe déjà cet emplacement.');
     this.change(label, () => this.structural(target, () => {
       const old = target.pivots.find((x) => x.id === p.id);
       if (old?.area) for (let r = old.area.r1; r <= old.area.r2; r++) for (let c = old.area.c1; c <= old.area.c2; c++) target.cells.delete(Sheet.key(r, c));
@@ -580,13 +581,13 @@ export class SpreadDoc {
   /** Recalcule tous les tableaux croisés du classeur (après modification des données source). */
   refreshPivots(): number {
     let n = 0;
-    this.change('Actualiser les tableaux croisés', () => {
+    this.change($L('Actualiser les tableaux croisés'), () => {
       for (const s of this.wb.sheets) for (const p of [...s.pivots]) if (!this.applyPivot(p, s)) n++;
     });
     return n;
   }
   removePivot(id: string, target = this.sheet): void {
-    this.change('Supprimer le tableau croisé', () => this.structural(target, () => {
+    this.change($L('Supprimer le tableau croisé'), () => this.structural(target, () => {
       const p = target.pivots.find((x) => x.id === id);
       if (p?.area) for (let r = p.area.r1; r <= p.area.r2; r++) for (let c = p.area.c1; c <= p.area.c2; c++) target.cells.delete(Sheet.key(r, c));
       target.pivots = target.pivots.filter((x) => x.id !== id);
@@ -602,11 +603,11 @@ export class SpreadDoc {
     const old = s.get(r, c);
     const t = text?.replace(/\s+$/, '') || undefined;
     if ((old?.n ?? undefined) === t) return;
-    this.change(t ? (old?.n ? 'Modifier le commentaire' : 'Nouveau commentaire') : 'Supprimer le commentaire', () => this.write(s, r, c, { v: old?.v ?? null, f: old?.f, s: old?.s, n: t }));
+    this.change(t ? (old?.n ? $L('Modifier le commentaire') : $L('Nouveau commentaire')) : $L('Supprimer le commentaire'), () => this.write(s, r, c, { v: old?.v ?? null, f: old?.f, s: old?.s, n: t }));
   }
   clearNotes(range: Range): void {
     const g = norm(range), s = this.sheet;
-    this.change('Supprimer les commentaires', () => {
+    this.change($L('Supprimer les commentaires'), () => {
       for (const [k, cell] of [...s.cells]) {
         const r = Math.floor(k / 16384), c = k % 16384;
         if (cell.n !== undefined && r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2) this.write(s, r, c, { ...cell, n: undefined });
@@ -635,7 +636,7 @@ export class SpreadDoc {
       const d = typeof a.key === 'string' ? a.key.localeCompare(b.key as string, 'fr', { numeric: true, sensitivity: 'base' }) : Number(a.key) - Number(b.key);
       return asc ? d : -d;
     });
-    this.change('Trier', () => {
+    this.change($L('Trier'), () => {
       rowsData.forEach((row, i) => {
         const r = r1 + i;
         row.cells.forEach((cell, j) => {
@@ -662,7 +663,7 @@ export class SpreadDoc {
       keep.push(cells);
     }
     if (!removed) return 0;
-    this.change('Supprimer les doublons', () => {
+    this.change($L('Supprimer les doublons'), () => {
       const start = g.r1 + (header ? 1 : 0);
       for (let r = start; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
         const row = keep[r - start];
@@ -706,7 +707,7 @@ function seriesOf(cells: (Cell | undefined)[]): ((k: number) => Cell['v']) | nul
     const step = nums.length > 1 ? (nums[nums.length - 1] - nums[0]) / (nums.length - 1) : 1;
     return (k) => m[1] + String(Math.round(nums[0] + step * k)).padStart(m[2].length, '0');
   }
-  // Jours et mois en français.
+  // Jours et mois, en français ou en anglais.
   for (const list of LISTS) {
     if (!vals.length || !vals.every((v) => typeof v === 'string')) break;
     const idx = (vals as string[]).map((v) => list.findIndex((x) => x.toLowerCase() === v.toLowerCase()));
@@ -723,6 +724,11 @@ const LISTS = [
   ['lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.', 'dim.'],
   ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'],
   ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'],
+  ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
+  ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+  ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'],
+  ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
+  ['Quarter 1', 'Quarter 2', 'Quarter 3', 'Quarter 4'],
   ['trimestre 1', 'trimestre 2', 'trimestre 3', 'trimestre 4'],
 ];
 

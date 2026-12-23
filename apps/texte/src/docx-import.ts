@@ -2,6 +2,7 @@
 // retraits, listes, tableaux (cellules fusionnées), images, liens, notes, en-têtes et pieds de page,
 // format et marges de la page.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import JSZip from 'jszip';
 import { anchorWrap, attrsFromMeta, drawingMlFx, readMeta } from './picture-io';
 import type { JSONContent } from '@tiptap/core';
@@ -35,7 +36,7 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
   const text = async (path: string) => (await zip.file(path)?.async('string')) ?? null;
   const warnings = new Set<string>();
   const docXml = await text('word/document.xml');
-  if (!docXml) throw new Error('document.xml introuvable');
+  if (!docXml) throw new Error($L('document.xml introuvable'));
   const rels = async (path: string) => {
     const map = new Map<string, string>();
     const x = await text(path);
@@ -160,7 +161,7 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     if (!target) return null;
     const path = target.startsWith('/') ? target.slice(1) : folder + target.replace(/^\.\//, '');
     const ext = path.split('.').pop()!.toLowerCase();
-    if (!MIME[ext]) { warnings.add(`Image au format ${ext.toUpperCase()} non prise en charge`); return null; }
+    if (!MIME[ext]) { warnings.add($L('Image au format {0} non prise en charge', ext.toUpperCase())); return null; }
     const b64 = await zip.file(path)?.async('base64');
     return b64 ? `data:${MIME[ext]};base64,${b64}` : null;
   };
@@ -344,7 +345,7 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
       const blip = c.getElementsByTagName('a:blip')[0] ?? c.getElementsByTagName('v:imagedata')[0];
       const rid = blip?.getAttribute('r:embed') ?? blip?.getAttribute('r:id') ?? null;
       const src = await image(rid, docRels);
-      if (!src) { if (!blip) warnings.add('Formes ou zones de texte Word simplifiées'); return; }
+      if (!src) { if (!blip) warnings.add($L('Formes ou zones de texte Word simplifiées')); return; }
       const alt = docPr?.getAttribute('descr') ?? '';
       const anchor = c.getElementsByTagName('wp:anchor')[0];
       const meta = readMeta(docPr?.getAttribute('title'));

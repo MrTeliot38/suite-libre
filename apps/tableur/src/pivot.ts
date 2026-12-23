@@ -1,12 +1,12 @@
 // Tableaux croisés dynamiques : calcul du résumé (totaux par catégorie, par mois…) à partir d'une plage.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, $LX } from '@suite/ui/i18n';
 import { Sheet, CellError, type Cell, type Scalar, type Style, type Pivot, type PivotField, type PivotFn } from './model';
 import type { Engine } from './calc';
-import { formatValue, isDateFormat, serialToParts } from './numfmt';
+import { MONTHS, formatValue, isDateFormat, serialToParts } from './numfmt';
 
-export const PIVOT_FNS: [PivotFn, string][] = [['sum', 'Somme'], ['count', 'Nombre'], ['average', 'Moyenne'], ['max', 'Max'], ['min', 'Min']];
+export const PIVOT_FNS: [PivotFn, string][] = [['sum', $L('Somme')], ['count', $LX('Nombre', 'Count')], ['average', $L('Moyenne')], ['max', 'Max'], ['min', 'Min']];
 export const fnLabel = (fn: PivotFn) => PIVOT_FNS.find(([k]) => k === fn)![1];
-const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 
 /** Données source : noms des champs (première ligne), lignes de valeurs et format de chaque colonne. */
 export interface PivotSource { names: string[]; rows: Scalar[][]; fmts: (string | undefined)[]; dates: boolean[] }
@@ -19,7 +19,7 @@ export function pivotSource(p: Pick<Pivot, 'source'>, sheet: Sheet, engine: Engi
   for (let c = a.c1; c <= a.c2; c++) {
     const h = s.get(a.r1, c);
     const t = h ? formatValue(h.v, h.s?.fmt).text.trim() : '';
-    names.push(t || `Colonne ${c - a.c1 + 1}`);
+    names.push(t || $L('Colonne {0}', c - a.c1 + 1));
     // Format de la colonne : celui de la première valeur non vide.
     let fmt: string | undefined;
     for (let r = a.r1 + 1; r <= a.r2 && r <= a.r1 + 50; r++) { const cell = s.get(r, c); if (cell && cell.v !== null) { fmt = cell.s?.fmt; break; } }
@@ -39,7 +39,7 @@ export function pivotSource(p: Pick<Pivot, 'source'>, sheet: Sheet, engine: Engi
 /** Clé de regroupement : valeur de tri et libellé affiché. */
 interface Key { sort: number | string; label: string; blank?: boolean }
 function keyOf(v: Scalar, f: PivotField, src: PivotSource): Key {
-  if (v === null || v === '') return { sort: '\uffff', label: '(vide)', blank: true };
+  if (v === null || v === '') return { sort: '\uffff', label: $L('(vide)'), blank: true };
   if (typeof v === 'number' && f.group && src.dates[f.col]) {
     const p = serialToParts(v);
     if (f.group === 'year') return { sort: p.y, label: String(p.y) };
@@ -80,7 +80,7 @@ const SUB: Style = { bold: true };
 /** Résultat du tableau croisé, cellule par cellule (lignes × colonnes). */
 export function computePivot(p: Pivot, src: PivotSource): Cell[][] {
   const vals = p.values.length ? p.values : [];
-  const valueLabel = (i: number) => `${fnLabel(vals[i].fn)} de ${src.names[vals[i].col]}`;
+  const valueLabel = (i: number) => $L('{0} de {1}', fnLabel(vals[i].fn), src.names[vals[i].col]);
   const valFmt = (i: number) => (vals[i].fn === 'count' ? undefined : vals[i].fn === 'average' && !src.fmts[vals[i].col] ? '#,##0.00' : src.fmts[vals[i].col]);
   const keysOf = (row: Scalar[], fields: PivotField[]) => fields.map((f) => keyOf(row[f.col], f, src));
   const id = (ks: Key[]) => ks.map((k) => `${typeof k.sort}:${k.sort}`).join('\u0001');
@@ -110,10 +110,10 @@ export function computePivot(p: Pivot, src: PivotSource): Cell[][] {
   // En-têtes.
   const head: Cell[] = [];
   if (p.rows.length) for (const f of p.rows) head.push({ v: src.names[f.col], s: HEAD });
-  else head.push({ v: vals.length ? '' : 'Aucune valeur', s: HEAD });
+  else head.push({ v: vals.length ? '' : $L('Aucune valeur'), s: HEAD });
   if (p.cols.length) {
     for (const [, ck] of colsSorted) vals.forEach((_, i) => head.push({ v: ck.map((k) => k.label).join(' – ') + (vals.length > 1 ? ` – ${valueLabel(i)}` : ''), s: HEAD }));
-    vals.forEach((_, i) => head.push({ v: vals.length > 1 ? `Total ${valueLabel(i)}` : 'Total général', s: HEAD }));
+    vals.forEach((_, i) => head.push({ v: vals.length > 1 ? `Total ${valueLabel(i)}` : $L('Total général'), s: HEAD }));
   } else vals.forEach((_, i) => head.push({ v: valueLabel(i), s: HEAD }));
   // Une seule valeur avec des colonnes : le nom de la valeur au-dessus, comme Excel.
   if (p.cols.length && vals.length === 1) out.push([{ v: valueLabel(0), s: { bold: true } }, ...Array.from({ length: head.length - 1 }, (): Cell => ({ v: null }))]);
@@ -138,7 +138,7 @@ export function computePivot(p: Pivot, src: PivotSource): Cell[][] {
       }
     });
   }
-  out.push(line(['Total général', ...Array.from({ length: nRowF - 1 }, () => null)], '*', TOTAL));
+  out.push(line([$L('Total général'), ...Array.from({ length: nRowF - 1 }, () => null)], '*', TOTAL));
   return out;
 }
 

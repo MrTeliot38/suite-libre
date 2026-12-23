@@ -1,5 +1,6 @@
 // Format OpenDocument Texte (.odt) : lecture et écriture (LibreOffice, Collabora, OnlyOffice…).
 // SPDX-License-Identifier: MPL-2.0
+import { $L, langAttrs } from '@suite/ui/i18n';
 import JSZip from 'jszip';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
@@ -254,7 +255,7 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
         case 'pageBreak': out += '<text:p text:style-name="PageBreak"/>'; break;
         case 'horizontalRule': out += '<text:p text:style-name="Horizontal_20_Line"/>'; break;
         case 'tableOfContents':
-          out += '<text:p text:style-name="Contents_20_Heading">Table des matières</text:p>';
+          out += `<text:p text:style-name="Contents_20_Heading">${$L('Table des matières')}</text:p>`;
           for (const e of toc) out += `<text:p text:style-name="Contents_20_${e.level}">${text(e.text)}</text:p>`;
           break;
       }
@@ -296,7 +297,7 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
   const heading = (l: number, size: number) => `<style:style style:name="Heading_20_${l}" style:display-name="Heading ${l}" style:family="paragraph" style:parent-style-name="Heading" style:next-style-name="Standard" style:default-outline-level="${l}" style:class="text">` +
     `<style:paragraph-properties fo:margin-top="${l === 1 ? 0.63 : 0.42}cm" fo:margin-bottom="0.15cm"/><style:text-properties style:font-name="${esc(theme.heading)}" fo:font-size="${size}pt" fo:color="${theme.color}"/></style:style>`;
   const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls><office:styles>` +
-    `<style:default-style style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.28cm" fo:line-height="115%"/><style:text-properties style:font-name="${esc(theme.body)}" fo:font-size="11pt" fo:language="fr" fo:country="FR"/></style:default-style>` +
+    `<style:default-style style:family="paragraph"><style:paragraph-properties fo:margin-bottom="0.28cm" fo:line-height="115%"/><style:text-properties style:font-name="${esc(theme.body)}" fo:font-size="11pt" ${langAttrs}/></style:default-style>` +
     '<style:style style:name="Standard" style:family="paragraph" style:class="text"/>' +
     '<style:style style:name="Heading" style:family="paragraph" style:parent-style-name="Standard" style:class="text"><style:paragraph-properties fo:keep-with-next="always"/></style:style>' +
     heading(1, 16) + heading(2, 13) + heading(3, 12) +
@@ -344,7 +345,7 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
   const zip = await JSZip.loadAsync(data);
   const read = async (p: string) => (await zip.file(p)?.async('string')) ?? null;
   const contentXml = await read('content.xml');
-  if (!contentXml) throw new Error('content.xml introuvable');
+  if (!contentXml) throw new Error($L('content.xml introuvable'));
   const parse = (s: string) => new DOMParser().parseFromString(s, 'application/xml');
   const content = parse(contentXml);
   const stylesDoc = parse((await read('styles.xml')) ?? '<x/>');
@@ -489,10 +490,10 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
           const img = c.getElementsByTagName('draw:image')[0];
           const href = a(img, 'xlink:href');
           const file = href ? zip.file(href) : null;
-          if (!file) { warnings.add('Certains objets dessinés ont été ignorés'); break; }
+          if (!file) { warnings.add($L('Certains objets dessinés ont été ignorés')); break; }
           const ext = href!.split('.').pop()!.toLowerCase();
           const mime = ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', svg: 'image/svg+xml', webp: 'image/webp' } as Record<string, string>)[ext];
-          if (!mime) { warnings.add(`Image au format ${ext.toUpperCase()} non prise en charge`); break; }
+          if (!mime) { warnings.add($L('Image au format {0} non prise en charge', ext.toUpperCase())); break; }
           const cm = (v: string | null) => { if (!v) return undefined; const n = parseFloat(v); return Math.round(v.endsWith('cm') ? n * 37.8 : v.endsWith('mm') ? n * 3.78 : v.endsWith('in') ? n * 96 : n); };
           const src = `data:${mime};base64,${await file.async('base64')}`;
           const alt = c.getElementsByTagName('svg:desc')[0]?.textContent ?? '';

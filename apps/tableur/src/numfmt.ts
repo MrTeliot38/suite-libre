@@ -1,15 +1,30 @@
-// Formats de nombres : lecture de la saisie « à la française » et affichage selon les codes de format d'Excel.
-// Les codes sont stockés comme dans les fichiers (point décimal, virgule des milliers) et affichés en français.
+// Formats de nombres : lecture de la saisie et affichage selon les codes de format d'Excel.
+// Les codes sont stockés comme dans les fichiers (point décimal, virgule des milliers) et affichés selon la langue.
 // SPDX-License-Identifier: MPL-2.0
+import { currency, decimalMark, lang, monthFirst, type UiLang } from '@suite/ui/i18n';
 import { CellError, type Scalar } from './model';
 
-export const DEC = ',';
-/** Séparateur des milliers : espace fine insécable, comme en français. */
-export const THOUSANDS = '\u00a0';
+export const DEC = decimalMark;
+/** Séparateur des milliers : espace insécable en français, virgule en anglais. */
+export const THOUSANDS = lang === 'fr' ? '\u00a0' : ',';
+
+/** Codes de format qui dépendent du pays : date courte, date et heure, montants. */
+export const DATE_CODE = monthFirst ? 'mm/dd/yyyy' : 'dd/mm/yyyy';
+export const DATE_TIME_CODE = DATE_CODE + ' hh:mm';
+export const LONG_DATE_CODE = monthFirst ? 'dddd, mmmm d, yyyy' : 'dddd d mmmm yyyy';
+export const moneyCode = (decimals = 2, symbol = currency): string => {
+  const n = '#,##0' + (decimals ? '.' + '0'.repeat(decimals) : '');
+  return lang === 'fr' ? `${n} "${symbol}"` : `"${symbol}"${n}`;
+};
+export const MONEY = moneyCode();
+export const ACCOUNTING = lang === 'fr' ? `${MONEY};-${MONEY};"- ${currency}"` : `${MONEY};-${MONEY};"${currency}"\\ "-"`;
 
 export const ERROR_FR: Record<string, string> = {
   '#DIV/0!': '#DIV/0!', '#VALUE!': '#VALEUR!', '#REF!': '#REF!', '#NAME?': '#NOM?', '#N/A': '#N/A', '#NUM!': '#NOMBRE!', '#NULL!': '#NUL!', '#CIRC!': '#CIRC!',
 };
+/** Texte d'une erreur, dans la langue de l'interface. */
+export const errorText = (code: string): string => (lang === 'fr' ? ERROR_FR[code] ?? code : code);
+export const boolText = (v: boolean): string => (lang === 'fr' ? (v ? 'VRAI' : 'FAUX') : v ? 'TRUE' : 'FALSE');
 export const ERROR_EN: Record<string, string> = Object.fromEntries(Object.entries(ERROR_FR).map(([en, fr]) => [fr, en]));
 
 // ---------- Dates (système 1900 d'Excel) ----------
@@ -27,14 +42,16 @@ export function serialToParts(serial: number): { y: number; m: number; d: number
 export const todaySerial = () => { const n = new Date(); return dateToSerial(n.getFullYear(), n.getMonth() + 1, n.getDate()); };
 export const nowSerial = () => { const n = new Date(); return todaySerial() + (n.getHours() * 3600 + n.getMinutes() * 60 + n.getSeconds()) / 86400; };
 
-const MONTHS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
-const MONTHS_S = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
-const DAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-const DAYS_S = ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
+const FR = lang === 'fr';
+export const MONTHS = FR ? ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre']
+  : ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MONTHS_S = !FR ? MONTHS.map((m) => m.slice(0, 3)) : ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const DAYS = FR ? ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'] : ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const DAYS_S = !FR ? DAYS.map((d) => d.slice(0, 3)) : ['dim.', 'lun.', 'mar.', 'mer.', 'jeu.', 'ven.', 'sam.'];
 
 // ---------- Nombres « généraux » ----------
 export function generalNumber(n: number): string {
-  if (!isFinite(n)) return ERROR_FR['#NUM!'];
+  if (!isFinite(n)) return errorText('#NUM!');
   if (n === 0) return '0';
   const a = Math.abs(n);
   let s: string;
@@ -139,8 +156,8 @@ export interface Formatted { text: string; color?: string; /** Le texte est alig
 
 export function formatValue(v: Scalar, code?: string): Formatted {
   if (v === null || v === undefined) return { text: '', numeric: false };
-  if (v instanceof CellError) return { text: ERROR_FR[v.code] ?? v.code, numeric: false };
-  if (typeof v === 'boolean') return { text: v ? 'VRAI' : 'FAUX', numeric: false };
+  if (v instanceof CellError) return { text: errorText(v.code), numeric: false };
+  if (typeof v === 'boolean') return { text: boolText(v), numeric: false };
   if (typeof v === 'string') {
     if (code && code.includes('@')) {
       const secs = parseFormat(code);
@@ -273,9 +290,10 @@ export const isDateFormat = (code?: string) => !!code && parseFormat(code).some(
 export const isPercentFormat = (code?: string) => !!code && parseFormat(code)[0].percent;
 
 // ---------- Saisie ----------
-/** Nombre écrit à la française (« 1 234,5 », « -3,2E4 »). Renvoie null si ce n'est pas un nombre. */
-export function parseFrNumber(s: string): number | null {
-  const t = s.replace(/[\s\u00a0\u202f]/g, '');
+/** Nombre écrit selon la langue (« 1 234,5 » ou « 1,234.5 », « -3,2E4 »). Renvoie null si ce n'est pas un nombre. */
+export function parseNumber(s: string, l: UiLang = lang): number | null {
+  let t = s.replace(/[\s\u00a0\u202f]/g, '');
+  if (l === 'en' && /^[+-]?\d{1,3}(,\d{3})+(\.\d*)?(e[+-]?\d+)?$/i.test(t)) t = t.replace(/,/g, '');
   if (!/^[+-]?(\d+([.,]\d*)?|[.,]\d+)(e[+-]?\d+)?$/i.test(t)) return null;
   // Un seul séparateur : virgule ou point décimal.
   if ((t.match(/[.,]/g) ?? []).length > 1) return null;
@@ -286,39 +304,42 @@ export function parseFrNumber(s: string): number | null {
 export interface Parsed { v: Scalar; fmt?: string }
 
 /** Interprète le texte saisi dans une cellule (hors formules). */
-export function parseInput(raw: string): Parsed {
+export function parseInput(raw: string, l: UiLang = lang): Parsed {
   const s = raw.trim();
   if (s === '') return { v: null };
   if (raw.startsWith("'")) return { v: raw.slice(1) };
   const up = s.toUpperCase();
   if (up === 'VRAI' || up === 'TRUE') return { v: true };
   if (up === 'FAUX' || up === 'FALSE') return { v: false };
-  const n = parseFrNumber(s);
-  if (n !== null) return { v: n, fmt: /\d[\s\u00a0\u202f]\d{3}/.test(s) ? '#,##0' + decimalsOf(s) : undefined };
+  const n = parseNumber(s, l);
+  if (n !== null) return { v: n, fmt: (l === 'en' ? /\d[,\s\u00a0\u202f]\d{3}/ : /\d[\s\u00a0\u202f]\d{3}/).test(s) ? '#,##0' + decimalsOf(s, l) : undefined };
   // Pourcentage : « 15 % », « 12,5% ».
   let m = /^([+-]?[\d\s\u00a0\u202f.,]+)\s*%$/.exec(s);
-  if (m) { const x = parseFrNumber(m[1]); if (x !== null) return { v: x / 100, fmt: '0' + decimalsOf(m[1]) + '%' }; }
-  // Montant en euros : « 12,50 € », « €12 », « 12 EUR ».
-  m = /^(-?)\s*(?:€\s*)?([\d\s\u00a0\u202f.,]+)\s*(?:€|eur)?$/i.exec(s);
-  if (m && /€|eur/i.test(s)) {
-    const x = parseFrNumber(m[2]);
-    if (x !== null) return { v: m[1] ? -x : x, fmt: '#,##0.00 "€"' };
+  if (m) { const x = parseNumber(m[1], l); if (x !== null) return { v: x / 100, fmt: '0' + decimalsOf(m[1], l) + '%' }; }
+  // Montant : « 12,50 € », « €12 », « 12 EUR », « $12.50 », « £8 ».
+  m = /^(-?)\s*([€$£])?\s*([\d\s\u00a0\u202f.,]+)\s*([€$£]|eur)?$/i.exec(s);
+  if (m && (m[2] || m[4])) {
+    const x = parseNumber(m[3], l), sym = m[2] ?? m[4];
+    if (x !== null) return { v: m[1] ? -x : x, fmt: moneyCode(2, /eur/i.test(sym) ? '€' : sym) };
   }
-  // Date : jj/mm/aaaa, jj/mm/aa, jj/mm, jj-mm-aaaa, aaaa-mm-jj, éventuellement suivie d'une heure.
+  // Date (mois d'abord aux États-Unis) : jj/mm/aaaa, jj/mm/aa, jj/mm, jj-mm-aaaa, aaaa-mm-jj, éventuellement suivie d'une heure.
   m = /^(\d{1,2})[/.-](\d{1,2})(?:[/.-](\d{2,4}))?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/.exec(s)
     ?? null;
   if (m && !(s.includes('.') && !m[3])) {
-    const d = +m[1], mo = +m[2];
+    const us = monthFirst && l === 'en';
+    const d = us ? +m[2] : +m[1], mo = us ? +m[1] : +m[2];
     let y = m[3] ? +m[3] : new Date().getFullYear();
     if (m[3] && m[3].length <= 2) y += y < 30 ? 2000 : 1900;
     if (validDate(y, mo, d)) {
       const time = m[4] ? (+m[4] * 3600 + +m[5] * 60 + (m[6] ? +m[6] : 0)) / 86400 : 0;
-      return { v: dateToSerial(y, mo, d) + time, fmt: m[4] ? 'dd/mm/yyyy hh:mm' : 'dd/mm/yyyy' };
+      return { v: dateToSerial(y, mo, d) + time, fmt: m[4] ? DATE_TIME_CODE : DATE_CODE };
     }
   }
   m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
-  if (m && validDate(+m[1], +m[2], +m[3])) return { v: dateToSerial(+m[1], +m[2], +m[3]), fmt: 'dd/mm/yyyy' };
-  // Heure : 8:30, 14:05:10, 8h30.
+  if (m && validDate(+m[1], +m[2], +m[3])) return { v: dateToSerial(+m[1], +m[2], +m[3]), fmt: DATE_CODE };
+  // Heure : 8:30, 14:05:10, 8h30, 8:30 PM.
+  m = /^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?$/i.exec(s);
+  if (m && +m[1] >= 1 && +m[1] <= 12 && +(m[2] ?? 0) < 60) return { v: ((+m[1] % 12 + (/p/i.test(m[3]) ? 12 : 0)) * 60 + +(m[2] ?? 0)) / 1440, fmt: 'h:mm AM/PM' };
   m = /^(\d{1,3})[:h](\d{2})(?::(\d{2}))?$/i.exec(s);
   if (m && +m[2] < 60 && (!m[3] || +m[3] < 60)) {
     return { v: (+m[1] * 3600 + +m[2] * 60 + (m[3] ? +m[3] : 0)) / 86400, fmt: m[3] ? 'hh:mm:ss' : (+m[1] >= 24 ? '[h]:mm' : 'hh:mm') };
@@ -326,8 +347,10 @@ export function parseInput(raw: string): Parsed {
   return { v: raw };
 }
 
-function decimalsOf(s: string): string {
-  const m = /[.,](\d+)/.exec(s.replace(/[\s\u00a0\u202f]/g, ''));
+function decimalsOf(s: string, l: UiLang): string {
+  let t = s.replace(/[\s\u00a0\u202f]/g, '');
+  if (l === 'en') t = t.replace(/,(?=\d{3}(?!\d))/g, '');
+  const m = /[.,](\d+)/.exec(t);
   return m ? '.' + '0'.repeat(m[1].length) : '';
 }
 function validDate(y: number, m: number, d: number): boolean {
@@ -338,13 +361,13 @@ function validDate(y: number, m: number, d: number): boolean {
 /** Texte proposé à la modification d'une valeur (sans formule). */
 export function editValue(v: Scalar, code?: string): string {
   if (v === null || v === undefined) return '';
-  if (typeof v === 'boolean') return v ? 'VRAI' : 'FAUX';
-  if (v instanceof CellError) return ERROR_FR[v.code] ?? v.code;
+  if (typeof v === 'boolean') return boolText(v);
+  if (v instanceof CellError) return errorText(v.code);
   if (typeof v === 'string') return v;
   if (isDateFormat(code)) {
     const p = serialToParts(v);
     const two = (x: number) => String(x).padStart(2, '0');
-    const date = `${two(p.d)}/${two(p.m)}/${p.y}`;
+    const date = monthFirst ? `${two(p.m)}/${two(p.d)}/${p.y}` : `${two(p.d)}/${two(p.m)}/${p.y}`;
     const time = `${two(p.H)}:${two(p.M)}${p.S ? ':' + two(p.S) : ''}`;
     if (v < 1) return time;
     return Number.isInteger(v) ? date : `${date} ${time}`;

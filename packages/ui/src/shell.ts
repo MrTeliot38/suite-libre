@@ -1,3 +1,4 @@
+import { $L } from './i18n';
 import { h } from './dom';
 import { icon, type IconNode } from './icons';
 import { applyTheme, APP_FILLS } from './theme';
@@ -36,15 +37,15 @@ export class Shell {
       h('button', { class: 'qa-btn', title: label, 'aria-label': label,
         onmousedown: (e: Event) => e.preventDefault(), onclick: fn }, icon(ic, 16));
 
-    this.titleInput = h('input', { class: 'doc-title', 'aria-label': 'Nom du document',
+    this.titleInput = h('input', { class: 'doc-title', 'aria-label': $L('Nom du document'),
       onchange: () => opts.onRename(this.titleInput.value.trim() || 'Document') });
 
     const titlebar = h('header', { class: 'titlebar' },
       h('div', { class: 'app-badge', 'aria-hidden': 'true' }, opts.badge),
       h('div', { class: 'qa' },
-        qa('Enregistrer (Ctrl+S)', Save, opts.quickActions.save),
-        qa('Annuler (Ctrl+Z)', Undo2, opts.quickActions.undo),
-        qa('Rétablir (Ctrl+Y)', Redo2, opts.quickActions.redo)),
+        qa($L('Enregistrer (Ctrl+S)'), Save, opts.quickActions.save),
+        qa($L('Annuler (Ctrl+Z)'), Undo2, opts.quickActions.undo),
+        qa($L('Rétablir (Ctrl+Y)'), Redo2, opts.quickActions.redo)),
       h('div', { class: 'title-center' }, this.titleInput, h('span', { class: 'app-name' }, ' – ' + opts.appName)),
       this.searchSlot = h('div', { class: 'title-search' }),
     );

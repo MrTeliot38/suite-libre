@@ -1,5 +1,6 @@
 // Moteur d'édition de Texte (Tiptap / ProseMirror).
 // SPDX-License-Identifier: MPL-2.0
+import { $L, lang } from '@suite/ui/i18n';
 import { Editor, Extension, Node, mergeAttributes, type AnyExtension } from '@tiptap/core';
 import StarterKit from '@tiptap/starter-kit';
 import { TextStyle, Color, FontFamily, FontSize } from '@tiptap/extension-text-style';
@@ -107,10 +108,10 @@ export const ParagraphFormat = Extension.create({
     const step = (v: number, d: 1 | -1) => Math.max(0, d > 0 ? (Math.floor(v / DEFAULT_TAB_MM + 1e-6) + 1) * DEFAULT_TAB_MM : (Math.ceil(v / DEFAULT_TAB_MM - 1e-6) - 1) * DEFAULT_TAB_MM);
     return {
       setLineSpacing: (value) => forEachBlock(() => ({ lineSpacing: value })),
-      changeIndent: (delta) => ({ editor, ...props }) => {
+      changeIndent: (delta) => (props) => {
         // Dans une liste, on change le niveau de la liste ; sinon le retrait jusqu'au taquet suivant (1,25 cm).
-        if (editor.isActive('listItem'))
-          return delta > 0 ? editor.commands.sinkListItem('listItem') : editor.commands.liftListItem('listItem');
+        if (props.editor.isActive('listItem'))
+          return delta > 0 ? props.commands.sinkListItem('listItem') : props.commands.liftListItem('listItem');
         return forEachBlock((a) => ({ indentLeft: Math.min(200, step(Number(a.indentLeft) || 0, delta)) }))(props);
       },
       changeHanging: (delta) => (props) => forEachBlock((a) => {
@@ -187,12 +188,12 @@ export const TableOfContents = Node.create({
         dom.replaceChildren();
         const title = document.createElement('div');
         title.className = 'toc-title';
-        title.textContent = 'Table des matières';
+        title.textContent = $L('Table des matières');
         dom.append(title);
         if (!list.length) {
           const p = document.createElement('div');
           p.className = 'toc-empty';
-          p.textContent = 'Appliquez les styles « Titre 1 », « Titre 2 »… pour remplir la table des matières.';
+          p.textContent = $L('Appliquez les styles « Titre 1 », « Titre 2 »… pour remplir la table des matières.');
           dom.append(p);
         }
         for (const h of list) {
@@ -229,10 +230,10 @@ export function createEditor(mount: HTMLElement, review: ReviewOptions, extra: A
       TableKit.configure({ table: { resizable: true } }),
       Picture.configure({ allowBase64: true }),
       Subscript, Superscript, CharacterCount,
-      Placeholder.configure({ placeholder: 'Commencez à écrire…' }),
+      Placeholder.configure({ placeholder: $L('Commencez à écrire…') }),
       PageBreak, TableOfContents, Footnote, MergeField, Shape, Ink, PaginationExtension, ...extra,
     ],
-    editorProps: { attributes: { class: 'doc-content', spellcheck: 'false', lang: 'fr', role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Document' } },
+    editorProps: { attributes: { class: 'doc-content', spellcheck: 'false', lang, role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Document' } },
   });
 }
 

@@ -2,6 +2,7 @@
 // Un masque par thème (et un second pour la diapositive de titre), les dispositions, les notes, les transitions,
 // les animations d'entrée et le pied de page.
 // SPDX-License-Identifier: MPL-2.0
+import { langAttrs, $L, locale } from '@suite/ui/i18n';
 import { chartOdf, chartPalette, chartPng, chartSummary, readChartOdf } from './chart';
 import JSZip from 'jszip';
 import { bakePicture, hasFx, type PicFx } from '@suite/ui';
@@ -245,7 +246,7 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
     let body: string;
     if (e.ph === 'sldNum') body = `<text:p text:style-name="${c.st.add('paragraph', 'P', `<style:paragraph-properties fo:text-align="end"/><style:text-properties ${textProps({}, base)}/>`)}"><text:page-number>${pageNo}</text:page-number></text:p>`;
     else if (e.ph === 'footer') body = `<text:p text:style-name="${c.st.add('paragraph', 'P', `<style:paragraph-properties fo:text-align="center"/><style:text-properties ${textProps({}, base)}/>`)}">${x(pres.footer?.text ?? '')}</text:p>`;
-    else if (e.ph === 'date') body = `<text:p text:style-name="${c.st.add('paragraph', 'P', `<style:paragraph-properties fo:text-align="start"/><style:text-properties ${textProps({}, base)}/>`)}"><text:date>${new Intl.DateTimeFormat('fr-FR').format(new Date())}</text:date></text:p>`;
+    else if (e.ph === 'date') body = `<text:p text:style-name="${c.st.add('paragraph', 'P', `<style:paragraph-properties fo:text-align="start"/><style:text-properties ${textProps({}, base)}/>`)}"><text:date>${new Intl.DateTimeFormat(locale).format(new Date())}</text:date></text:p>`;
     else body = emptyHtml(e.html) ? '<text:p/>' : parasXml(e.html, c.st, base);
     const phAttr = e.ph ? ` presentation:class="${cls[e.ph]}"${emptyHtml(e.html) && !['date', 'footer', 'sldNum'].includes(e.ph) ? ' presentation:placeholder="true"' : ''}` : '';
     return `<draw:frame ${ids}${name} draw:style-name="${gs}"${phAttr} ${placeAttrs(e)}><draw:text-box>${body}</draw:text-box></draw:frame>`;
@@ -423,7 +424,7 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
     const frames = layoutFrames(title ? 'title' : 'titleContent', pres.size);
     const ph = frames.map((f) => `<draw:frame presentation:style-name="${title ? `${key}-titre` : key}-${f.ph === 'title' || f.ph === 'ctrTitle' ? 'title' : f.ph === 'subTitle' ? 'subtitle' : 'outline1'}" presentation:class="${f.ph === 'title' || f.ph === 'ctrTitle' ? 'title' : f.ph === 'subTitle' ? 'subtitle' : 'outline'}" presentation:placeholder="true" svg:x="${cm(f.x)}" svg:y="${cm(f.y)}" svg:width="${cm(f.w)}" svg:height="${cm(f.h)}"><draw:text-box/></draw:frame>`).join('');
     const name = title ? `diapo-${key}-titre` : `diapo-${key}`;
-    return `<style:master-page style:name="${name}" style:display-name="${x(t.name)}${title ? ' (titre)' : ''}" style:page-layout-name="PM1" draw:style-name="${dp}">${decor}${ph}`
+    return `<style:master-page style:name="${name}" style:display-name="${x(t.name)}${title ? $L(' (titre)') : ''}" style:page-layout-name="PM1" draw:style-name="${dp}">${decor}${ph}`
       + `<presentation:notes style:page-layout-name="PM2"><draw:page-thumbnail presentation:class="page" svg:x="2cm" svg:y="2.5cm" svg:width="17cm" svg:height="9.6cm"/><draw:frame presentation:class="notes" presentation:placeholder="true" svg:x="2cm" svg:y="13cm" svg:width="17cm" svg:height="12cm"><draw:text-box/></draw:frame></presentation:notes></style:master-page>`;
   };
   const masters = (await masterXml(false)) + (await masterXml(true));
@@ -469,7 +470,7 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
 
   const fontDecls = [...new Set([t.heading, t.body])].map((f) => `<style:font-face style:name="${x(f)}" svg:font-family="${x(f)}"/>`).join('');
   zip.file('styles.xml', `${HEAD}<office:document-styles ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls><office:styles>`
-    + `<style:default-style style:family="graphic"><style:graphic-properties svg:stroke-color="#3465a4" draw:fill-color="#729fcf"/><style:paragraph-properties style:writing-mode="lr-tb"/><style:text-properties fo:font-family="${x(t.body)}" fo:font-size="18pt" fo:language="fr" fo:country="FR" fo:color="${t.text}"/></style:default-style>`
+    + `<style:default-style style:family="graphic"><style:graphic-properties svg:stroke-color="#3465a4" draw:fill-color="#729fcf"/><style:paragraph-properties style:writing-mode="lr-tb"/><style:text-properties fo:font-family="${x(t.body)}" fo:font-size="18pt" ${langAttrs} fo:color="${t.text}"/></style:default-style>`
     + `${markers}${named.join('')}${presStyles}${LIST_STYLES(t.accents[0])}${pageLayouts}</office:styles>`
     + `<office:automatic-styles><style:page-layout style:name="PM1"><style:page-layout-properties fo:margin-top="0cm" fo:margin-bottom="0cm" fo:margin-left="0cm" fo:margin-right="0cm" fo:page-width="${cm(W)}" fo:page-height="${cm(H)}" style:print-orientation="landscape"/></style:page-layout>`
     + `<style:page-layout style:name="PM2"><style:page-layout-properties fo:page-width="21cm" fo:page-height="29.7cm" style:print-orientation="portrait"/></style:page-layout>${ms.list.join('')}</office:automatic-styles>`
@@ -554,7 +555,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
   const warnings = new Set<string>();
   const parse = async (p: string) => { const f = zip.file(p); return f ? new DOMParser().parseFromString(await f.async('string'), 'application/xml') : null; };
   const content = await parse('content.xml');
-  if (!content) throw new Error('Ce fichier ne contient pas de présentation.');
+  if (!content) throw new Error($L('Ce fichier ne contient pas de présentation.'));
   const styles = await parse('styles.xml');
   const book = new StyleBook();
   for (const d of [styles, content]) {
@@ -568,7 +569,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
     const f = zip.file(path);
     if (!f) return null;
     const mime = mimeOf(path);
-    if (mime === 'image/emf' || mime === 'image/wmf' || mime === 'image/svm') { warnings.add('certaines images (EMF, WMF) ne peuvent pas être affichées'); return null; }
+    if (mime === 'image/emf' || mime === 'image/wmf' || mime === 'image/svm') { warnings.add($L('certaines images (EMF, WMF) ne peuvent pas être affichées')); return null; }
     const url = bytesToDataUrl(await f.async('uint8array'), mime);
     media.set(path, url);
     return url;
@@ -619,7 +620,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
   const tP = { ...frameProps('title'), ...pstyle('title') }, oP = { ...frameProps('outline'), ...pstyle('outline1') };
   const dflt = (() => { const d = all(styles, 'default-style').find((s) => at(s, 'style', 'family') === 'graphic'); const o: Props = {}; for (const p of d?.children ?? []) for (const a of p.attributes) o[a.localName] = a.value; return o; })();
   const ct: CustomTheme = known ? { ...known } : {
-    name: masterOf(firstMaster)?.getAttributeNS(O.style, 'display-name') || masterName || 'Thème du fichier',
+    name: masterOf(firstMaster)?.getAttributeNS(O.style, 'display-name') || masterName || $L('Thème du fichier'),
     heading: (tP['font-family'] ?? dflt['font-family'] ?? 'Liberation Sans').replace(/'/g, ''), body: (oP['font-family'] ?? dflt['font-family'] ?? 'Liberation Sans').replace(/'/g, ''),
     bg: masterBg, title: (tP.color ?? '#000000').toUpperCase(), text: (oP.color ?? dflt.color ?? '#000000').toUpperCase(),
     accents: ['#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47'],
@@ -791,11 +792,11 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
             const p = me.dur && me.poster ? null : await probeAv(url, me.kind).catch(() => null);
             me.dur ??= p?.dur;
             me.poster ||= p?.poster ?? audioIcon();
-            if (!p && !me.dur) warnings.add(`« ${name ?? 'un média'} » est dans un format que cet appareil ne lit pas (il est conservé)`);
+            if (!p && !me.dur) warnings.add($L('« {0} » est dans un format que cet appareil ne lit pas (il est conservé)', name ?? $L('un média')));
             out.push(me);
             continue;
           }
-          warnings.add('certaines vidéos ou sons sont liés à un fichier extérieur');
+          warnings.add($L('certaines vidéos ou sons sont liés à un fichier extérieur'));
         }
         if (obj && ch1(e, 'object') && !inherited) {
           const dir = (at(obj, 'xlink', 'href') ?? '').replace(/^\.\//, '').replace(/\/$/, ''), xml = dir ? await zip.file(`${dir}/content.xml`)?.async('string') : undefined;
@@ -828,7 +829,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
           const clip = gp.clip && /rect\(([^)]+)\)/.exec(gp.clip);
           if (clip && !fx) {
             const [t0, r0, b0, l0] = clip[1].split(/[ ,]+/).map(len);
-            if (t0 || r0 || b0 || l0) warnings.add('le rognage de certaines images n’est pas repris');
+            if (t0 || r0 || b0 || l0) warnings.add($L('le rognage de certaines images n’est pas repris'));
           }
           const pe: PicEl = { id, type: 'image', src, x: b.x, y: b.y, w, h: hh, rot: b.rot, fx, alt: ch1(e, 'desc')?.textContent || undefined, name, ph: cls === 'graphic' ? undefined : undefined };
           out.push(pe);
@@ -845,7 +846,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
             header: at(tbl, 'table', 'use-first-row-styles') === 'true' || !!tbl.querySelector('table-header-rows'), banded: at(tbl, 'table', 'use-banding-rows-styles') === 'true', size: fs ? parseFloat(fs) : 18, name });
           continue;
         }
-        if (obj) { warnings.add('certains objets incorporés ne sont pas pris en charge'); continue; }
+        if (obj) { warnings.add($L('certains objets incorporés ne sont pas pris en charge')); continue; }
         if (!tb) continue;
         const ph: Placeholder | undefined = cls === 'title' ? (pageLayoutTitle ? 'ctrTitle' : 'title') : cls === 'subtitle' ? 'subTitle'
           : cls === 'outline' ? (out.some((o) => o.type === 'text' && o.ph === 'body') ? 'body2' : 'body') : undefined;
@@ -867,7 +868,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
         const geo = ch1(e, 'enhanced-geometry');
         const type = at(geo, 'draw', 'type') ?? (ln === 'rect' ? 'rectangle' : ln === 'ellipse' || ln === 'circle' ? 'ellipse' : '');
         let shape: ShapeKind = FROM_ODF[type] ?? (type.startsWith('ooxml-') ? type.slice(6) as ShapeKind : guessShape(name ?? '', at(geo, 'draw', 'enhanced-path') ?? ''));
-        if (!FROM_ODF[type] && !type.startsWith('ooxml-') && shape === 'rect' && !/rect/i.test(name ?? '')) warnings.add('certaines formes sont simplifiées');
+        if (!FROM_ODF[type] && !type.startsWith('ooxml-') && shape === 'rect' && !/rect/i.test(name ?? '')) warnings.add($L('certaines formes sont simplifiées'));
         if (ln === 'rect' && at(e, 'draw', 'corner-radius')) shape = 'roundRect';
         const t = textOf(e, runOf(gp), false);
         out.push({ id, type: 'shape', shape, x: b.x, y: b.y, w: b.w, h: b.h, rot: b.rot, flipH: at(geo, 'draw', 'mirror-horizontal') === 'true' || undefined, flipV: at(geo, 'draw', 'mirror-vertical') === 'true' || undefined,
@@ -885,7 +886,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
           flipH: bx < ax || undefined, flipV: by < ay || undefined, html: '', line: strokeOf(gp) ?? { color: '#000000', width: 1 }, name });
         continue;
       }
-      if (['plugin', 'media', 'object', 'applet'].includes(ln)) warnings.add('les vidéos, sons et objets incorporés ne sont pas pris en charge');
+      if (['plugin', 'media', 'object', 'applet'].includes(ln)) warnings.add($L('les vidéos, sons et objets incorporés ne sont pas pris en charge'));
     }
   };
 

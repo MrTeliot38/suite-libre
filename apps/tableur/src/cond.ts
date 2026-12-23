@@ -1,7 +1,8 @@
 // Mise en forme conditionnelle, critères de filtre et validation des saisies.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { Sheet, CellError, type CondOp, type CondRule, type FilterCrit, type Range, type Scalar, type Style, type Validation } from './model';
-import { formatValue, parseFrNumber, todaySerial, dateToSerial, serialToParts } from './numfmt';
+import { DATE_CODE, formatValue, parseNumber, todaySerial, dateToSerial, serialToParts } from './numfmt';
 import { shiftFormula } from './formula';
 import type { Engine } from './calc';
 
@@ -12,7 +13,7 @@ const lower = (s: string) => s.toLocaleLowerCase('fr');
 const asNumber = (v: Scalar | string | undefined): number | null => {
   if (typeof v === 'number') return v;
   if (typeof v === 'boolean') return null;
-  if (typeof v === 'string') return parseFrNumber(v.trim());
+  if (typeof v === 'string') return parseNumber(v.trim());
   return null;
 };
 
@@ -200,11 +201,11 @@ export function listItems(v: Validation, sheet: Sheet, engine: Engine): string[]
 /** Vérifie une saisie : renvoie null si elle est acceptée, sinon le message à afficher. */
 export function checkInput(v: Validation, value: Scalar, text: string, sheet: Sheet, engine: Engine): string | null {
   if (v.kind === 'any') return null;
-  if (value === null || value === '') return v.blank === false ? (v.error || 'Cette cellule ne peut pas rester vide.') : null;
+  if (value === null || value === '') return v.blank === false ? (v.error || $L('Cette cellule ne peut pas rester vide.')) : null;
   const fail = (def: string) => v.error || def;
   if (v.kind === 'list') {
     const items = listItems(v, sheet, engine).map(lower);
-    return items.includes(lower(text.trim())) ? null : fail('Choisissez une valeur dans la liste.');
+    return items.includes(lower(text.trim())) ? null : fail($L('Choisissez une valeur dans la liste.'));
   }
   const op = v.op ?? 'between';
   const bound = (s?: string) => (s === undefined ? undefined : s.startsWith('=') ? engine.evaluate(s.slice(1), sheet) : asNumber(s) ?? s);
@@ -212,16 +213,16 @@ export function checkInput(v: Validation, value: Scalar, text: string, sheet: Sh
   let n: number | null = null;
   if (v.kind === 'length') n = text.length;
   else if (typeof value === 'number') n = value;
-  if (n === null) return fail(v.kind === 'date' ? 'Saisissez une date.' : 'Saisissez un nombre.');
-  if (v.kind === 'whole' && !Number.isInteger(n)) return fail('Saisissez un nombre entier.');
+  if (n === null) return fail(v.kind === 'date' ? $L('Saisissez une date.') : $L('Saisissez un nombre.'));
+  if (v.kind === 'whole' && !Number.isInteger(n)) return fail($L('Saisissez un nombre entier.'));
   const ok = compare(op, n, String(n), a ?? undefined, b ?? undefined);
   if (ok) return null;
-  const what = v.kind === 'length' ? 'La longueur du texte' : 'La valeur';
-  const fa = (x: unknown) => (typeof x === 'number' ? formatValue(x, v.kind === 'date' ? 'dd/mm/yyyy' : undefined).text : String(x ?? ''));
+  const what = v.kind === 'length' ? $L('La longueur du texte') : $L('La valeur');
+  const fa = (x: unknown) => (typeof x === 'number' ? formatValue(x, v.kind === 'date' ? DATE_CODE : undefined).text : String(x ?? ''));
   const words: Record<string, string> = {
-    between: `doit être comprise entre ${fa(a)} et ${fa(b)}`, notBetween: `ne doit pas être comprise entre ${fa(a)} et ${fa(b)}`,
-    eq: `doit être égale à ${fa(a)}`, ne: `doit être différente de ${fa(a)}`, gt: `doit être supérieure à ${fa(a)}`,
-    ge: `doit être supérieure ou égale à ${fa(a)}`, lt: `doit être inférieure à ${fa(a)}`, le: `doit être inférieure ou égale à ${fa(a)}`,
+    between: $L('doit être comprise entre {0} et {1}', fa(a), fa(b)), notBetween: $L('ne doit pas être comprise entre {0} et {1}', fa(a), fa(b)),
+    eq: $L('doit être égale à {0}', fa(a)), ne: $L('doit être différente de {0}', fa(a)), gt: $L('doit être supérieure à {0}', fa(a)),
+    ge: $L('doit être supérieure ou égale à {0}', fa(a)), lt: $L('doit être inférieure à {0}', fa(a)), le: $L('doit être inférieure ou égale à {0}', fa(a)),
   };
-  return fail(`${what} ${words[op] ?? 'ne convient pas'}.`);
+  return fail(`${what} ${words[op] ?? $L('ne convient pas')}.`);
 }

@@ -1,5 +1,6 @@
 // Accessibilité : clavier, lecteurs d'écran, vérificateur de document. Partagé par Texte, Tableur et Diapo.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from './i18n';
 import { h } from './dom';
 import { icon } from './icons';
 import { openDialog } from './dialog';
@@ -126,14 +127,14 @@ export function accessibilityDialog(check: () => A11yIssue[]): void {
       icon(x.level === 'error' ? TriangleAlert : Lightbulb, 18),
       h('div', { class: 'a11y-text' }, h('b', {}, x.title), x.where ? h('span', { class: 'muted' }, ` — ${x.where}`) : null, h('p', {}, x.why)),
       h('div', { class: 'a11y-actions' },
-        x.go ? h('button', { class: 'ui-button', 'aria-label': `Afficher : ${x.title}${x.where ? `, ${x.where}` : ''}`, onclick: () => { close(); x.go!(); } }, 'Afficher') : null,
+        x.go ? h('button', { class: 'ui-button', 'aria-label': $L('Afficher : {0}{1}', x.title, x.where ? `, ${x.where}` : ''), onclick: () => { close(); x.go!(); } }, $L('Afficher')) : null,
         x.fix ? h('button', { class: 'ui-button', onclick: () => { x.fix!.run(); setTimeout(fill, 50); } }, x.fix.label) : null));
     body.replaceChildren(issues.length
-      ? h('p', { role: 'status' }, `${issues.length} ${issues.length > 1 ? 'points à revoir' : 'point à revoir'}.`)
-      : h('p', { class: 'a11y-ok', role: 'status' }, icon(CircleCheck, 20), ' Aucun problème trouvé. Le document devrait être lisible avec un lecteur d’écran.'),
+      ? h('p', { role: 'status' }, `${issues.length} ${issues.length > 1 ? $L('points à revoir') : $L('point à revoir')}.`)
+      : h('p', { class: 'a11y-ok', role: 'status' }, icon(CircleCheck, 20), $L(' Aucun problème trouvé. Le document devrait être lisible avec un lecteur d’écran.')),
     issues.length ? h('ul', { class: 'a11y-list' }, ...issues.map(row)) : null as never);
   };
-  close = openDialog('Vérifier l’accessibilité', body, [{ label: 'Fermer', primary: true }]);
+  close = openDialog($L('Vérifier l’accessibilité'), body, [{ label: $L('Fermer'), primary: true }]);
   fill();
 }
 const lum = (hex: string): number | null => {

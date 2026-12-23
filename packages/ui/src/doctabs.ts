@@ -1,5 +1,6 @@
 // Onglets de documents, tout en haut de la fenêtre : un onglet par document ouvert.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from './i18n';
 import { h } from './dom';
 import { icon } from './icons';
 import { Plus, X } from 'lucide';
@@ -13,9 +14,9 @@ export class DocTabs {
   private sig = '';
 
   constructor(private o: { tabs(): TabInfo[]; select(id: number): void; close(id: number): void; add(): void }) {
-    this.list = h('div', { class: 'doc-tabs-list', role: 'tablist', 'aria-label': 'Documents ouverts' });
+    this.list = h('div', { class: 'doc-tabs-list', role: 'tablist', 'aria-label': $L('Documents ouverts') });
     this.el = h('nav', { class: 'doc-tabs' }, this.list,
-      h('button', { class: 'doc-tab-add', title: 'Nouveau document (Ctrl+N)', 'aria-label': 'Nouveau document',
+      h('button', { class: 'doc-tab-add', title: $L('Nouveau document (Ctrl+N)'), 'aria-label': $L('Nouveau document'),
         onmousedown: (e: Event) => e.preventDefault(), onclick: () => o.add() }, icon(Plus, 16)));
     // Flèches : d'un onglet à l'autre ; Suppr ferme l'onglet.
     rove(this.list, { selector: '.doc-tab', extra: (e, _items, i) => {
@@ -37,7 +38,7 @@ export class DocTabs {
     this.list.replaceChildren(...tabs.map((t) => {
       const tab = h('div', {
         class: `doc-tab${t.active ? ' active' : ''}${t.dirty ? ' dirty' : ''}`, role: 'tab', 'aria-selected': String(t.active),
-        tabindex: t.active ? '0' : '-1', title: t.dirty ? `${t.name} (modifié, non enregistré)` : t.name,
+        tabindex: t.active ? '0' : '-1', title: t.dirty ? $L('{0} (modifié, non enregistré)', t.name) : t.name,
         onmousedown: (e: Event) => { if ((e as MouseEvent).button === 1) e.preventDefault(); },
         onauxclick: (e: Event) => { if ((e as MouseEvent).button === 1) this.o.close(t.id); },
         onclick: () => this.o.select(t.id),
@@ -45,7 +46,7 @@ export class DocTabs {
       },
       h('span', { class: 'doc-tab-name' }, t.name),
       h('span', { class: 'doc-tab-dot', 'aria-hidden': 'true' }),
-      h('button', { class: 'doc-tab-close', title: 'Fermer (Ctrl+W)', 'aria-label': `Fermer ${t.name}`, tabindex: '-1',
+      h('button', { class: 'doc-tab-close', title: $L('Fermer (Ctrl+W)'), 'aria-label': $L('Fermer {0}', t.name), tabindex: '-1',
         onmousedown: (e: Event) => e.preventDefault(),
         onclick: (e: Event) => { e.stopPropagation(); this.o.close(t.id); } }, icon(X, 14)));
       return tab;

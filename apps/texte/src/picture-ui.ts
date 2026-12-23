@@ -1,5 +1,6 @@
 // Outils d'image de Texte : onglet « Format de l'image », menu (clic droit, appui long), commandes.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale } from '@suite/ui/i18n';
 import type { Editor } from '@tiptap/core';
 import { NodeSelection, TextSelection } from '@tiptap/pm/state';
 import * as I from 'lucide';
@@ -14,7 +15,7 @@ export function createPictureTools(editor: Editor): { tab: RibbonTab; insertCapt
   const sel = () => selectedPicture(editor);
   const withPic = (fn: (pos: number, a: PictureAttrs) => void | Promise<void>) => () => {
     const s = sel();
-    if (!s) { toast('Sélectionnez d’abord une image.'); return; }
+    if (!s) { toast($L('Sélectionnez d’abord une image.')); return; }
     void fn(s.pos, s.attrs);
   };
   const setFx = (pos: number, a: PictureAttrs, fx: PicFx) => setPicture(editor, pos, { fx: Object.keys(fx).length ? fx : null });
@@ -59,7 +60,7 @@ export function createPictureTools(editor: Editor): { tab: RibbonTab; insertCapt
     setPicture(editor, pos, { fx: Object.keys(clean).length ? clean : null, alt: r.alt || null, width: r.width ?? a.width });
   });
   const altText = withPic(async (pos, a) => {
-    const t = await askText('Texte de remplacement', 'Décrivez l’image pour les personnes qui utilisent un lecteur d’écran', a.alt ?? '');
+    const t = await askText($L('Texte de remplacement'), $L('Décrivez l’image pour les personnes qui utilisent un lecteur d’écran'), a.alt ?? '');
     if (t !== null) setPicture(editor, pos, { alt: t.trim() || null });
   });
   const wrap = (w: Wrap) => withPic((pos, a) => {
@@ -81,7 +82,7 @@ export function createPictureTools(editor: Editor): { tab: RibbonTab; insertCapt
     } else setPicture(editor, pos, { align: al });
   });
   const replace = withPic(async (pos) => {
-    const f = await openFile([{ description: 'Images', mime: 'image/*', extensions: ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.svg'] }]);
+    const f = await openFile([{ description: $L('Images'), mime: 'image/*', extensions: ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.svg'] }]);
     if (!f) return;
     const ext = f.name.split('.').pop()!.toLowerCase();
     const src = await toDataUrl(f.data, ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`);
@@ -102,8 +103,8 @@ export function createPictureTools(editor: Editor): { tab: RibbonTab; insertCapt
     const targets: number[] = [];
     if (all) editor.state.doc.descendants((n, p) => { if (n.type.name === 'image') targets.push(p); });
     else { const s = sel(); if (s) targets.push(s.pos); }
-    if (!targets.length) { toast(all ? 'Le document ne contient pas d’image.' : 'Sélectionnez d’abord une image.'); return; }
-    toast('Compression des images…');
+    if (!targets.length) { toast(all ? $L('Le document ne contient pas d’image.') : $L('Sélectionnez d’abord une image.')); return; }
+    toast($L('Compression des images…'));
     let before = 0, after = 0;
     const results: [number, string][] = [];
     for (const p of targets) {
@@ -115,7 +116,7 @@ export function createPictureTools(editor: Editor): { tab: RibbonTab; insertCapt
       before += a.src.length; after += out.length;
       if (out !== a.src) results.push([p, out]);
     }
-    if (!results.length) { toast('Les images sont déjà légères.'); return; }
+    if (!results.length) { toast($L('Les images sont déjà légères.')); return; }
     let tr = editor.state.tr;
     for (const [p, src] of results) {
       const n = tr.doc.nodeAt(p);
@@ -125,17 +126,17 @@ export function createPictureTools(editor: Editor): { tab: RibbonTab; insertCapt
       tr = tr.setNodeMarkup(p, undefined, { ...n.attrs, src, fx: Object.keys(fx).length ? fx : null });
     }
     editor.view.dispatch(tr);
-    const kb = (n: number) => `${Math.round((n * 0.75) / 1024).toLocaleString('fr-FR')} Ko`;
-    toast(`Images compressées : ${kb(before)} → ${kb(after)}.`, 4000);
+    const kb = (n: number) => $L('{0} Ko', Math.round((n * 0.75) / 1024).toLocaleString(locale));
+    toast($L('Images compressées : {0} → {1}.', kb(before), kb(after)), 4000);
   };
   const insertCaption = () => {
     const s = sel();
-    if (!s) { toast('Sélectionnez d’abord une image.'); return; }
+    if (!s) { toast($L('Sélectionnez d’abord une image.')); return; }
     let n = 1;
     editor.state.doc.descendants((node, p) => { if (p < s.pos && node.isTextblock && /^Figure \d+/.test(node.textContent)) n++; });
     const node = editor.state.doc.nodeAt(s.pos)!;
     const at = s.pos + node.nodeSize;
-    const label = `Figure ${n} : `;
+    const label = $L('Figure {0} : ', n);
     editor.chain().focus().insertContentAt(at, { type: 'paragraph', attrs: { textAlign: s.attrs.align === 'left' && s.attrs.wrap === 'inline' ? 'left' : 'center' },
       content: [{ type: 'text', text: label, marks: [{ type: 'italic' }, { type: 'textStyle', attrs: { fontSize: '9pt', color: '#44546A' } }] }] }).run();
     const end = at + 1 + label.length;
@@ -148,27 +149,27 @@ export function createPictureTools(editor: Editor): { tab: RibbonTab; insertCapt
   const isWrap = (w: Wrap) => () => sel()?.attrs.wrap === w;
   const wrapItems: MenuControl['items'] = WRAPS.map((w) => ({ label: w.label, action: wrap(w.value), isActive: isWrap(w.value) }));
   const rotItems: MenuControl['items'] = [
-    { label: 'Faire pivoter à droite de 90°', action: rotate(true) },
-    { label: 'Faire pivoter à gauche de 90°', action: rotate(false) },
-    { label: 'Retourner horizontalement', action: flip(true) },
-    { label: 'Retourner verticalement', action: flip(false) },
+    { label: $L('Faire pivoter à droite de 90°'), action: rotate(true) },
+    { label: $L('Faire pivoter à gauche de 90°'), action: rotate(false) },
+    { label: $L('Retourner horizontalement'), action: flip(true) },
+    { label: $L('Retourner verticalement'), action: flip(false) },
   ];
   const colorItems: MenuControl['items'] = [
-    { label: 'Couleurs d’origine', action: color('normal', 0, 0), isActive: () => !sel()?.attrs.fx?.color && !sel()?.attrs.fx?.bright && !sel()?.attrs.fx?.contrast },
-    { label: 'Nuances de gris', action: color('gray'), isActive: () => sel()?.attrs.fx?.color === 'gray' },
-    { label: 'Noir et blanc', action: color('bw'), isActive: () => sel()?.attrs.fx?.color === 'bw' },
-    { label: 'Plus clair', action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), bright: Math.min(100, (a.fx?.bright ?? 0) + 20) || undefined })) },
-    { label: 'Plus sombre', action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), bright: Math.max(-100, (a.fx?.bright ?? 0) - 20) || undefined })) },
-    { label: 'Plus de contraste', action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), contrast: Math.min(100, (a.fx?.contrast ?? 0) + 20) || undefined })) },
-    { label: 'Moins de contraste', action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), contrast: Math.max(-100, (a.fx?.contrast ?? 0) - 20) || undefined })) },
+    { label: $L('Couleurs d’origine'), action: color('normal', 0, 0), isActive: () => !sel()?.attrs.fx?.color && !sel()?.attrs.fx?.bright && !sel()?.attrs.fx?.contrast },
+    { label: $L('Nuances de gris'), action: color('gray'), isActive: () => sel()?.attrs.fx?.color === 'gray' },
+    { label: $L('Noir et blanc'), action: color('bw'), isActive: () => sel()?.attrs.fx?.color === 'bw' },
+    { label: $L('Plus clair'), action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), bright: Math.min(100, (a.fx?.bright ?? 0) + 20) || undefined })) },
+    { label: $L('Plus sombre'), action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), bright: Math.max(-100, (a.fx?.bright ?? 0) - 20) || undefined })) },
+    { label: $L('Plus de contraste'), action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), contrast: Math.min(100, (a.fx?.contrast ?? 0) + 20) || undefined })) },
+    { label: $L('Moins de contraste'), action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), contrast: Math.max(-100, (a.fx?.contrast ?? 0) - 20) || undefined })) },
   ];
   const borderItems: MenuControl['items'] = [
-    { label: 'Aucune bordure', action: border(0) },
-    { label: 'Fine, gris foncé', action: border(1) },
-    { label: 'Moyenne, gris foncé', action: border(2) },
-    { label: 'Épaisse, noire', action: border(4, '#000000') },
-    { label: 'Épaisse, blanche (cadre photo)', action: border(8, '#ffffff') },
-    { label: 'Couleur du document', action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), border: { color: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4361EE', width: 3 } })) },
+    { label: $L('Aucune bordure'), action: border(0) },
+    { label: $L('Fine, gris foncé'), action: border(1) },
+    { label: $L('Moyenne, gris foncé'), action: border(2) },
+    { label: $L('Épaisse, noire'), action: border(4, '#000000') },
+    { label: $L('Épaisse, blanche (cadre photo)'), action: border(8, '#ffffff') },
+    { label: $L('Couleur du document'), action: withPic((p, a) => setFx(p, a, { ...(a.fx ?? {}), border: { color: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#4361EE', width: 3 } })) },
   ];
   const compressItems = (all: boolean): MenuControl['items'] => COMPRESS_LEVELS.map((l) => ({ label: l.label, action: () => void compress(all, l)() }));
 
@@ -180,49 +181,49 @@ export function createPictureTools(editor: Editor): { tab: RibbonTab; insertCapt
     if (!(editor.state.selection instanceof NodeSelection && editor.state.selection.from === pos))
       editor.view.dispatch(editor.state.tr.setSelection(NodeSelection.create(editor.state.doc, pos)));
     openMenu(anchor, [
-      { label: 'Rogner…', action: withPic(crop) },
-      { label: 'Habillage ›', action: sub(wrapItems) },
-      { label: 'Faire pivoter ›', action: sub(rotItems) },
-      { label: 'Couleur ›', action: sub(colorItems) },
-      { label: 'Bordure ›', action: sub(borderItems) },
-      { label: 'Format de l’image…', action: format },
-      { label: 'Texte de remplacement…', action: altText },
-      { label: 'Insérer une légende', action: insertCaption },
-      { label: 'Remplacer l’image…', action: replace },
-      { label: 'Taille d’origine', action: original },
-      { label: 'Rétablir l’image', action: reset },
-      { label: 'Supprimer l’image', action: remove },
+      { label: $L('Rogner…'), action: withPic(crop) },
+      { label: $L('Habillage ›'), action: sub(wrapItems) },
+      { label: $L('Faire pivoter ›'), action: sub(rotItems) },
+      { label: $L('Couleur ›'), action: sub(colorItems) },
+      { label: $L('Bordure ›'), action: sub(borderItems) },
+      { label: $L('Format de l’image…'), action: format },
+      { label: $L('Texte de remplacement…'), action: altText },
+      { label: $L('Insérer une légende'), action: insertCaption },
+      { label: $L('Remplacer l’image…'), action: replace },
+      { label: $L('Taille d’origine'), action: original },
+      { label: $L('Rétablir l’image'), action: reset },
+      { label: $L('Supprimer l’image'), action: remove },
     ]);
     setTimeout(() => { if (!document.querySelector('.ui-menu')) anchor.remove(); }, 0);
   });
 
   const on = () => !!sel();
-  const tab: RibbonTab = { id: 'picture', label: 'Format de l’image', contextual: on, groups: [
-    { label: 'Ajuster', collapse: 1, controls: [
-      { type: 'menu', label: 'Couleur', icon: I.Palette, size: 'large', items: colorItems },
-      { type: 'menu', label: 'Compresser les images', icon: I.FileArchive, items: [...compressItems(false), ...compressItems(true).map((i) => ({ ...i, label: `Toutes les images : ${i.label}` }))] },
-      { type: 'button', label: 'Remplacer l’image', icon: I.Replace, showLabel: true, action: replace },
-      { type: 'button', label: 'Rétablir l’image', icon: I.RotateCcw, showLabel: true, action: reset },
+  const tab: RibbonTab = { id: 'picture', label: $L('Format de l’image'), contextual: on, groups: [
+    { label: $L('Ajuster'), collapse: 1, controls: [
+      { type: 'menu', label: $L('Couleur'), icon: I.Palette, size: 'large', items: colorItems },
+      { type: 'menu', label: $L('Compresser les images'), icon: I.FileArchive, items: [...compressItems(false), ...compressItems(true).map((i) => ({ ...i, label: $L('Toutes les images : {0}', i.label) }))] },
+      { type: 'button', label: $L('Remplacer l’image'), icon: I.Replace, showLabel: true, action: replace },
+      { type: 'button', label: $L('Rétablir l’image'), icon: I.RotateCcw, showLabel: true, action: reset },
     ] },
-    { label: 'Styles d’image', collapse: 3, controls: [
-      { type: 'menu', label: 'Bordure', icon: I.Square, items: borderItems },
-      { type: 'button', label: 'Coins arrondis', icon: I.SquareDashed, showLabel: true, isActive: () => !!sel()?.attrs.fx?.radius, action: toggle('radius') },
-      { type: 'button', label: 'Ombre', icon: I.Layers, showLabel: true, isActive: () => !!sel()?.attrs.fx?.shadow, action: toggle('shadow') },
-      { type: 'button', label: 'Format de l’image…', icon: I.SlidersHorizontal, size: 'large', action: format },
+    { label: $L('Styles d’image'), collapse: 3, controls: [
+      { type: 'menu', label: $L('Bordure'), icon: I.Square, items: borderItems },
+      { type: 'button', label: $L('Coins arrondis'), icon: I.SquareDashed, showLabel: true, isActive: () => !!sel()?.attrs.fx?.radius, action: toggle('radius') },
+      { type: 'button', label: $L('Ombre'), icon: I.Layers, showLabel: true, isActive: () => !!sel()?.attrs.fx?.shadow, action: toggle('shadow') },
+      { type: 'button', label: $L('Format de l’image…'), icon: I.SlidersHorizontal, size: 'large', action: format },
     ] },
-    { label: 'Accessibilité', collapse: 2, controls: [
-      { type: 'button', label: 'Texte de remplacement', icon: I.MessageSquareText, size: 'large', action: altText },
+    { label: $L('Accessibilité'), collapse: 2, controls: [
+      { type: 'button', label: $L('Texte de remplacement'), icon: I.MessageSquareText, size: 'large', action: altText },
     ] },
-    { label: 'Organiser', collapse: 4, controls: [
-      { type: 'menu', label: 'Habillage', icon: I.WrapText, size: 'large', items: wrapItems },
+    { label: $L('Organiser'), collapse: 4, controls: [
+      { type: 'menu', label: $L('Habillage'), icon: I.WrapText, size: 'large', items: wrapItems },
       { type: 'menu', label: 'Position', icon: I.AlignCenter, items: [
-        { label: 'À gauche', action: align('left') }, { label: 'Au centre', action: align('center') }, { label: 'À droite', action: align('right') }] },
-      { type: 'menu', label: 'Faire pivoter', icon: I.RotateCw, items: rotItems },
+        { label: $L('À gauche'), action: align('left') }, { label: $L('Au centre'), action: align('center') }, { label: $L('À droite'), action: align('right') }] },
+      { type: 'menu', label: $L('Faire pivoter'), icon: I.RotateCw, items: rotItems },
     ] },
-    { label: 'Taille', collapse: 5, controls: [
-      { type: 'button', label: 'Rogner', icon: I.Crop, size: 'large', action: withPic(crop) },
-      { type: 'button', label: 'Taille d’origine', icon: I.Maximize, showLabel: true, action: original },
-      { type: 'button', label: 'Insérer une légende', icon: I.Captions, showLabel: true, action: insertCaption },
+    { label: $L('Taille'), collapse: 5, controls: [
+      { type: 'button', label: $L('Rogner'), icon: I.Crop, size: 'large', action: withPic(crop) },
+      { type: 'button', label: $L('Taille d’origine'), icon: I.Maximize, showLabel: true, action: original },
+      { type: 'button', label: $L('Insérer une légende'), icon: I.Captions, showLabel: true, action: insertCaption },
     ] },
   ] };
   return { tab, insertCaption };

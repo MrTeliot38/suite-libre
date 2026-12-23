@@ -1,3 +1,4 @@
+import { $L } from './i18n';
 import { h } from './dom';
 import { icon, type IconNode } from './icons';
 import { LayoutGrid } from 'lucide';
@@ -103,8 +104,8 @@ export class Ribbon {
 
   constructor(private opts: RibbonOptions) {
     this.active = opts.tabs[0].id;
-    const tabsBar = h('div', { class: 'ribbon-tabs', role: 'tablist', 'aria-label': 'Ruban' },
-      h('button', { class: 'ribbon-tab file', role: 'tab', 'aria-selected': 'false', 'aria-haspopup': 'dialog', onclick: () => opts.onFile() }, 'Fichier'),
+    const tabsBar = h('div', { class: 'ribbon-tabs', role: 'tablist', 'aria-label': $L('Ruban') },
+      h('button', { class: 'ribbon-tab file', role: 'tab', 'aria-selected': 'false', 'aria-haspopup': 'dialog', onclick: () => opts.onFile() }, $L('Fichier')),
       ...opts.tabs.map((t) => {
         const b = h('button', { class: `ribbon-tab${t.contextual ? ' contextual' : ''}`, role: 'tab', 'aria-controls': 'ribbon-body', onclick: () => this.select(t.id) }, t.label);
         if (t.contextual) b.hidden = true;

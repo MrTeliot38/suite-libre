@@ -1,11 +1,11 @@
 // Texte — traitement de texte libre et hors ligne.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale, dec, lang } from '@suite/ui/i18n';
 import '@suite/ui';
 import './fonts';
 import './document.css';
 import { accessibilityDialog, Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme as applyUiTheme, getTheme, APP_COLORS,
-  createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode,
-} from '@suite/ui';
+  createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode, langButtons } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 import * as I from 'lucide';
@@ -45,11 +45,11 @@ import { paragraphDialog, tabsDialog, paperSizeDialog } from './paragraph-dialog
 // ---------- Formats ----------
 type SaveFormat = 'docx' | 'odt' | 'rtf' | 'html' | 'txt';
 const TYPES: Record<SaveFormat, FileType> = {
-  docx: { description: 'Document Word (.docx)', mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', extensions: ['.docx'] },
-  odt: { description: 'Texte OpenDocument (.odt)', mime: 'application/vnd.oasis.opendocument.text', extensions: ['.odt'] },
-  rtf: { description: 'Texte enrichi (.rtf)', mime: 'application/rtf', extensions: ['.rtf'] },
-  html: { description: 'Page web (.html)', mime: 'text/html', extensions: ['.html', '.htm'] },
-  txt: { description: 'Texte brut (.txt)', mime: 'text/plain', extensions: ['.txt'] },
+  docx: { description: $L('Document Word (.docx)'), mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', extensions: ['.docx'] },
+  odt: { description: $L('Texte OpenDocument (.odt)'), mime: 'application/vnd.oasis.opendocument.text', extensions: ['.odt'] },
+  rtf: { description: $L('Texte enrichi (.rtf)'), mime: 'application/rtf', extensions: ['.rtf'] },
+  html: { description: $L('Page web (.html)'), mime: 'text/html', extensions: ['.html', '.htm'] },
+  txt: { description: $L('Texte brut (.txt)'), mime: 'text/plain', extensions: ['.txt'] },
 };
 const OPENABLE: FileType[] = [{ description: 'Documents', mime: 'application/octet-stream', extensions: ['.docx', '.odt', '.rtf', '.txt', '.html', '.htm'] }];
 
@@ -65,7 +65,7 @@ const state = {
   page: defaultPage(),
   zoom: 1,
   mode: (phone() ? 'mobile' : 'page') as ViewMode,
-  lang: 'fr' as Lang,
+  lang: lang as Lang,
   pages: 1,
   /** Suivi des modifications activé (enregistré dans le document, comme dans Word). */
   track: false,
@@ -84,7 +84,7 @@ const scroller = h('div', { class: 'page-scroller' }, pageEl);
 shell.workspace.append(scroller);
 const spell = new SpellChecker();
 const authorName = () => localStorage.getItem('suite.author')?.trim() ?? '';
-const editor = createEditor(pageEl, { tracking: () => state.track, author: () => authorName() || 'Auteur' }, [spell.extension, SearchHighlight, TabLayout.configure({ onLayout: () => paginator.schedule() })]);
+const editor = createEditor(pageEl, { tracking: () => state.track, author: () => authorName() || $L('Auteur') }, [spell.extension, SearchHighlight, TabLayout.configure({ onLayout: () => paginator.schedule() })]);
 const run = () => editor.chain().focus();
 const paginator = new Paginator(editor, pageEl, {
   settings: () => state.page,
@@ -130,7 +130,7 @@ shell.root.append(nav.el);
 /** Nom affiché sur les commentaires et les modifications ; demandé la première fois, gardé sur l'appareil. */
 async function askAuthor(force = false): Promise<string | null> {
   if (authorName() && !force) return authorName();
-  const name = (await askText('Votre nom', 'Il apparaîtra sur vos commentaires et vos modifications, et sera enregistré dans le document.', authorName()))?.trim();
+  const name = (await askText($L('Votre nom'), $L('Il apparaîtra sur vos commentaires et vos modifications, et sera enregistré dans le document.'), authorName()))?.trim();
   if (!name) return null;
   localStorage.setItem('suite.author', name);
   return name;
@@ -149,7 +149,7 @@ async function toggleTrack(): Promise<void> {
   markDirty();
   updateStatus();
   ribbon.update();
-  toast(state.track ? 'Suivi des modifications activé.' : 'Suivi des modifications désactivé.');
+  toast(state.track ? $L('Suivi des modifications activé.') : $L('Suivi des modifications désactivé.'));
 }
 type Markup = 'all' | 'final' | 'original';
 let markup: Markup = 'all';
@@ -205,7 +205,7 @@ const toggleRibbon = () => { shell.root.classList.toggle('ribbon-min'); ribbon.u
 const caseMenu = CASE_MODES.map((m) => ({ label: m.label, action: () => changeCase(editor, m.mode) }));
 const spelling = () => {
   if (!spell.enabled) { spell.setEnabled(true); ribbon.update(); }
-  if (!spell.nextError()) toast('Aucune faute d’orthographe détectée.');
+  if (!spell.nextError()) toast($L('Aucune faute d’orthographe détectée.'));
 };
 const currentStyle = () =>
   editor.isActive('heading', { level: 1 }) ? 'h1' : editor.isActive('heading', { level: 2 }) ? 'h2'
@@ -233,24 +233,24 @@ const selectedShape = (): { pos: number; attrs: ShapeAttrs } | null => {
 };
 const updateShape = (patch: Partial<ShapeAttrs>) => {
   const s = selectedShape();
-  if (!s) { toast('Sélectionnez d’abord une forme.'); return; }
+  if (!s) { toast($L('Sélectionnez d’abord une forme.')); return; }
   editor.view.dispatch(editor.state.tr.setNodeMarkup(s.pos, undefined, { ...s.attrs, ...patch }).setSelection(NodeSelection.create(editor.state.doc, s.pos)));
 };
 const shapeText = async () => {
   const s = selectedShape();
   if (!s) return;
-  const t = await askText('Texte de la forme', 'Texte', s.attrs.text);
+  const t = await askText($L('Texte de la forme'), 'Texte', s.attrs.text);
   if (t !== null) updateShape({ text: t });
 };
 const insertImage = async () => {
-  const f = await openFile([{ description: 'Images', mime: 'image/*', extensions: ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.svg'] }]);
+  const f = await openFile([{ description: $L('Images'), mime: 'image/*', extensions: ['.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp', '.svg'] }]);
   if (!f) return;
   const ext = f.name.split('.').pop()!.toLowerCase();
   const mime = ext === 'svg' ? 'image/svg+xml' : `image/${ext === 'jpg' ? 'jpeg' : ext}`;
   run().setImage({ src: await toDataUrl(f.data, mime), alt: f.name }).run();
 };
 const setLink = async () => {
-  const url = await askText('Lien', 'Adresse (https://…)', editor.getAttributes('link').href ?? '');
+  const url = await askText($L('Lien'), $L('Adresse (https://…)'), editor.getAttributes('link').href ?? '');
   if (url === null) return;
   if (!url) run().extendMarkRange('link').unsetLink().run();
   else run().extendMarkRange('link').setLink({ href: url }).run();
@@ -274,9 +274,9 @@ const pageNumbers = (where: 'footer' | 'header', part: 'left' | 'center' | 'righ
 function customMargins(): void {
   const m = state.page.margins;
   const fields = (['top', 'bottom', 'left', 'right'] as const).map((k) => h('input', { class: 'ui-input', type: 'number', step: '0.1', min: '0', value: String(Math.round(m[k]) / 10) }));
-  openDialog('Marges personnalisées', h('div', { class: 'hf-row margins-row' },
-    ...['Haut', 'Bas', 'Gauche', 'Droite'].map((l, i) => h('label', { class: 'ui-field' }, `${l} (cm)`, fields[i]))), [
-    { label: 'Annuler' },
+  openDialog($L('Marges personnalisées'), h('div', { class: 'hf-row margins-row' },
+    ...[$L('Haut'), $L('Bas'), $L('Gauche'), $L('Droite')].map((l, i) => h('label', { class: 'ui-field' }, `${l} (cm)`, fields[i]))), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const [top, bottom, left, right] = fields.map((f) => Math.max(0, Number(f.value) || 0) * 10);
       setPage({ margins: { top, bottom, left, right } });
@@ -293,247 +293,247 @@ function setDrawing(on: boolean): void {
   document.body.classList.toggle('drawing', on);
   if (on && !pageEl.querySelector('.ink-box')) {
     run().insertInk().run();
-    toast('Zone de dessin insérée : dessinez au doigt, au stylet ou à la souris.');
+    toast($L('Zone de dessin insérée : dessinez au doigt, au stylet ou à la souris.'));
   }
   ribbon.update();
 }
-const soonNotice = (what: string) => () => toast(`${what} : disponible dans une prochaine version.`);
+const soonNotice = (what: string) => () => toast($L('{0} : disponible dans une prochaine version.', what));
 
 // ---------- Ruban ----------
 const tabs: RibbonTab[] = [
-  { id: 'home', label: 'Accueil', groups: [
-    { label: 'Presse-papiers', collapse: 3, controls: [
-      { type: 'button', label: 'Coller', icon: I.ClipboardPaste, size: 'large', shortcut: 'Ctrl+V', action: async () => {
+  { id: 'home', label: $L('Accueil'), groups: [
+    { label: $L('Presse-papiers'), collapse: 3, controls: [
+      { type: 'button', label: $L('Coller'), icon: I.ClipboardPaste, size: 'large', shortcut: 'Ctrl+V', action: async () => {
         try { run().insertContent(await navigator.clipboard.readText()).run(); }
-        catch { toast('Utilisez Ctrl+V (ou un appui long) pour coller.'); }
+        catch { toast($L('Utilisez Ctrl+V (ou un appui long) pour coller.')); }
       } },
-      { type: 'button', label: 'Couper', icon: I.Scissors, shortcut: 'Ctrl+X', action: () => { editor.commands.focus(); document.execCommand('cut'); } },
+      { type: 'button', label: $L('Couper'), icon: I.Scissors, shortcut: 'Ctrl+X', action: () => { editor.commands.focus(); document.execCommand('cut'); } },
       { type: 'break' },
-      { type: 'button', label: 'Copier', icon: I.Copy, shortcut: 'Ctrl+C', action: () => { editor.commands.focus(); document.execCommand('copy'); } },
-      { type: 'button', label: 'Reproduire la mise en forme', icon: I.Paintbrush, isActive: () => formatPainter.armed,
-        action: () => { formatPainter.copy(editor); toast('Sélectionnez le texte auquel appliquer la mise en forme.'); ribbon.update(); } },
+      { type: 'button', label: $L('Copier'), icon: I.Copy, shortcut: 'Ctrl+C', action: () => { editor.commands.focus(); document.execCommand('copy'); } },
+      { type: 'button', label: $L('Reproduire la mise en forme'), icon: I.Paintbrush, isActive: () => formatPainter.armed,
+        action: () => { formatPainter.copy(editor); toast($L('Sélectionnez le texte auquel appliquer la mise en forme.')); ribbon.update(); } },
     ] },
-    { label: 'Police', icon: I.Type, collapse: 6, controls: [
-      { type: 'select', label: 'Police', width: 150, options: FONTS.map((f) => ({ value: f, label: f })),
+    { label: $L('Police'), icon: I.Type, collapse: 6, controls: [
+      { type: 'select', label: $L('Police'), width: 150, options: FONTS.map((f) => ({ value: f, label: f })),
         getValue: currentFont, onChange: (v) => run().setFontFamily(FONT_STACKS[v] ?? v).run() },
-      { type: 'select', label: 'Taille de police', width: 62, options: SIZES.map((s) => ({ value: s, label: s })),
+      { type: 'select', label: $L('Taille de police'), width: 62, options: SIZES.map((s) => ({ value: s, label: s })),
         getValue: currentSize, onChange: (v) => run().setFontSize(`${v}pt`).run() },
-      { type: 'button', label: 'Augmenter la taille', icon: I.AArrowUp, shortcut: 'Ctrl+Maj+>', action: () => stepSize(1) },
-      { type: 'button', label: 'Réduire la taille', icon: I.AArrowDown, shortcut: 'Ctrl+<', action: () => stepSize(-1) },
-      { type: 'menu', label: 'Modifier la casse', icon: I.CaseSensitive, size: 'small', items: caseMenu },
+      { type: 'button', label: $L('Augmenter la taille'), icon: I.AArrowUp, shortcut: $L('Ctrl+Maj+>'), action: () => stepSize(1) },
+      { type: 'button', label: $L('Réduire la taille'), icon: I.AArrowDown, shortcut: 'Ctrl+<', action: () => stepSize(-1) },
+      { type: 'menu', label: $L('Modifier la casse'), icon: I.CaseSensitive, size: 'small', items: caseMenu },
       { type: 'break' },
-      { type: 'button', label: 'Gras', icon: I.Bold, shortcut: 'Ctrl+G', action: () => run().toggleBold().run(), isActive: () => editor.isActive('bold') },
-      { type: 'button', label: 'Italique', icon: I.Italic, shortcut: 'Ctrl+I', action: () => run().toggleItalic().run(), isActive: () => editor.isActive('italic') },
-      { type: 'button', label: 'Souligné', icon: I.Underline, shortcut: 'Ctrl+U', action: () => run().toggleUnderline().run(), isActive: () => editor.isActive('underline') },
-      { type: 'button', label: 'Barré', icon: I.Strikethrough, action: () => run().toggleStrike().run(), isActive: () => editor.isActive('strike') },
-      { type: 'button', label: 'Indice', icon: I.Subscript, shortcut: 'Ctrl+=', action: () => run().toggleSubscript().run(), isActive: () => editor.isActive('subscript') },
-      { type: 'button', label: 'Exposant', icon: I.Superscript, shortcut: 'Ctrl+Maj+=', action: () => run().toggleSuperscript().run(), isActive: () => editor.isActive('superscript') },
-      { type: 'color', label: 'Couleur de police', icon: I.Baseline, getValue: () => ts().color ?? '#c00000', onChange: (c) => run().setColor(c).run() },
-      { type: 'color', label: 'Couleur de surlignage', icon: I.Highlighter, getValue: () => editor.getAttributes('highlight').color ?? '#ffff00',
+      { type: 'button', label: $L('Gras'), icon: I.Bold, shortcut: $L('Ctrl+G'), action: () => run().toggleBold().run(), isActive: () => editor.isActive('bold') },
+      { type: 'button', label: $L('Italique'), icon: I.Italic, shortcut: 'Ctrl+I', action: () => run().toggleItalic().run(), isActive: () => editor.isActive('italic') },
+      { type: 'button', label: $L('Souligné'), icon: I.Underline, shortcut: 'Ctrl+U', action: () => run().toggleUnderline().run(), isActive: () => editor.isActive('underline') },
+      { type: 'button', label: $L('Barré'), icon: I.Strikethrough, action: () => run().toggleStrike().run(), isActive: () => editor.isActive('strike') },
+      { type: 'button', label: $L('Indice'), icon: I.Subscript, shortcut: 'Ctrl+=', action: () => run().toggleSubscript().run(), isActive: () => editor.isActive('subscript') },
+      { type: 'button', label: $L('Exposant'), icon: I.Superscript, shortcut: $L('Ctrl+Maj+='), action: () => run().toggleSuperscript().run(), isActive: () => editor.isActive('superscript') },
+      { type: 'color', label: $L('Couleur de police'), icon: I.Baseline, getValue: () => ts().color ?? '#c00000', onChange: (c) => run().setColor(c).run() },
+      { type: 'color', label: $L('Couleur de surlignage'), icon: I.Highlighter, getValue: () => editor.getAttributes('highlight').color ?? '#ffff00',
         onChange: (c) => run().setHighlight({ color: c }).run() },
-      { type: 'button', label: 'Effacer la mise en forme', icon: I.RemoveFormatting, shortcut: 'Ctrl+Espace', action: () => run().unsetAllMarks().run() },
+      { type: 'button', label: $L('Effacer la mise en forme'), icon: I.RemoveFormatting, shortcut: $L('Ctrl+Espace'), action: () => run().unsetAllMarks().run() },
     ] },
-    { label: 'Paragraphe', icon: I.Pilcrow, collapse: 5, controls: [
-      { type: 'button', label: 'Puces', icon: I.List, shortcut: 'Ctrl+Maj+L', action: () => run().toggleBulletList().run(), isActive: () => editor.isActive('bulletList') },
-      { type: 'button', label: 'Numérotation', icon: I.ListOrdered, action: () => run().toggleOrderedList().run(), isActive: () => editor.isActive('orderedList') },
-      { type: 'button', label: 'Diminuer le retrait', icon: I.IndentDecrease, shortcut: 'Ctrl+Maj+M', action: () => run().changeIndent(-1).run() },
-      { type: 'button', label: 'Augmenter le retrait', icon: I.IndentIncrease, shortcut: 'Ctrl+M', action: () => run().changeIndent(1).run() },
+    { label: $L('Paragraphe'), icon: I.Pilcrow, collapse: 5, controls: [
+      { type: 'button', label: $L('Puces'), icon: I.List, shortcut: $L('Ctrl+Maj+L'), action: () => run().toggleBulletList().run(), isActive: () => editor.isActive('bulletList') },
+      { type: 'button', label: $L('Numérotation'), icon: I.ListOrdered, action: () => run().toggleOrderedList().run(), isActive: () => editor.isActive('orderedList') },
+      { type: 'button', label: $L('Diminuer le retrait'), icon: I.IndentDecrease, shortcut: $L('Ctrl+Maj+M'), action: () => run().changeIndent(-1).run() },
+      { type: 'button', label: $L('Augmenter le retrait'), icon: I.IndentIncrease, shortcut: 'Ctrl+M', action: () => run().changeIndent(1).run() },
       { type: 'break' },
-      { type: 'button', label: 'Aligner à gauche', icon: I.AlignLeft, shortcut: 'Ctrl+Maj+G', action: () => run().setTextAlign('left').run(), isActive: () => editor.isActive({ textAlign: 'left' }) },
-      { type: 'button', label: 'Centrer', icon: I.AlignCenter, shortcut: 'Ctrl+E', action: () => run().setTextAlign('center').run(), isActive: () => editor.isActive({ textAlign: 'center' }) },
-      { type: 'button', label: 'Aligner à droite', icon: I.AlignRight, shortcut: 'Ctrl+Maj+D', action: () => run().setTextAlign('right').run(), isActive: () => editor.isActive({ textAlign: 'right' }) },
-      { type: 'button', label: 'Justifier', icon: I.AlignJustify, shortcut: 'Ctrl+J', action: () => run().setTextAlign('justify').run(), isActive: () => editor.isActive({ textAlign: 'justify' }) },
-      { type: 'menu', label: 'Interligne', icon: I.ArrowDownUp, items: ['1.0', '1.15', '1.5', '2.0', '2.5', '3.0'].map((v) => ({
-        label: v.replace('.', ','), action: () => run().setLineSpacing(v).run(),
+      { type: 'button', label: $L('Aligner à gauche'), icon: I.AlignLeft, shortcut: $L('Ctrl+Maj+G'), action: () => run().setTextAlign('left').run(), isActive: () => editor.isActive({ textAlign: 'left' }) },
+      { type: 'button', label: $L('Centrer'), icon: I.AlignCenter, shortcut: 'Ctrl+E', action: () => run().setTextAlign('center').run(), isActive: () => editor.isActive({ textAlign: 'center' }) },
+      { type: 'button', label: $L('Aligner à droite'), icon: I.AlignRight, shortcut: $L('Ctrl+Maj+D'), action: () => run().setTextAlign('right').run(), isActive: () => editor.isActive({ textAlign: 'right' }) },
+      { type: 'button', label: $L('Justifier'), icon: I.AlignJustify, shortcut: 'Ctrl+J', action: () => run().setTextAlign('justify').run(), isActive: () => editor.isActive({ textAlign: 'justify' }) },
+      { type: 'menu', label: $L('Interligne'), icon: I.ArrowDownUp, items: ['1.0', '1.15', '1.5', '2.0', '2.5', '3.0'].map((v) => ({
+        label: dec(v), action: () => run().setLineSpacing(v).run(),
         isActive: () => (editor.getAttributes('paragraph').lineSpacing ?? editor.getAttributes('heading').lineSpacing ?? '1.15') === v })) },
-      { type: 'button', label: 'Paragraphe… (retraits et espacement)', icon: I.SlidersHorizontal, action: openParagraph },
-      { type: 'button', label: 'Tabulations…', icon: I.ArrowRightToLine, action: openTabs },
+      { type: 'button', label: $L('Paragraphe… (retraits et espacement)'), icon: I.SlidersHorizontal, action: openParagraph },
+      { type: 'button', label: $L('Tabulations…'), icon: I.ArrowRightToLine, action: openTabs },
     ] },
     { label: 'Styles', icon: I.Heading, collapse: 1, controls: [
       { type: 'gallery', label: 'Styles', getValue: currentStyle, onChange: setStyle, items: [
-        { value: 'normal', label: 'Normal', className: 'sg-normal' }, { value: 'h1', label: 'Titre 1', className: 'sg-h1' },
-        { value: 'h2', label: 'Titre 2', className: 'sg-h2' }, { value: 'h3', label: 'Titre 3', className: 'sg-h3' },
-        { value: 'quote', label: 'Citation', className: 'sg-quote' }] },
+        { value: 'normal', label: 'Normal', className: 'sg-normal' }, { value: 'h1', label: $L('Titre 1'), className: 'sg-h1' },
+        { value: 'h2', label: $L('Titre 2'), className: 'sg-h2' }, { value: 'h3', label: $L('Titre 3'), className: 'sg-h3' },
+        { value: 'quote', label: $L('Citation'), className: 'sg-quote' }] },
     ] },
-    { label: 'Modification', icon: I.Search, collapse: 2, controls: [
-      { type: 'button', label: 'Rechercher', icon: I.Search, showLabel: true, shortcut: 'Ctrl+F', action: () => nav.open(), isActive: () => nav.isOpen },
+    { label: $L('Modification'), icon: I.Search, collapse: 2, controls: [
+      { type: 'button', label: $L('Rechercher'), icon: I.Search, showLabel: true, shortcut: 'Ctrl+F', action: () => nav.open(), isActive: () => nav.isOpen },
       { type: 'break' },
-      { type: 'button', label: 'Remplacer', icon: I.Replace, showLabel: true, shortcut: 'Ctrl+H', action: () => findReplaceDialog(editor, true) },
+      { type: 'button', label: $L('Remplacer'), icon: I.Replace, showLabel: true, shortcut: 'Ctrl+H', action: () => findReplaceDialog(editor, true) },
     ] },
   ] },
-  { id: 'insert', label: 'Insertion', groups: [
+  { id: 'insert', label: $L('Insertion'), groups: [
     { label: 'Pages', controls: [
-      { type: 'button', label: 'Saut de page', icon: I.SeparatorHorizontal, size: 'large', shortcut: 'Ctrl+Entrée', action: () => run().setPageBreak().run() },
+      { type: 'button', label: $L('Saut de page'), icon: I.SeparatorHorizontal, size: 'large', shortcut: $L('Ctrl+Entrée'), action: () => run().setPageBreak().run() },
     ] },
-    { label: 'Tableaux', controls: [
-      { type: 'menu', label: 'Tableau', icon: I.Table, size: 'large', items: [[2, 2], [3, 3], [4, 3], [5, 4], [6, 5]].map(([c, r]) => ({
-        label: `${c} colonnes × ${r} lignes`, action: () => run().insertTable({ rows: r, cols: c, withHeaderRow: true }).run() })) },
-      { type: 'button', label: 'Ligne au-dessus', icon: I.BetweenHorizontalStart, isEnabled: inTable, action: () => run().addRowBefore().run() },
-      { type: 'button', label: 'Ligne en dessous', icon: I.BetweenHorizontalEnd, isEnabled: inTable, action: () => run().addRowAfter().run() },
-      { type: 'button', label: 'Colonne à gauche', icon: I.BetweenVerticalStart, isEnabled: inTable, action: () => run().addColumnBefore().run() },
-      { type: 'button', label: 'Colonne à droite', icon: I.BetweenVerticalEnd, isEnabled: inTable, action: () => run().addColumnAfter().run() },
+    { label: $L('Tableaux'), controls: [
+      { type: 'menu', label: $L('Tableau'), icon: I.Table, size: 'large', items: [[2, 2], [3, 3], [4, 3], [5, 4], [6, 5]].map(([c, r]) => ({
+        label: $L('{0} colonnes × {1} lignes', c, r), action: () => run().insertTable({ rows: r, cols: c, withHeaderRow: true }).run() })) },
+      { type: 'button', label: $L('Ligne au-dessus'), icon: I.BetweenHorizontalStart, isEnabled: inTable, action: () => run().addRowBefore().run() },
+      { type: 'button', label: $L('Ligne en dessous'), icon: I.BetweenHorizontalEnd, isEnabled: inTable, action: () => run().addRowAfter().run() },
+      { type: 'button', label: $L('Colonne à gauche'), icon: I.BetweenVerticalStart, isEnabled: inTable, action: () => run().addColumnBefore().run() },
+      { type: 'button', label: $L('Colonne à droite'), icon: I.BetweenVerticalEnd, isEnabled: inTable, action: () => run().addColumnAfter().run() },
       { type: 'break' },
-      { type: 'button', label: 'Fusionner ou fractionner les cellules', icon: I.TableCellsMerge, isEnabled: inTable, action: () => run().mergeOrSplit().run() },
-      { type: 'button', label: 'Supprimer la ligne', icon: I.Rows3, isEnabled: inTable, action: () => run().deleteRow().run() },
-      { type: 'button', label: 'Supprimer la colonne', icon: I.Columns3, isEnabled: inTable, action: () => run().deleteColumn().run() },
-      { type: 'button', label: 'Supprimer le tableau', icon: I.Trash2, isEnabled: inTable, action: () => run().deleteTable().run() },
+      { type: 'button', label: $L('Fusionner ou fractionner les cellules'), icon: I.TableCellsMerge, isEnabled: inTable, action: () => run().mergeOrSplit().run() },
+      { type: 'button', label: $L('Supprimer la ligne'), icon: I.Rows3, isEnabled: inTable, action: () => run().deleteRow().run() },
+      { type: 'button', label: $L('Supprimer la colonne'), icon: I.Columns3, isEnabled: inTable, action: () => run().deleteColumn().run() },
+      { type: 'button', label: $L('Supprimer le tableau'), icon: I.Trash2, isEnabled: inTable, action: () => run().deleteTable().run() },
     ] },
     { label: 'Illustrations', controls: [
-      { type: 'button', label: 'Images', icon: I.Image, size: 'large', action: insertImage },
-      { type: 'menu', label: 'Formes', icon: I.Shapes, size: 'large', items: SHAPES.map((s) => ({ label: s.label, action: () => run().insertShape(s.kind).run() })) },
+      { type: 'button', label: $L('Images'), icon: I.Image, size: 'large', action: insertImage },
+      { type: 'menu', label: $L('Formes'), icon: I.Shapes, size: 'large', items: SHAPES.map((s) => ({ label: s.label, action: () => run().insertShape(s.kind).run() })) },
       { type: 'button', label: 'Signature', icon: I.Signature, size: 'large', action: () => signatureDialog(editor) },
     ] },
-    { label: 'Forme sélectionnée', controls: [
-      { type: 'color', label: 'Remplissage', icon: I.PaintBucket, isEnabled: () => !!selectedShape(), getValue: () => selectedShape()?.attrs.fill ?? '#4361ee', onChange: (c) => updateShape({ fill: c }) },
-      { type: 'color', label: 'Contour', icon: I.Square, isEnabled: () => !!selectedShape(), getValue: () => selectedShape()?.attrs.stroke ?? '#2f45b5', onChange: (c) => updateShape({ stroke: c }) },
-      { type: 'color', label: 'Couleur du texte', icon: I.Baseline, isEnabled: () => !!selectedShape(), getValue: () => selectedShape()?.attrs.textColor ?? '#ffffff', onChange: (c) => updateShape({ textColor: c }) },
+    { label: $L('Forme sélectionnée'), controls: [
+      { type: 'color', label: $L('Remplissage'), icon: I.PaintBucket, isEnabled: () => !!selectedShape(), getValue: () => selectedShape()?.attrs.fill ?? '#4361ee', onChange: (c) => updateShape({ fill: c }) },
+      { type: 'color', label: $L('Contour'), icon: I.Square, isEnabled: () => !!selectedShape(), getValue: () => selectedShape()?.attrs.stroke ?? '#2f45b5', onChange: (c) => updateShape({ stroke: c }) },
+      { type: 'color', label: $L('Couleur du texte'), icon: I.Baseline, isEnabled: () => !!selectedShape(), getValue: () => selectedShape()?.attrs.textColor ?? '#ffffff', onChange: (c) => updateShape({ textColor: c }) },
       { type: 'break' },
-      { type: 'button', label: 'Texte dans la forme', icon: I.Type, isEnabled: () => !!selectedShape(), action: shapeText },
-      { type: 'menu', label: 'Épaisseur', icon: I.Minus, items: [0, 1, 2, 4, 6].map((w) => ({ label: w ? `${w} pt` : 'Sans contour', action: () => updateShape({ strokeWidth: w }) })) },
+      { type: 'button', label: $L('Texte dans la forme'), icon: I.Type, isEnabled: () => !!selectedShape(), action: shapeText },
+      { type: 'menu', label: $L('Épaisseur'), icon: I.Minus, items: [0, 1, 2, 4, 6].map((w) => ({ label: w ? `${w} pt` : $L('Sans contour'), action: () => updateShape({ strokeWidth: w }) })) },
     ] },
-    { label: 'En-tête et pied de page', controls: [
-      { type: 'button', label: 'En-tête', icon: I.PanelTop, size: 'large', action: () => editHF('header') },
-      { type: 'button', label: 'Pied de page', icon: I.PanelBottom, size: 'large', action: () => editHF('footer') },
-      { type: 'menu', label: 'Numéro de page', icon: I.Hash, size: 'large', items: [
-        { label: 'Bas de page, centré', action: () => pageNumbers('footer', 'center') },
-        { label: 'Bas de page, à droite', action: () => pageNumbers('footer', 'right') },
-        { label: 'Bas de page : « Page 1 sur 3 »', action: () => pageNumbers('footer', 'center', 'Page {PAGE} sur {PAGES}') },
-        { label: 'Haut de page, à droite', action: () => pageNumbers('header', 'right') },
-        { label: 'Supprimer les numéros', action: () => setPage({ header: { ...state.page.header, left: '', center: '', right: '' }, footer: { left: '', center: '', right: '' } }) },
+    { label: $L('En-tête et pied de page'), controls: [
+      { type: 'button', label: $L('En-tête'), icon: I.PanelTop, size: 'large', action: () => editHF('header') },
+      { type: 'button', label: $L('Pied de page'), icon: I.PanelBottom, size: 'large', action: () => editHF('footer') },
+      { type: 'menu', label: $L('Numéro de page'), icon: I.Hash, size: 'large', items: [
+        { label: $L('Bas de page, centré'), action: () => pageNumbers('footer', 'center') },
+        { label: $L('Bas de page, à droite'), action: () => pageNumbers('footer', 'right') },
+        { label: $L('Bas de page : « Page 1 sur 3 »'), action: () => pageNumbers('footer', 'center', $L('Page {PAGE} sur {PAGES}')) },
+        { label: $L('Haut de page, à droite'), action: () => pageNumbers('header', 'right') },
+        { label: $L('Supprimer les numéros'), action: () => setPage({ header: { ...state.page.header, left: '', center: '', right: '' }, footer: { left: '', center: '', right: '' } }) },
       ] },
     ] },
-    { label: 'Liens', controls: [
-      { type: 'button', label: 'Lien', icon: I.Link, size: 'large', shortcut: 'Ctrl+K', action: setLink, isActive: () => editor.isActive('link') },
+    { label: $L('Liens'), controls: [
+      { type: 'button', label: $L('Lien'), icon: I.Link, size: 'large', shortcut: 'Ctrl+K', action: setLink, isActive: () => editor.isActive('link') },
     ] },
-    { label: 'Texte', controls: [
-      { type: 'button', label: 'Ligne horizontale', icon: I.Minus, size: 'large', action: () => run().setHorizontalRule().run() },
+    { label: $L('Texte'), controls: [
+      { type: 'button', label: $L('Ligne horizontale'), icon: I.Minus, size: 'large', action: () => run().setHorizontalRule().run() },
     ] },
   ] },
-  { id: 'draw', label: 'Dessin', groups: [
-    { label: 'Outils', controls: [
-      { type: 'button', label: 'Dessiner au doigt', icon: I.Hand, size: 'large', isActive: () => drawState.active, action: () => setDrawing(!drawState.active) },
-      { type: 'button', label: 'Stylo noir', icon: I.PenLine, isActive: () => drawState.active && drawState.tool === 'pen' && drawState.color === '#1a1a1a', action: drawTool('pen', '#1a1a1a') },
-      { type: 'button', label: 'Stylo bleu', icon: I.PenLine, isActive: () => drawState.active && drawState.tool === 'pen' && drawState.color === '#1f4fd1', action: drawTool('pen', '#1f4fd1'), color: '#1f4fd1' },
-      { type: 'button', label: 'Stylo rouge', icon: I.PenLine, isActive: () => drawState.active && drawState.tool === 'pen' && drawState.color === '#d12a2a', action: drawTool('pen', '#d12a2a'), color: '#d12a2a' },
-      { type: 'button', label: 'Stylo vert', icon: I.PenLine, isActive: () => drawState.active && drawState.tool === 'pen' && drawState.color === '#178a3e', action: drawTool('pen', '#178a3e'), color: '#178a3e' },
+  { id: 'draw', label: $L('Dessin'), groups: [
+    { label: $L('Outils'), controls: [
+      { type: 'button', label: $L('Dessiner au doigt'), icon: I.Hand, size: 'large', isActive: () => drawState.active, action: () => setDrawing(!drawState.active) },
+      { type: 'button', label: $L('Stylo noir'), icon: I.PenLine, isActive: () => drawState.active && drawState.tool === 'pen' && drawState.color === '#1a1a1a', action: drawTool('pen', '#1a1a1a') },
+      { type: 'button', label: $L('Stylo bleu'), icon: I.PenLine, isActive: () => drawState.active && drawState.tool === 'pen' && drawState.color === '#1f4fd1', action: drawTool('pen', '#1f4fd1'), color: '#1f4fd1' },
+      { type: 'button', label: $L('Stylo rouge'), icon: I.PenLine, isActive: () => drawState.active && drawState.tool === 'pen' && drawState.color === '#d12a2a', action: drawTool('pen', '#d12a2a'), color: '#d12a2a' },
+      { type: 'button', label: $L('Stylo vert'), icon: I.PenLine, isActive: () => drawState.active && drawState.tool === 'pen' && drawState.color === '#178a3e', action: drawTool('pen', '#178a3e'), color: '#178a3e' },
       { type: 'break' },
-      { type: 'button', label: 'Surligneur', icon: I.Highlighter, isActive: () => drawState.active && drawState.tool === 'highlighter', action: drawTool('highlighter'), color: '#e6b800' },
-      { type: 'button', label: 'Gomme', icon: I.Eraser, isActive: () => drawState.active && drawState.tool === 'eraser', action: drawTool('eraser') },
-      { type: 'menu', label: 'Épaisseur', icon: I.Brush, items: [1.5, 2.5, 4, 7].map((w) => ({ label: `${w} px`, action: () => { drawState.width = w; }, isActive: () => drawState.width === w })) },
+      { type: 'button', label: $L('Surligneur'), icon: I.Highlighter, isActive: () => drawState.active && drawState.tool === 'highlighter', action: drawTool('highlighter'), color: '#e6b800' },
+      { type: 'button', label: $L('Gomme'), icon: I.Eraser, isActive: () => drawState.active && drawState.tool === 'eraser', action: drawTool('eraser') },
+      { type: 'menu', label: $L('Épaisseur'), icon: I.Brush, items: [1.5, 2.5, 4, 7].map((w) => ({ label: `${w} px`, action: () => { drawState.width = w; }, isActive: () => drawState.width === w })) },
     ] },
-    { label: 'Insérer', controls: [
-      { type: 'button', label: 'Zone de dessin', icon: I.SquarePen, size: 'large', action: () => { run().insertInk().run(); setDrawing(true); } },
+    { label: $L('Insérer'), controls: [
+      { type: 'button', label: $L('Zone de dessin'), icon: I.SquarePen, size: 'large', action: () => { run().insertInk().run(); setDrawing(true); } },
     ] },
   ] },
-  { id: 'layout', label: 'Mise en page', groups: [
-    { label: 'Mise en page', controls: [
-      { type: 'menu', label: 'Marges', icon: I.Frame, size: 'large', items: [
+  { id: 'layout', label: $L('Mise en page'), groups: [
+    { label: $L('Mise en page'), controls: [
+      { type: 'menu', label: $L('Marges'), icon: I.Frame, size: 'large', items: [
         ...MARGIN_PRESETS.map((p) => ({ label: p.label, action: () => setPage({ margins: uniformMargins(p.mm) }),
           isActive: () => Object.values(state.page.margins).every((v) => v === p.mm) })),
-        { label: 'Marges personnalisées…', action: customMargins }] },
+        { label: $L('Marges personnalisées…'), action: customMargins }] },
       { type: 'menu', label: 'Orientation', icon: I.RectangleVertical, size: 'large', items: [
         { label: 'Portrait', action: () => setPage({ landscape: false }), isActive: () => !state.page.landscape },
-        { label: 'Paysage', action: () => setPage({ landscape: true }), isActive: () => state.page.landscape }] },
-      { type: 'menu', label: 'Taille', icon: I.FileText, size: 'large', items: [
+        { label: $L('Paysage'), action: () => setPage({ landscape: true }), isActive: () => state.page.landscape }] },
+      { type: 'menu', label: $L('Taille'), icon: I.FileText, size: 'large', items: [
         ...(Object.keys(PAPER) as PaperKey[]).map((k) => ({
           label: PAPER[k].label, action: () => setPage({ paper: k, width: PAPER[k].w, height: PAPER[k].h }), isActive: () => state.page.paper === k })),
-        { label: 'Autres tailles de papier…', isActive: () => state.page.paper === 'custom',
+        { label: $L('Autres tailles de papier…'), isActive: () => state.page.paper === 'custom',
           action: () => paperSizeDialog(state.page.width, state.page.height, (w, hh) => setPage({ paper: 'custom', width: w, height: hh })) }] },
-      { type: 'menu', label: 'Colonnes', icon: I.Columns2, size: 'large', items: ([1, 2, 3] as const).map((n) => ({
-        label: n === 1 ? 'Une' : n === 2 ? 'Deux' : 'Trois', action: () => setPage({ columns: n }), isActive: () => state.page.columns === n })) },
-      { type: 'button', label: 'Saut de page', icon: I.SeparatorHorizontal, size: 'large', action: () => run().setPageBreak().run() },
+      { type: 'menu', label: $L('Colonnes'), icon: I.Columns2, size: 'large', items: ([1, 2, 3] as const).map((n) => ({
+        label: n === 1 ? $L('Une') : n === 2 ? $L('Deux') : $L('Trois'), action: () => setPage({ columns: n }), isActive: () => state.page.columns === n })) },
+      { type: 'button', label: $L('Saut de page'), icon: I.SeparatorHorizontal, size: 'large', action: () => run().setPageBreak().run() },
     ] },
-    { label: 'Paragraphe', icon: I.SlidersHorizontal, controls: [
-      { type: 'button', label: 'Retraits et espacement', icon: I.IndentIncrease, size: 'large', action: openParagraph },
-      { type: 'button', label: 'Tabulations', icon: I.ArrowRightToLine, size: 'large', action: openTabs },
+    { label: $L('Paragraphe'), icon: I.SlidersHorizontal, controls: [
+      { type: 'button', label: $L('Retraits et espacement'), icon: I.IndentIncrease, size: 'large', action: openParagraph },
+      { type: 'button', label: $L('Tabulations'), icon: I.ArrowRightToLine, size: 'large', action: openTabs },
     ] },
-    { label: 'Thème du document', controls: [
-      { type: 'menu', label: 'Thèmes', icon: I.Palette, size: 'large', items: (Object.keys(DOC_THEMES) as ThemeKey[]).map((k) => ({
+    { label: $L('Thème du document'), controls: [
+      { type: 'menu', label: $L('Thèmes'), icon: I.Palette, size: 'large', items: (Object.keys(DOC_THEMES) as ThemeKey[]).map((k) => ({
         label: DOC_THEMES[k].label, action: () => setPage({ theme: k }), isActive: () => state.page.theme === k })) },
     ] },
   ] },
-  { id: 'refs', label: 'Références', groups: [
-    { label: 'Table des matières', controls: [
-      { type: 'button', label: 'Table des matières', icon: I.ListTree, size: 'large', action: () => {
-        if (!headings(editor).length) toast('Astuce : appliquez les styles « Titre 1 », « Titre 2 »… à vos titres.');
+  { id: 'refs', label: $L('Références'), groups: [
+    { label: $L('Table des matières'), controls: [
+      { type: 'button', label: $L('Table des matières'), icon: I.ListTree, size: 'large', action: () => {
+        if (!headings(editor).length) toast($L('Astuce : appliquez les styles « Titre 1 », « Titre 2 »… à vos titres.'));
         run().insertTableOfContents().run();
       } },
     ] },
-    { label: 'Notes de bas de page', controls: [
-      { type: 'button', label: 'Insérer une note de bas de page', icon: I.TextQuote, size: 'large', shortcut: 'Ctrl+Alt+F', action: insertFootnote },
+    { label: $L('Notes de bas de page'), controls: [
+      { type: 'button', label: $L('Insérer une note de bas de page'), icon: I.TextQuote, size: 'large', shortcut: 'Ctrl+Alt+F', action: insertFootnote },
     ] },
   ] },
-  { id: 'mailings', label: 'Publipostage', groups: [
-    { label: 'Destinataires', controls: [
-      { type: 'button', label: 'Choisir la liste', icon: I.FileSpreadsheet, size: 'large', action: () => void merge.choose() },
-      { type: 'button', label: 'Destinataires', icon: I.Users, size: 'large', isEnabled: () => !!merge.source, action: () => merge.recipients() },
+  { id: 'mailings', label: $L('Publipostage'), groups: [
+    { label: $L('Destinataires'), controls: [
+      { type: 'button', label: $L('Choisir la liste'), icon: I.FileSpreadsheet, size: 'large', action: () => void merge.choose() },
+      { type: 'button', label: $L('Destinataires'), icon: I.Users, size: 'large', isEnabled: () => !!merge.source, action: () => merge.recipients() },
     ] },
-    { label: 'Champs', controls: [
-      { type: 'menu', label: 'Insérer un champ', icon: I.TextCursorInput, size: 'large', get items() { return merge.fieldMenu(); } },
-      { type: 'button', label: 'Faire correspondre', icon: I.ArrowLeftRight, size: 'large', isEnabled: () => !!merge.source, action: () => merge.match() },
+    { label: $L('Champs'), controls: [
+      { type: 'menu', label: $L('Insérer un champ'), icon: I.TextCursorInput, size: 'large', get items() { return merge.fieldMenu(); } },
+      { type: 'button', label: $L('Faire correspondre'), icon: I.ArrowLeftRight, size: 'large', isEnabled: () => !!merge.source, action: () => merge.match() },
     ] },
-    { label: 'Aperçu', controls: [
-      { type: 'button', label: 'Aperçu des résultats', icon: I.Eye, size: 'large', isEnabled: () => !!merge.source, isActive: () => merge.previewing, action: () => merge.togglePreview() },
-      { type: 'button', label: 'Destinataire précédent', icon: I.ChevronLeft, isEnabled: () => !!merge.source, action: () => merge.step(-1) },
-      { type: 'button', label: 'Destinataire suivant', icon: I.ChevronRight, isEnabled: () => !!merge.source, action: () => merge.step(1) },
+    { label: $L('Aperçu'), controls: [
+      { type: 'button', label: $L('Aperçu des résultats'), icon: I.Eye, size: 'large', isEnabled: () => !!merge.source, isActive: () => merge.previewing, action: () => merge.togglePreview() },
+      { type: 'button', label: $L('Destinataire précédent'), icon: I.ChevronLeft, isEnabled: () => !!merge.source, action: () => merge.step(-1) },
+      { type: 'button', label: $L('Destinataire suivant'), icon: I.ChevronRight, isEnabled: () => !!merge.source, action: () => merge.step(1) },
     ] },
-    { label: 'Terminer', controls: [
-      { type: 'button', label: 'Terminer et fusionner', icon: I.Mails, size: 'large', isEnabled: () => !!merge.source, action: () => merge.finish() },
+    { label: $L('Terminer'), controls: [
+      { type: 'button', label: $L('Terminer et fusionner'), icon: I.Mails, size: 'large', isEnabled: () => !!merge.source, action: () => merge.finish() },
     ] },
   ] },
-  { id: 'review', label: 'Révision', groups: [
-    { label: 'Commentaires', controls: [
-      { type: 'button', label: 'Nouveau commentaire', icon: I.MessageSquarePlus, size: 'large', shortcut: 'Ctrl+Alt+M', action: () => void review.newComment() },
-      { type: 'menu', label: 'Supprimer', icon: I.MessageSquareX, items: [
-        { label: 'Supprimer ce commentaire', action: () => review.deleteComment() }, { label: 'Supprimer tous les commentaires', action: () => review.deleteAllComments() }] },
-      { type: 'button', label: 'Commentaire précédent', icon: I.ChevronLeft, action: () => review.stepComment(-1) },
-      { type: 'button', label: 'Commentaire suivant', icon: I.ChevronRight, action: () => review.stepComment(1) },
-      { type: 'button', label: 'Afficher les commentaires', icon: I.MessagesSquare, size: 'large', isActive: () => review.isOpen, action: () => review.toggle('comments') },
+  { id: 'review', label: $L('Révision'), groups: [
+    { label: $L('Commentaires'), controls: [
+      { type: 'button', label: $L('Nouveau commentaire'), icon: I.MessageSquarePlus, size: 'large', shortcut: 'Ctrl+Alt+M', action: () => void review.newComment() },
+      { type: 'menu', label: $L('Supprimer'), icon: I.MessageSquareX, items: [
+        { label: $L('Supprimer ce commentaire'), action: () => review.deleteComment() }, { label: $L('Supprimer tous les commentaires'), action: () => review.deleteAllComments() }] },
+      { type: 'button', label: $L('Commentaire précédent'), icon: I.ChevronLeft, action: () => review.stepComment(-1) },
+      { type: 'button', label: $L('Commentaire suivant'), icon: I.ChevronRight, action: () => review.stepComment(1) },
+      { type: 'button', label: $L('Afficher les commentaires'), icon: I.MessagesSquare, size: 'large', isActive: () => review.isOpen, action: () => review.toggle('comments') },
     ] },
-    { label: 'Suivi', controls: [
-      { type: 'button', label: 'Suivi des modifications', icon: I.FilePen, size: 'large', shortcut: 'Ctrl+Maj+E', isActive: () => state.track, action: () => void toggleTrack() },
-      { type: 'select', label: 'Affichage des marques', width: 170, options: [{ value: 'all', label: 'Toutes les marques' }, { value: 'final', label: 'Sans marque (final)' }, { value: 'original', label: 'Original' }],
+    { label: $L('Suivi'), controls: [
+      { type: 'button', label: $L('Suivi des modifications'), icon: I.FilePen, size: 'large', shortcut: $L('Ctrl+Maj+E'), isActive: () => state.track, action: () => void toggleTrack() },
+      { type: 'select', label: $L('Affichage des marques'), width: 170, options: [{ value: 'all', label: $L('Toutes les marques') }, { value: 'final', label: $L('Sans marque (final)') }, { value: 'original', label: 'Original' }],
         getValue: () => markup, onChange: (v) => setMarkup(v as Markup) },
-      { type: 'button', label: 'Liste des modifications', icon: I.ListTree, showLabel: true, action: () => review.toggle('changes') },
+      { type: 'button', label: $L('Liste des modifications'), icon: I.ListTree, showLabel: true, action: () => review.toggle('changes') },
     ] },
-    { label: 'Modifications', controls: [
-      { type: 'button', label: 'Accepter', icon: I.Check, size: 'large', action: () => review.resolve(true) },
-      { type: 'button', label: 'Refuser', icon: I.X, size: 'large', action: () => review.resolve(false) },
-      { type: 'button', label: 'Modification précédente', icon: I.ChevronLeft, action: () => review.stepChange(-1) },
-      { type: 'button', label: 'Modification suivante', icon: I.ChevronRight, action: () => review.stepChange(1) },
-      { type: 'menu', label: 'Tout accepter ou refuser', icon: I.ListChecks, items: [
-        { label: 'Accepter toutes les modifications', action: () => review.resolveAll(true) }, { label: 'Refuser toutes les modifications', action: () => review.resolveAll(false) }] },
+    { label: $L('Modifications'), controls: [
+      { type: 'button', label: $L('Accepter'), icon: I.Check, size: 'large', action: () => review.resolve(true) },
+      { type: 'button', label: $L('Refuser'), icon: I.X, size: 'large', action: () => review.resolve(false) },
+      { type: 'button', label: $L('Modification précédente'), icon: I.ChevronLeft, action: () => review.stepChange(-1) },
+      { type: 'button', label: $L('Modification suivante'), icon: I.ChevronRight, action: () => review.stepChange(1) },
+      { type: 'menu', label: $L('Tout accepter ou refuser'), icon: I.ListChecks, items: [
+        { label: $L('Accepter toutes les modifications'), action: () => review.resolveAll(true) }, { label: $L('Refuser toutes les modifications'), action: () => review.resolveAll(false) }] },
     ] },
-    { label: 'Vérification', controls: [
-      { type: 'button', label: 'Faute suivante', icon: I.SpellCheck2, size: 'large', shortcut: 'F7', action: spelling },
-      { type: 'button', label: 'Vérification automatique', icon: I.SpellCheck, size: 'large', isActive: () => spell.enabled,
-        action: () => { spell.setEnabled(!spell.enabled); toast(spell.enabled ? 'Vérification orthographique activée.' : 'Vérification orthographique désactivée.'); ribbon.update(); } },
-      { type: 'menu', label: 'Langue', icon: I.Languages, size: 'large', items: [
-        { label: 'Français', action: () => setLang('fr'), isActive: () => state.lang === 'fr' },
-        { label: 'Anglais', action: () => setLang('en'), isActive: () => state.lang === 'en' }] },
-      { type: 'button', label: 'Statistiques', icon: I.ChartNoAxesColumn, size: 'large', action: () => statsDialog(editor) },
-      { type: 'button', label: 'Vérifier l’accessibilité', icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkDocument(editor)) },
+    { label: $L('Vérification'), controls: [
+      { type: 'button', label: $L('Faute suivante'), icon: I.SpellCheck2, size: 'large', shortcut: 'F7', action: spelling },
+      { type: 'button', label: $L('Vérification automatique'), icon: I.SpellCheck, size: 'large', isActive: () => spell.enabled,
+        action: () => { spell.setEnabled(!spell.enabled); toast(spell.enabled ? $L('Vérification orthographique activée.') : $L('Vérification orthographique désactivée.')); ribbon.update(); } },
+      { type: 'menu', label: $L('Langue'), icon: I.Languages, size: 'large', items: [
+        { label: $L('Français'), action: () => setLang('fr'), isActive: () => state.lang === 'fr' },
+        { label: $L('Anglais'), action: () => setLang('en'), isActive: () => state.lang === 'en' }] },
+      { type: 'button', label: $L('Statistiques'), icon: I.ChartNoAxesColumn, size: 'large', action: () => statsDialog(editor) },
+      { type: 'button', label: $L('Vérifier l’accessibilité'), icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkDocument(editor)) },
     ] },
   ] },
-  { id: 'view', label: 'Affichage', groups: [
-    { label: 'Affichages', controls: [
+  { id: 'view', label: $L('Affichage'), groups: [
+    { label: $L('Affichages'), controls: [
       { type: 'button', label: 'Page', icon: I.FileText, size: 'large', isActive: () => state.mode === 'page', action: () => setMode('page') },
-      { type: 'button', label: 'Côte à côte', icon: I.BookOpen, size: 'large', isActive: () => state.mode === 'side', action: () => setMode('side') },
+      { type: 'button', label: $L('Côte à côte'), icon: I.BookOpen, size: 'large', isActive: () => state.mode === 'side', action: () => setMode('side') },
       { type: 'button', label: 'Mobile', icon: I.Smartphone, size: 'large', isActive: () => state.mode === 'mobile', action: () => setMode('mobile') },
     ] },
-    { label: 'Afficher', controls: [
-      { type: 'button', label: 'Règle', icon: I.Ruler, size: 'large', isActive: () => !!rulers?.visible, action: () => { rulers?.toggle(); ribbon.update(); } },
-      { type: 'button', label: 'Volet de navigation', icon: I.PanelLeft, size: 'large', shortcut: 'Ctrl+F', isActive: () => nav.isOpen, action: () => nav.toggle() },
-      { type: 'button', label: 'Réduire le ruban', icon: I.ChevronsUp, size: 'large', shortcut: 'Ctrl+F1', action: toggleRibbon },
+    { label: $L('Afficher'), controls: [
+      { type: 'button', label: $L('Règle'), icon: I.Ruler, size: 'large', isActive: () => !!rulers?.visible, action: () => { rulers?.toggle(); ribbon.update(); } },
+      { type: 'button', label: $L('Volet de navigation'), icon: I.PanelLeft, size: 'large', shortcut: 'Ctrl+F', isActive: () => nav.isOpen, action: () => nav.toggle() },
+      { type: 'button', label: $L('Réduire le ruban'), icon: I.ChevronsUp, size: 'large', shortcut: 'Ctrl+F1', action: toggleRibbon },
     ] },
     { label: 'Zoom', controls: [
-      { type: 'button', label: 'Zoom arrière', icon: I.ZoomOut, size: 'large', action: () => setZoom(state.zoom - 0.1) },
+      { type: 'button', label: $L('Zoom arrière'), icon: I.ZoomOut, size: 'large', action: () => setZoom(state.zoom - 0.1) },
       { type: 'button', label: '100 %', icon: I.Search, size: 'large', action: () => setZoom(1) },
-      { type: 'button', label: 'Zoom avant', icon: I.ZoomIn, size: 'large', action: () => setZoom(state.zoom + 0.1) },
-      { type: 'button', label: 'Largeur de la page', icon: I.MoveHorizontal, size: 'large', action: () => fit() },
+      { type: 'button', label: $L('Zoom avant'), icon: I.ZoomIn, size: 'large', action: () => setZoom(state.zoom + 0.1) },
+      { type: 'button', label: $L('Largeur de la page'), icon: I.MoveHorizontal, size: 'large', action: () => fit() },
     ] },
-    { label: 'Apparence', controls: [
-      { type: 'menu', label: 'Thème', icon: I.SunMoon, size: 'large', items: ([['auto', 'Automatique (système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const)
+    { label: $L('Apparence'), controls: [
+      { type: 'menu', label: $L('Thème'), icon: I.SunMoon, size: 'large', items: ([['auto', $L('Automatique (système)')], ['light', $L('Clair')], ['dark', $L('Sombre')]] as const)
         .map(([v, l]) => ({ label: l, action: () => applyUiTheme(v), isActive: () => getTheme() === v })) },
     ] },
   ] },
@@ -546,9 +546,9 @@ shell.ribbonSlot.append(ribbon.el);
 
 // ---------- Affichages, zoom, barre d'état ----------
 const pageInfo = h('span', {});
-const words = h('button', { title: 'Statistiques', onclick: () => statsDialog(editor) });
-const langBtn = h('button', { title: 'Langue de vérification', onclick: () => setLang(state.lang === 'fr' ? 'en' : 'fr') });
-const zoomLabel = h('button', { title: 'Revenir à 100 %', onclick: () => setZoom(1) });
+const words = h('button', { title: $L('Statistiques'), onclick: () => statsDialog(editor) });
+const langBtn = h('button', { title: $L('Langue de vérification'), onclick: () => setLang(state.lang === 'fr' ? 'en' : 'fr') });
+const zoomLabel = h('button', { title: $L('Revenir à 100 %'), onclick: () => setZoom(1) });
 const zoomRange = h('input', { type: 'range', min: '30', max: '300', step: '10', 'aria-label': 'Zoom',
   oninput: () => setZoom(Number(zoomRange.value) / 100) });
 const viewBtn = (mode: ViewMode, ic: IconNode, label: string) => {
@@ -556,12 +556,12 @@ const viewBtn = (mode: ViewMode, ic: IconNode, label: string) => {
   b.dataset.mode = mode;
   return b;
 };
-const viewBtns = [viewBtn('mobile', I.Smartphone, 'Affichage mobile'), viewBtn('page', I.FileText, 'Page'), viewBtn('side', I.BookOpen, 'Côte à côte')];
-const trackBtn = h('button', { class: 'st-track', title: 'Suivi des modifications (Ctrl+Maj+E)', onclick: () => void toggleTrack() });
+const viewBtns = [viewBtn('mobile', I.Smartphone, $L('Affichage mobile')), viewBtn('page', I.FileText, 'Page'), viewBtn('side', I.BookOpen, $L('Côte à côte'))];
+const trackBtn = h('button', { class: 'st-track', title: $L('Suivi des modifications (Ctrl+Maj+E)'), onclick: () => void toggleTrack() });
 shell.statusLeft.append(pageInfo, words, langBtn, trackBtn);
 shell.statusRight.append(...viewBtns,
-  h('button', { 'aria-label': 'Zoom arrière', onclick: () => setZoom(state.zoom - 0.1) }, '−'), zoomRange,
-  h('button', { 'aria-label': 'Zoom avant', onclick: () => setZoom(state.zoom + 0.1) }, '+'), zoomLabel);
+  h('button', { 'aria-label': $L('Zoom arrière'), onclick: () => setZoom(state.zoom - 0.1) }, '−'), zoomRange,
+  h('button', { 'aria-label': $L('Zoom avant'), onclick: () => setZoom(state.zoom + 0.1) }, '+'), zoomLabel);
 
 function setLang(l: Lang): void {
   state.lang = l;
@@ -596,7 +596,7 @@ function fitIfNeeded(): void {
   if (Math.abs(best - state.zoom) > 0.01 && (state.zoom > best || state.zoom < 1)) setZoom(best);
 }
 function setMode(mode: ViewMode): void {
-  if (mode === 'side' && state.page.columns > 1) toast('En côte à côte, les colonnes sont affichées sur une seule colonne.');
+  if (mode === 'side' && state.page.columns > 1) toast($L('En côte à côte, les colonnes sont affichées sur une seule colonne.'));
   state.mode = mode;
   scroller.classList.toggle('side', mode === 'side');
   paginator.run();
@@ -618,11 +618,11 @@ function currentPage(): number {
   } catch { return 1; }
 }
 function updateStatus(): void {
-  pageInfo.textContent = state.mode === 'mobile' ? 'Affichage mobile' : `Page ${currentPage()} sur ${state.pages}`;
+  pageInfo.textContent = state.mode === 'mobile' ? $L('Affichage mobile') : $L('Page {0} sur {1}', currentPage(), state.pages);
   const n = editor.storage.characterCount.words();
-  words.textContent = `${n.toLocaleString('fr-FR')} mot${n > 1 ? 's' : ''}`;
-  langBtn.textContent = state.lang === 'fr' ? 'Français (France)' : 'Anglais';
-  trackBtn.textContent = 'Suivi activé';
+  words.textContent = $L('{0} mot{1}', n.toLocaleString(locale), n > 1 ? 's' : '');
+  langBtn.textContent = state.lang === 'fr' ? $L('Français (France)') : $L('Anglais');
+  trackBtn.textContent = $L('Suivi activé');
   trackBtn.hidden = !state.track;
   for (const b of viewBtns) b.classList.toggle('active', b.dataset.mode === state.mode);
 }
@@ -635,10 +635,10 @@ function markDirty(): void {
 }
 async function confirmDiscard(): Promise<boolean> {
   if (!state.dirty) return true;
-  return new Promise((resolve) => openDialog('Texte', h('p', {}, `Voulez-vous enregistrer les modifications apportées à « ${state.name} » ?`), [
-    { label: 'Annuler', action: () => resolve(false) },
-    { label: 'Ne pas enregistrer', action: () => resolve(true) },
-    { label: 'Enregistrer', primary: true, action: () => { save().then((ok) => resolve(ok)); } },
+  return new Promise((resolve) => openDialog('Texte', h('p', {}, $L('Voulez-vous enregistrer les modifications apportées à « {0} » ?', state.name)), [
+    { label: $L('Annuler'), action: () => resolve(false) },
+    { label: $L('Ne pas enregistrer'), action: () => resolve(true) },
+    { label: $L('Enregistrer'), primary: true, action: () => { save().then((ok) => resolve(ok)); } },
   ]));
 }
 function load(name: string, content: string | JSONContent, page: PageSettings = defaultPage(), handle?: unknown, format: SaveFormat = 'docx', libId?: string, track = false): void {
@@ -773,10 +773,10 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
       targetTab();
       load(baseName(name), r.html, defaultPage(), undefined, 'docx');
     }
-    if (warnings.length) toast(`Document ouvert. ${warnings.join(' · ')}.`, 6000);
+    if (warnings.length) toast($L('Document ouvert. {0}.', warnings.join(' · ')), 6000);
   } catch (e) {
     console.error(e);
-    openDialog('Impossible d’ouvrir le fichier', h('p', {}, `« ${name} » n’a pas pu être lu. Il est peut-être endommagé ou protégé par un mot de passe.`));
+    openDialog($L('Impossible d’ouvrir le fichier'), h('p', {}, $L('« {0} » n’a pas pu être lu. Il est peut-être endommagé ou protégé par un mot de passe.', name)));
   }
 }
 const docCss = () => `body{font-family:${FONT_STACKS[DOC_THEMES[state.page.theme].body]};max-width:800px;margin:2em auto;line-height:1.4}` +
@@ -800,7 +800,7 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
     else blob = new Blob([htmlDocument(state.name, generateHTML(await flattenDocImages(json, textWidthPx()), editor.extensionManager.extensions), docCss())], { type: 'text/html;charset=utf-8' });
   } catch (e) {
     console.error(e);
-    toast('L’enregistrement a échoué.');
+    toast($L('L’enregistrement a échoué.'));
     return false;
   }
   const native = format === 'docx' || format === 'odt' || format === 'rtf';
@@ -815,12 +815,12 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
       scheduleDraft();
       docTabs.render();
     } catch (e) { console.error(e); }
-    if (update) { toast(`Enregistré sur cet appareil : ${state.name}.${format}`); return true; }
+    if (update) { toast($L('Enregistré sur cet appareil : {0}.{1}', state.name, format)); return true; }
   }
   const handle = native && !saveAs && format === state.format ? state.handle : undefined;
   const res = await saveFile(`${state.name}.${format}`, blob, TYPES[format], handle);
   if (!res) {
-    if (native && state.libId && !state.dirty) toast('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.', 5000);
+    if (native && state.libId && !state.dirty) toast($L('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.'), 5000);
     return !!(native && state.libId && !state.dirty);
   }
   if (native) {
@@ -832,13 +832,13 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
     scheduleDraft();
     docTabs.render();
   }
-  toast(flat ? `Enregistré : ${res.name}. Ce format ne garde ni les commentaires ni le suivi : le fichier contient le texte final.` : `Enregistré : ${res.name}`, flat ? 7000 : 3000);
+  toast(flat ? $L('Enregistré : {0}. Ce format ne garde ni les commentaires ni le suivi : le fichier contient le texte final.', res.name) : $L('Enregistré : {0}', res.name), flat ? 7000 : 3000);
   return true;
 }
 /** Pont vers l'application Android (MainActivity.kt) ; absent ailleurs. */
 const android = (window as unknown as { TexteAndroid?: { takeFile(): string; print(title: string): void; quit?(): void } }).TexteAndroid;
 function print(): void {
-  toast('Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.', 5000);
+  toast($L('Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.'), 5000);
   if (!android) { setTimeout(() => window.print(), 300); return; }
   // La vue web d'Android n'a pas window.print() : on passe par son service d'impression,
   // en affichant les pages à taille réelle le temps de l'impression (comme pour l'export d'images).
@@ -856,7 +856,7 @@ function print(): void {
   setTimeout(() => android.print(state.name), 300);
 }
 async function exportImages(format: 'png' | 'jpeg'): Promise<void> {
-  toast('Création des images…');
+  toast($L('Création des images…'));
   const prevMode = state.mode, prevZoom = state.zoom;
   state.mode = 'page';
   state.zoom = 1;
@@ -865,7 +865,7 @@ async function exportImages(format: 'png' | 'jpeg'): Promise<void> {
     const g = paginator.geometry;
     const { blob, ext, multiple } = await pagesToImages(pageEl, g.pageW, g.pageH, g.gap, state.pages, format);
     await saveFile(`${state.name}${multiple ? ' - pages' : ''}.${ext}`, blob,
-      { description: multiple ? 'Archive ZIP' : 'Image', mime: multiple ? 'application/zip' : `image/${format}`, extensions: [`.${ext}`] });
+      { description: multiple ? $L('Archive ZIP') : 'Image', mime: multiple ? 'application/zip' : `image/${format}`, extensions: [`.${ext}`] });
   } finally {
     state.mode = prevMode;
     state.zoom = prevZoom;
@@ -899,25 +899,25 @@ function openPanel(close: () => void): HTMLElement {
   const list = h('div', { class: 'bs-list lib-list' });
   const wrap = h('div', { class: 'bs-open' },
     h('div', { class: 'bs-list' }, h('button', { onclick: () => { close(); open(); } }, icon(I.FolderOpen, 22),
-      h('div', {}, 'Parcourir…', h('small', {}, isIOS() ? 'App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés' : 'Word, OpenDocument, RTF, texte ou page web')))),
+      h('div', {}, $L('Parcourir…'), h('small', {}, isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : $L('Word, OpenDocument, RTF, texte ou page web'))))),
     list);
   const fill = async () => {
     const entries = await listLibrary();
-    list.replaceChildren(h('h3', { class: 'bs-h' }, 'Sur cet appareil'),
+    list.replaceChildren(h('h3', { class: 'bs-h' }, $L('Sur cet appareil')),
       ...(entries.length ? entries.map((e) => h('div', { class: 'lib-row' },
         h('button', { class: 'lib-open', onclick: async () => {
           const data = await readLibrary(e.id);
           close();
-          if (data) await openData(e.name, data, undefined, e.id); else toast('Ce document n’est plus disponible.');
+          if (data) await openData(e.name, data, undefined, e.id); else toast($L('Ce document n’est plus disponible.'));
         } }, icon(I.FileText, 22), h('div', {}, e.name, h('small', {}, `${formatDate(e.date)} · ${formatSize(e.size)}`))),
-        h('button', { class: 'lib-del', title: `Retirer « ${e.name} » de cet appareil`, 'aria-label': `Retirer ${e.name}`,
-          onclick: () => openDialog('Retirer de cet appareil', h('p', {}, `« ${e.name} » sera retiré de la liste et effacé de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.`), [
-            { label: 'Annuler' },
-            { label: 'Retirer', primary: true, action: () => { removeLibrary(e.id).then(fill); } },
+        h('button', { class: 'lib-del', title: $L('Retirer « {0} » de cet appareil', e.name), 'aria-label': $L('Retirer {0}', e.name),
+          onclick: () => openDialog($L('Retirer de cet appareil'), h('p', {}, $L('« {0} » sera retiré de la liste et effacé de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.', e.name)), [
+            { label: $L('Annuler') },
+            { label: $L('Retirer'), primary: true, action: () => { removeLibrary(e.id).then(fill); } },
           ]) }, icon(I.Trash2, 18))))
         : [h('p', { class: 'bs-empty' }, canSaveInPlace()
-          ? 'Sur cet ordinateur, vos documents sont enregistrés directement dans vos dossiers.'
-          : 'Les documents que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.')]));
+          ? $L('Sur cet ordinateur, vos documents sont enregistrés directement dans vos dossiers.')
+          : $L('Les documents que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.'))]));
   };
   void fill();
   return wrap;
@@ -926,35 +926,36 @@ function backstage(): void {
   const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>
     h('button', { onclick: () => { close(); fn(); } }, icon(ic, 22), h('div', {}, label, h('small', {}, desc)));
   const items: BackstageItem[] = [
-    { label: 'Nouveau', icon: I.FilePlus, panel: () => h('div', { class: 'bs-tiles' }, ...TEMPLATES.map((t) =>
+    { label: $L('Nouveau'), icon: I.FilePlus, panel: () => h('div', { class: 'bs-tiles' }, ...TEMPLATES.map((t) =>
       h('button', { class: 'bs-tile', onclick: () => { close(); newDoc(t.html); } },
         Object.assign(h('div', { class: 'bs-tile-preview' }), { innerHTML: t.html }), t.name))) },
-    { label: 'Ouvrir', icon: I.FolderOpen, panel: openPanel },
-    { label: 'Enregistrer', icon: I.Save, action: () => save() },
-    { label: 'Enregistrer sous', icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('Document Word (.docx)', 'Recommandé : Word, LibreOffice, Google Docs, Pages…', I.FileDown, () => save(true, 'docx')),
-      formatBtn('Texte OpenDocument (.odt)', 'Format libre : LibreOffice, Collabora, OnlyOffice…', I.FileDown, () => save(true, 'odt')),
-      formatBtn('Texte enrichi (.rtf)', 'Compris par presque tous les logiciels de texte', I.FileDown, () => save(true, 'rtf')),
-      formatBtn('Page web (.html)', 'S’ouvre dans n’importe quel navigateur', I.Globe, () => save(true, 'html')),
-      formatBtn('Texte brut (.txt)', 'Le texte seul, sans mise en forme', I.FileText, () => save(true, 'txt'))) },
-    { label: 'Exporter', icon: I.FileOutput, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('PDF', 'Choisissez « Enregistrer au format PDF » comme imprimante', I.FileType, print),
-      formatBtn('Images PNG', 'Une image par page (archive .zip s’il y a plusieurs pages)', I.Image, () => exportImages('png')),
-      formatBtn('Images JPEG', 'Plus légères, idéales pour partager sur les réseaux', I.Image, () => exportImages('jpeg'))) },
-    { label: 'Imprimer', icon: I.Printer, action: print },
-    { label: 'Fermer', icon: I.X, action: () => void closeDoc() },
-    { label: 'Quitter Texte', icon: I.Power, action: quit },
+    { label: $L('Ouvrir'), icon: I.FolderOpen, panel: openPanel },
+    { label: $L('Enregistrer'), icon: I.Save, action: () => save() },
+    { label: $L('Enregistrer sous'), icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
+      formatBtn($L('Document Word (.docx)'), $L('Recommandé : Word, LibreOffice, Google Docs, Pages…'), I.FileDown, () => save(true, 'docx')),
+      formatBtn($L('Texte OpenDocument (.odt)'), $L('Format libre : LibreOffice, Collabora, OnlyOffice…'), I.FileDown, () => save(true, 'odt')),
+      formatBtn($L('Texte enrichi (.rtf)'), $L('Compris par presque tous les logiciels de texte'), I.FileDown, () => save(true, 'rtf')),
+      formatBtn($L('Page web (.html)'), $L('S’ouvre dans n’importe quel navigateur'), I.Globe, () => save(true, 'html')),
+      formatBtn($L('Texte brut (.txt)'), $L('Le texte seul, sans mise en forme'), I.FileText, () => save(true, 'txt'))) },
+    { label: $L('Exporter'), icon: I.FileOutput, panel: () => h('div', { class: 'bs-list' },
+      formatBtn('PDF', $L('Choisissez « Enregistrer au format PDF » comme imprimante'), I.FileType, print),
+      formatBtn($L('Images PNG'), $L('Une image par page (archive .zip s’il y a plusieurs pages)'), I.Image, () => exportImages('png')),
+      formatBtn($L('Images JPEG'), $L('Plus légères, idéales pour partager sur les réseaux'), I.Image, () => exportImages('jpeg'))) },
+    { label: $L('Imprimer'), icon: I.Printer, action: print },
+    { label: $L('Fermer'), icon: I.X, action: () => void closeDoc() },
+    { label: $L('Quitter Texte'), icon: I.Power, action: quit },
     { label: 'Options', icon: I.Settings, panel: () => h('div', { class: 'bs-list' },
-      ...([['auto', 'Automatique (comme le système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const).map(([v, l]) =>
-        h('button', { class: getTheme() === v ? 'active' : '', onclick: () => { applyUiTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, `Thème : ${l}`))),
-      formatBtn('Votre nom', authorName() ? `${authorName()} (commentaires et modifications suivies)` : 'Pour les commentaires et les modifications suivies', I.UserPen, () => void askAuthor(true))) },
-    { label: 'Aide', icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('Raccourcis clavier', 'Les mêmes que Word (F1) ; ⌘ à la place de Ctrl sur iPad', I.Keyboard, shortcutsDialog),
-      formatBtn('Rechercher une commande', 'Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)', I.Search, () => cmdSearch.focus())) },
-    { label: 'À propos', icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, 'Texte 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.'),
-      h('p', {}, 'Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.'),
-      h('p', {}, 'Composants libres : Tiptap/ProseMirror, docx, JSZip, Hunspell, dictionnaires Grammalecte, polices Carlito, Caladea, Arimo, Tinos et Cousine.')) },
+      ...([['auto', $L('Automatique (comme le système)')], ['light', $L('Clair')], ['dark', $L('Sombre')]] as const).map(([v, l]) =>
+        h('button', { class: getTheme() === v ? 'active' : '', 'aria-pressed': String(getTheme() === v), onclick: () => { applyUiTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, $L('Thème : {0}', l)))),
+      ...langButtons(keepWork),
+      formatBtn($L('Votre nom'), authorName() ? $L('{0} (commentaires et modifications suivies)', authorName()) : $L('Pour les commentaires et les modifications suivies'), I.UserPen, () => void askAuthor(true))) },
+    { label: $L('Aide'), icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
+      formatBtn($L('Raccourcis clavier'), $L('Les mêmes que Word (F1) ; ⌘ à la place de Ctrl sur iPad'), I.Keyboard, shortcutsDialog),
+      formatBtn($L('Rechercher une commande'), $L('Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)'), I.Search, () => cmdSearch.focus())) },
+    { label: $L('À propos'), icon: I.Info, panel: () => h('div', { class: 'bs-note' },
+      h('p', {}, $L('Texte 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.')),
+      h('p', {}, $L('Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.')),
+      h('p', {}, $L('Composants libres : Tiptap/ProseMirror, docx, JSZip, Hunspell, dictionnaires Grammalecte, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },
   ];
   const close = openBackstage('Texte', items);
 }
@@ -974,14 +975,16 @@ window.addEventListener('beforeunload', (e) => { if (!leaving && (state.dirty ||
 // Safari (iPad, iPhone) : si la feuille de partage a été refusée faute de geste récent, un bouton la relance.
 setGestureFallback((name, run) => new Promise((resolve) => {
   let done = false;
-  openDialog('Document prêt', h('p', {}, `« ${name} » est prêt. Touchez le bouton, puis choisissez « Enregistrer dans Fichiers ».`), [
-    { label: 'Annuler' },
-    { label: 'Enregistrer dans Fichiers', primary: true, action: () => { done = true; run().then(() => resolve(true), () => resolve(false)); } },
+  openDialog($L('Document prêt'), h('p', {}, $L('« {0} » est prêt. Touchez le bouton, puis choisissez « Enregistrer dans Fichiers ».', name)), [
+    { label: $L('Annuler') },
+    { label: $L('Enregistrer dans Fichiers'), primary: true, action: () => { done = true; run().then(() => resolve(true), () => resolve(false)); } },
   ], () => { if (!done) resolve(false); });
 }));
 persistStorage();
 offerInstall('Texte');
-offerUpdates('Texte', async () => { await writeDraft(); leaving = true; });
+/** Avant un rechargement : le travail en cours est gardé et retrouvé ensuite. */
+async function keepWork(): Promise<void> { await writeDraft(); leaving = true; }
+offerUpdates('Texte', keepWork);
 /** Fichier › Quitter Texte. */
 function quit(): void {
   void quitApp({
@@ -1023,7 +1026,7 @@ installShortcuts({
 const cmdSearch = createCommandSearch({
   commands: () => ribbon.commands(),
   onFindText: (q) => nav.open(q),
-  synonyms: {
+  synonyms: lang === 'fr' ? {
     casse: ['majuscule', 'minuscule', 'capitale'], aligner: ['alignement'], centrer: ['alignement', 'milieu'], justifier: ['alignement'],
     gras: ['bold', 'epais'], 'numero de page': ['pagination'], 'note de bas de page': ['renvoi', 'reference'],
     'saut de page': ['nouvelle page'], rechercher: ['trouver', 'chercher'], remplacer: ['changer', 'chercher'],
@@ -1031,6 +1034,13 @@ const cmdSearch = createCommandSearch({
     images: ['photo', 'illustration'], signature: ['signer'], 'en-tete': ['haut de page', 'entete'], 'pied de page': ['bas de page'],
     interligne: ['espacement'], surlignage: ['fluo', 'surligneur'], dessiner: ['crayon', 'stylo', 'main levee'],
     'volet de navigation': ['plan', 'titres', 'recherche'], marges: ['bord'], orientation: ['paysage', 'portrait'],
+  } : {
+    case: ['uppercase', 'lowercase', 'capitals'], align: ['alignment'], center: ['alignment', 'middle'], centre: ['alignment', 'middle'], justify: ['alignment'],
+    bold: ['heavy', 'strong'], 'page number': ['numbering'], footnote: ['reference', 'note'], 'page break': ['new page'],
+    find: ['search', 'look'], replace: ['change', 'search'], mistake: ['spelling', 'proofing', 'typo', 'error'], checking: ['spelling', 'proofing', 'typo', 'mistakes'], table: ['grid', 'cell'],
+    picture: ['photo', 'image', 'illustration'], signature: ['sign'], header: ['top of page'], footer: ['bottom of page'],
+    'line spacing': ['leading'], highlight: ['marker', 'fluorescent'], draw: ['pencil', 'pen', 'freehand', 'ink'],
+    navigation: ['outline', 'headings', 'search'], margins: ['edge', 'border'], orientation: ['landscape', 'portrait'],
   },
 });
 shell.searchSlot.append(cmdSearch.el);
@@ -1055,7 +1065,7 @@ async function receiveAndroidFile(): Promise<void> {
   if (!raw) return;
   const f = JSON.parse(raw) as { name?: string; mime?: string; data?: string; error?: string };
   if (f.error || !f.data) {
-    openDialog('Impossible d’ouvrir le fichier', h('p', {}, 'Le document reçu n’a pas pu être lu. Enregistrez-le d’abord dans Fichiers, puis ouvrez-le depuis Fichier › Ouvrir.'));
+    openDialog($L('Impossible d’ouvrir le fichier'), h('p', {}, $L('Le document reçu n’a pas pu être lu. Enregistrez-le d’abord dans Fichiers, puis ouvrez-le depuis Fichier › Ouvrir.')));
     return;
   }
   let name = f.name || 'Document';
@@ -1084,14 +1094,14 @@ Object.assign(window as object, { __texteIncoming: () => void receiveAndroidFile
       state.dirty = true;
     });
     docTabs.render();
-    toast(drafts.length > 1 ? `${drafts.length} documents non enregistrés ont été récupérés.` : 'Votre dernier document non enregistré a été récupéré.', 4000);
+    toast(drafts.length > 1 ? $L('{0} documents non enregistrés ont été récupérés.', drafts.length) : $L('Votre dernier document non enregistré a été récupéré.'), 4000);
   } else load(state.name, '<p></p>');
   if (state.mode === 'page' && innerWidth < 900) fit(); else setZoom(1);
   await document.fonts.ready;
   paginator.run();
   // Application Android lancée par « Ouvrir avec Texte » ou « Partager ».
   await receiveAndroidFile();
-  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast(`« ${name} » n’a pas pu être lu.`));
+  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast($L('« {0} » n’a pas pu être lu.', name)));
 })();
 
 // Pour les tests automatisés et le débogage.

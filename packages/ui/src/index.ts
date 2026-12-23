@@ -3,7 +3,9 @@
 import './theme.css';
 import './shell.css';
 
+export * from './i18n';
 export * from './dom';
+export { langButtons } from './lang-choice';
 export * from './icons';
 export * from './ribbon';
 export * from './command-search';

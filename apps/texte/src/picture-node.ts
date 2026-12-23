@@ -1,6 +1,7 @@
 // Images du document : habillage (comme Word), rognage, rotation, couleur, bordure, coins, ombre.
 // L'image d'origine reste dans le document ; l'affichage applique les réglages (voir @suite/ui/picture).
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import Image from '@tiptap/extension-image';
 import type { Editor } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
@@ -10,12 +11,12 @@ import { displayPicture, pictureStyle, type PicFx } from '@suite/ui';
 /** Habillage : comme le menu « Habillage » de Word. */
 export type Wrap = 'inline' | 'left' | 'right' | 'top' | 'behind' | 'front';
 export const WRAPS: { value: Wrap; label: string }[] = [
-  { value: 'inline', label: 'Aligné sur le texte' },
-  { value: 'left', label: 'Encadré, image à gauche' },
-  { value: 'right', label: 'Encadré, image à droite' },
-  { value: 'top', label: 'Haut et bas' },
-  { value: 'behind', label: 'Derrière le texte' },
-  { value: 'front', label: 'Devant le texte' },
+  { value: 'inline', label: $L('Aligné sur le texte') },
+  { value: 'left', label: $L('Encadré, image à gauche') },
+  { value: 'right', label: $L('Encadré, image à droite') },
+  { value: 'top', label: $L('Haut et bas') },
+  { value: 'behind', label: $L('Derrière le texte') },
+  { value: 'front', label: $L('Devant le texte') },
 ];
 export type PicAlign = 'left' | 'center' | 'right';
 export interface PictureAttrs {

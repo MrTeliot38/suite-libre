@@ -1,6 +1,7 @@
 // Zone d'édition de la diapositive : sélection, déplacement (avec repères d'alignement), redimensionnement,
 // rotation, sélection au lasso, saisie du texte. Souris, stylet et doigt (appui long : menu).
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import type { Editor } from '@tiptap/core';
 import { h } from '@suite/ui';
 import type { Deck } from './doc';
@@ -49,7 +50,7 @@ export class SlideEditor {
     this.overlay = h('div', { class: 'stage-overlay' });
     this.guides = h('div', { class: 'stage-guides' });
     this.stage = h('div', { class: 'stage' }, this.host, this.guides, this.overlay);
-    this.el = h('div', { class: 'canvas-wrap', tabindex: '0', role: 'group', 'aria-roledescription': 'diapositive', 'aria-label': 'Diapositive : Tab passe d’un objet à l’autre, Entrée modifie le texte' }, this.stage);
+    this.el = h('div', { class: 'canvas-wrap', tabindex: '0', role: 'group', 'aria-roledescription': $L('diapositive'), 'aria-label': $L('Diapositive : Tab passe d’un objet à l’autre, Entrée modifie le texte') }, this.stage);
     this.el.addEventListener('pointerdown', (e) => this.down(e));
     this.el.addEventListener('pointermove', (e) => this.move(e));
     this.el.addEventListener('pointerup', (e) => this.up(e));
@@ -136,7 +137,7 @@ export class SlideEditor {
       if (d.sel.length === 1) {
         for (const [dx, dy, cur] of HANDLES)
           frame.append(h('div', { class: 'handle', 'data-dx': String(dx), 'data-dy': String(dy), style: `left:${(dx + 1) * 50}%;top:${(dy + 1) * 50}%;cursor:${cur}-resize` }));
-        if (e.type !== 'table') frame.append(h('div', { class: 'handle rot', title: 'Faire pivoter' }));
+        if (e.type !== 'table') frame.append(h('div', { class: 'handle rot', title: $L('Faire pivoter') }));
       }
       this.overlay.append(frame);
     }
@@ -160,7 +161,7 @@ export class SlideEditor {
     const txt = box.querySelector<HTMLElement>('.txt')!;
     txt.replaceChildren();
     this.tiptap = createTextEditor(txt, e.html || '<p></p>', (html) => {
-      this.deck.begin('Saisie');
+      this.deck.begin($L('Saisie'));
       this.deck.patchLive(id, { html });
       this.hooks.typed();
       fitTexts(this.slideEl!);
@@ -228,7 +229,7 @@ export class SlideEditor {
         else this.drag = { kind: 'resize', id, dx: Number(t.dataset.dx), dy: Number(t.dataset.dy), e0: { ...e }, x0: p.x, y0: p.y };
       }
       this.stopEdit();
-      d.begin(t.classList.contains('rot') ? 'Rotation' : 'Taille');
+      d.begin(t.classList.contains('rot') ? 'Rotation' : $L('Taille'));
       return;
     }
     const frame = t.closest('.sel-frame') as HTMLElement | null;
@@ -267,7 +268,7 @@ export class SlideEditor {
     const p = this.pt(ev);
     if (g.kind === 'move') {
       if (!g.moved && Math.hypot(ev.clientX - g.px, ev.clientY - g.py) < (ev.pointerType === 'mouse' ? 3 : 8)) return;
-      if (!g.moved) { g.moved = true; clearTimeout(this.longPress); d.begin('Déplacer'); }
+      if (!g.moved) { g.moved = true; clearTimeout(this.longPress); d.begin($L('Déplacer')); }
       let dx = p.x - g.x0, dy = p.y - g.y0;
       // Repères d'alignement : bords et centres de la diapositive et des autres objets.
       const snapped = ev.altKey ? null : this.snap(g.start, dx, dy);
@@ -430,7 +431,7 @@ export class SlideEditor {
   nudge(dx: number, dy: number): void {
     const d = this.deck;
     if (!d.sel.length) return;
-    d.change('Déplacer', () => { for (const e of d.selected) { e.x += dx; e.y += dy; } });
+    d.change($L('Déplacer'), () => { for (const e of d.selected) { e.x += dx; e.y += dy; } });
   }
 }
 

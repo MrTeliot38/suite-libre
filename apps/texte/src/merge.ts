@@ -1,5 +1,6 @@
 // Publipostage : champs de fusion et remplissage du document pour chaque destinataire.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { Node, mergeAttributes, type JSONContent } from '@tiptap/core';
 
 declare module '@tiptap/core' {
@@ -31,7 +32,7 @@ export const MergeField = Node.create({
       const show = () => {
         dom.className = preview ? 'merge-field merge-preview' : 'merge-field';
         dom.textContent = preview ? preview(node.attrs.name) : `«${node.attrs.name}»`;
-        dom.title = `Champ de publipostage : ${node.attrs.name}`;
+        dom.title = $L('Champ de publipostage : {0}', node.attrs.name);
       };
       show();
       views.add(show);

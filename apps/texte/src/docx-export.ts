@@ -1,5 +1,6 @@
 // Conversion du document Texte vers Microsoft Word (.docx).
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale } from '@suite/ui/i18n';
 import JSZip from 'jszip';
 import { PIC_MARK, preparePicture, type PicMeta } from './picture-io';
 import {
@@ -117,7 +118,7 @@ const anchorPara = (ctx: Ctx) => new Paragraph({ children: ctx.float.splice(0), 
 
 async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild[]> {
   const out: ParagraphChild[] = [];
-  const stamp = (a: Record<string, unknown>) => ({ id: ++ctx.rev, author: (a as unknown as Stamp).author || 'Auteur inconnu', date: (a as unknown as Stamp).date || new Date(0).toISOString() });
+  const stamp = (a: Record<string, unknown>) => ({ id: ++ctx.rev, author: (a as unknown as Stamp).author || $L('Auteur inconnu'), date: (a as unknown as Stamp).date || new Date(0).toISOString() });
   for (const n of nodes) {
     for (const i of ctx.comments.starts.get(n) ?? []) for (const id of ctx.commentIds[i]) out.push(new CommentRangeStart(id));
     out.push(...await one(n));
@@ -188,7 +189,7 @@ function indentOf(a: Record<string, unknown> | undefined): IParagraphOptions['in
 /** Saut de paragraphe ajouté ou supprimé (suivi des modifications). */
 function paraMark(p: ParaMark | null | undefined, ctx: Ctx): IParagraphOptions['run'] {
   if (!p) return undefined;
-  const a = { id: ++ctx.rev, author: p.author || 'Auteur inconnu', date: p.date || new Date(0).toISOString() };
+  const a = { id: ++ctx.rev, author: p.author || $L('Auteur inconnu'), date: p.date || new Date(0).toISOString() };
   return p.kind === 'ins' ? { insertion: a } : { deletion: a };
 }
 
@@ -278,7 +279,7 @@ async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParag
         out.push(new Paragraph({ border: { bottom: { style: 'single', size: 6, color: 'AAAAAA', space: 1 } }, children: [] }));
         break;
       case 'tableOfContents':
-        out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun('Table des matières')] }));
+        out.push(new Paragraph({ style: 'TOCHeading', children: [new TextRun($L('Table des matières'))] }));
         for (const e of ctx.toc) out.push(new Paragraph({ style: `TOC${e.level}`, children: [new TextRun(e.text)] }));
         break;
     }
@@ -291,7 +292,7 @@ function hfParagraph(hf: HeaderFooter, title: string, widthTw: number): Paragrap
   const parts = (text: string): TextRun[] => text.split(/(\{PAGE\}|\{PAGES\}|\{DATE\}|\{TITRE\})/).filter(Boolean).map((t) =>
     t === '{PAGE}' ? new TextRun({ children: [PageNumber.CURRENT], size: 18 })
       : t === '{PAGES}' ? new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 18 })
-        : new TextRun({ text: t === '{DATE}' ? new Date().toLocaleDateString('fr-FR') : t === '{TITRE}' ? title : t, size: 18 }));
+        : new TextRun({ text: t === '{DATE}' ? new Date().toLocaleDateString(locale) : t === '{TITRE}' ? title : t, size: 18 }));
   return new Paragraph({
     tabStops: [{ type: TabStopType.CENTER, position: Math.round(widthTw / 2) }, { type: TabStopType.RIGHT, position: Math.round(widthTw) }],
     children: [...parts(hf.left), new TextRun({ children: [new Tab()], size: 18 }), ...parts(hf.center), new TextRun({ children: [new Tab()], size: 18 }), ...parts(hf.right)],

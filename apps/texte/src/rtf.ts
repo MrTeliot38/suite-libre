@@ -1,5 +1,6 @@
 // Format RTF (Rich Text Format) : lecture et écriture. Compris par presque tous les logiciels de texte.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale } from '@suite/ui/i18n';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, type HeaderFooter, type PageSettings } from './page';
 import { parseTabs, type TabStop, type TocEntry } from './editor';
@@ -141,7 +142,7 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
         case 'pageBreak': o += '\\page\n'; break;
         case 'horizontalRule': o += '\\pard\\brdrb\\brdrs\\brdrw10\\brsp20 \\par\n'; break;
         case 'tableOfContents':
-          o += `\\pard\\plain\\sa120{\\f1\\fs28\\cf2 Table des mati\\u232?res}\\par\n`;
+          o += `\\pard\\plain\\sa120{\\f1\\fs28\\cf2 ${esc($L('Table des matières'))}}\\par\n`;
           for (const e of toc) o += `\\pard\\plain\\li${(e.level - 1) * 360}${e.level === 1 ? '\\b' : ''} ${esc(e.text)}\\par\n`;
           break;
       }
@@ -152,7 +153,7 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
   const hf = (kw: string, d: HeaderFooter) => {
     if (!d.left && !d.center && !d.right) return '';
     const f = (s: string) => s.split(/(\{PAGE\}|\{PAGES\}|\{DATE\}|\{TITRE\})/).map((t) => t === '{PAGE}' ? '\\chpgn ' : t === '{PAGES}' ? '{\\field{\\*\\fldinst NUMPAGES}{\\fldrslt 1}}'
-      : t === '{DATE}' ? esc(new Date().toLocaleDateString('fr-FR')) : t === '{TITRE}' ? esc(title) : esc(t)).join('');
+      : t === '{DATE}' ? esc(new Date().toLocaleDateString(locale)) : t === '{TITRE}' ? esc(title) : esc(t)).join('');
     const tw = Math.round(textW * 15);
     return `{\\${kw}\\pard\\plain\\tqc\\tx${Math.round(tw / 2)}\\tqr\\tx${tw}\\fs18 ${f(d.left)}\\tab ${f(d.center)}\\tab ${f(d.right)}\\par}`;
   };
@@ -300,7 +301,7 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
             const node: JSONContent = { type: 'image', attrs: { src: `data:${pictType};base64,${btoa(bytes)}`, width: pictW || undefined } };
             if (inline.length) endPara();
             (pa.intbl ? cellBlocks : out).push(node);
-          } else warnings.add('Images au format Windows (WMF/EMF) ignorées');
+          } else warnings.add($L('Images au format Windows (WMF/EMF) ignorées'));
           pictHex = ''; pictType = ''; pictW = pictH = 0;
         }
       }

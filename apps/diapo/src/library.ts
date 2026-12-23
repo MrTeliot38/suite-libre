@@ -3,6 +3,7 @@
 // chaque document enregistré est donc aussi gardé ici, pour le rouvrir et l'enregistrer d'un geste.
 // Rien ne quitte l'appareil.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale, dec } from '@suite/ui/i18n';
 import { store } from '@suite/platform';
 
 export interface LibraryEntry { id: string; name: string; format: string; date: number; size: number }
@@ -35,5 +36,5 @@ export async function removeLibrary(id: string): Promise<void> {
   await store.set(KEY, (await listLibrary()).filter((e) => e.id !== id));
 }
 
-export const formatDate = (t: number) => new Intl.DateTimeFormat('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }).format(t);
-export const formatSize = (n: number) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} Ko` : `${(n / 1024 / 1024).toFixed(1).replace('.', ',')} Mo`);
+export const formatDate = (t: number) => new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(t);
+export const formatSize = (n: number) => (n < 1024 * 1024 ? $L('{0} Ko', Math.max(1, Math.round(n / 1024))) : $L('{0} Mo', dec((n / 1024 / 1024).toFixed(1))));

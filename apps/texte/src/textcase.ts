@@ -1,15 +1,16 @@
 // « Modifier la casse » comme dans Word : majuscules, minuscules, 1re lettre des mots, phrase, inverser.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import type { Editor } from '@tiptap/core';
 import { TextSelection } from '@tiptap/pm/state';
 
 export type CaseMode = 'sentence' | 'lower' | 'upper' | 'title' | 'toggle';
 export const CASE_MODES: { mode: CaseMode; label: string }[] = [
-  { mode: 'sentence', label: 'Majuscule en début de phrase.' },
-  { mode: 'lower', label: 'minuscules' },
+  { mode: 'sentence', label: $L('Majuscule en début de phrase.') },
+  { mode: 'lower', label: $L('minuscules') },
   { mode: 'upper', label: 'MAJUSCULES' },
-  { mode: 'title', label: '1re Lettre Des Mots En Majuscule' },
-  { mode: 'toggle', label: 'iNVERSER lA cASSE' },
+  { mode: 'title', label: $L('1re Lettre Des Mots En Majuscule') },
+  { mode: 'toggle', label: $L('iNVERSER lA cASSE') },
 ];
 
 const up = (s: string) => s.toLocaleUpperCase('fr-FR');

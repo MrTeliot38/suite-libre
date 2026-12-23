@@ -1,5 +1,6 @@
 // Fichiers CSV : lecture (séparateur et encodage détectés) et écriture à la française (« ; », UTF-8 avec BOM pour Excel).
 // SPDX-License-Identifier: MPL-2.0
+import { $L, lang } from '@suite/ui/i18n';
 import { Sheet, Workbook, CellError } from './model';
 import { parseInput, formatValue, generalNumber } from './numfmt';
 
@@ -36,21 +37,23 @@ function splitLine(line: string, sep: string): string[] {
   return out;
 }
 
-export function readCsv(data: ArrayBuffer, name = 'Feuil1'): { wb: Workbook; warnings: string[]; active: number } {
+export function readCsv(data: ArrayBuffer, name = $L('Feuil1')): { wb: Workbook; warnings: string[]; active: number } {
   const text = decodeText(data);
   const sep = detect(text);
+  // Un fichier séparé par des points-virgules vient d'un poste où la virgule est décimale.
+  const frenchNumbers = sep === ';';
   const wb = new Workbook(false);
-  const s = new Sheet(name.slice(0, 31) || 'Feuil1');
+  const s = new Sheet(name.slice(0, 31) || $L('Feuil1'));
   wb.sheets.push(s);
   // Lecture caractère par caractère : les champs entre guillemets peuvent contenir des retours à la ligne.
   let r = 0, c = 0, field = '', q = false, quoted = false;
   const put = () => {
     const raw = field;
     if (raw !== '' || quoted) {
-      const p = quoted ? { v: raw as string | number, fmt: undefined as string | undefined } : parseInput(raw);
+      const p = quoted ? { v: raw as string | number, fmt: undefined as string | undefined } : parseInput(raw, frenchNumbers ? 'fr' : lang);
       // Un champ entre guillemets qui ressemble à un nombre est tout de même lu comme un nombre (habitude d'Excel).
-      const v = quoted ? (parseInput(raw).v ?? raw) : p.v;
-      const fmt = quoted ? parseInput(raw).fmt : p.fmt;
+      const v = quoted ? (parseInput(raw, frenchNumbers ? 'fr' : lang).v ?? raw) : p.v;
+      const fmt = quoted ? parseInput(raw, frenchNumbers ? 'fr' : lang).fmt : p.fmt;
       if (v !== null && v !== '') s.cells.set(Sheet.key(r, c), { v: v as never, s: fmt ? { fmt } : undefined });
     }
     field = ''; quoted = false;
@@ -68,7 +71,7 @@ export function readCsv(data: ArrayBuffer, name = 'Feuil1'): { wb: Workbook; war
     else field += ch;
   }
   if (field !== '' || quoted) put();
-  const warnings = [`séparateur détecté : ${sep === ';' ? 'point-virgule' : sep === ',' ? 'virgule' : sep === '\t' ? 'tabulation' : 'barre verticale'}`];
+  const warnings = [$L('séparateur détecté : {0}', sep === ';' ? $L('point-virgule') : sep === ',' ? $L('virgule') : sep === '\t' ? $L('tabulation') : $L('barre verticale'))];
   return { wb, warnings, active: 0 };
 }
 

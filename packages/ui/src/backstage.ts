@@ -1,3 +1,4 @@
+import { $L } from './i18n';
 import { h } from './dom';
 import { icon, type IconNode } from './icons';
 import { ArrowLeft } from 'lucide';
@@ -24,15 +25,15 @@ export function openBackstage(appName: string, items: BackstageItem[]): () => vo
     navButtons.forEach((b, j) => { b.classList.toggle('active', i === j); if (i === j) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
     content.replaceChildren(h('h1', {}, it.label), it.panel!(close));
   };
-  const nav = h('nav', { class: 'bs-nav', 'aria-label': 'Fichier' },
-    h('button', { class: 'bs-back', 'aria-label': 'Retour au document', onclick: close }, icon(ArrowLeft, 22)),
+  const nav = h('nav', { class: 'bs-nav', 'aria-label': $L('Fichier') },
+    h('button', { class: 'bs-back', 'aria-label': $L('Retour au document'), onclick: close }, icon(ArrowLeft, 22)),
     h('div', { class: 'bs-app' }, appName),
     ...items.map((it, i) => {
       const b = h('button', { class: 'bs-item', onclick: () => show(i) }, icon(it.icon, 18), h('span', {}, it.label));
       navButtons.push(b);
       return b;
     }));
-  const el = h('div', { class: 'backstage', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Fichier' }, nav, content);
+  const el = h('div', { class: 'backstage', role: 'dialog', 'aria-modal': 'true', 'aria-label': $L('Fichier') }, nav, content);
   const giveBack = trapFocus(el);
   const roving = rove(nav, { selector: 'button', vertical: true });
   document.addEventListener('keydown', onKey);

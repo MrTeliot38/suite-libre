@@ -1,5 +1,6 @@
 // Volet « Navigation » (Ctrl+F) comme dans Word : recherche avec résultats surlignés, et plan du document.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { Extension, type Editor } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
@@ -64,8 +65,8 @@ export class NavPane {
   private timer = 0;
 
   constructor(private editor: Editor, private onToggle: (open: boolean) => void) {
-    this.input = h('input', { class: 'ui-input nav-search', type: 'search', placeholder: 'Rechercher dans le document',
-      'aria-label': 'Rechercher dans le document', enterkeyhint: 'search',
+    this.input = h('input', { class: 'ui-input nav-search', type: 'search', placeholder: $L('Rechercher dans le document'),
+      'aria-label': $L('Rechercher dans le document'), enterkeyhint: 'search',
       oninput: () => { clearTimeout(this.timer); this.timer = window.setTimeout(() => this.run(), 150); },
       onkeydown: (ev: Event) => {
         const e = ev as KeyboardEvent;
@@ -83,12 +84,12 @@ export class NavPane {
       onclick: () => this.showTab(id) }, label);
     this.el = h('aside', { class: 'nav-pane', 'aria-label': 'Navigation', hidden: true },
       h('div', { class: 'nav-head' }, h('strong', {}, 'Navigation'),
-        h('button', { class: 'nav-icon', title: 'Fermer (Échap)', 'aria-label': 'Fermer le volet', onclick: () => this.close() }, icon(I.X, 16))),
+        h('button', { class: 'nav-icon', title: $L('Fermer (Échap)'), 'aria-label': $L('Fermer le volet'), onclick: () => this.close() }, icon(I.X, 16))),
       h('div', { class: 'nav-row' }, this.input,
-        h('button', { class: 'nav-icon', title: 'Résultat précédent (Maj+Entrée)', 'aria-label': 'Résultat précédent', onclick: () => this.step(-1) }, icon(I.ChevronUp, 16)),
-        h('button', { class: 'nav-icon', title: 'Résultat suivant (Entrée)', 'aria-label': 'Résultat suivant', onclick: () => this.step(1) }, icon(I.ChevronDown, 16))),
-      h('div', { class: 'nav-opts' }, opt('Respecter la casse et les accents', 'matchCase'), opt('Mot entier', 'wholeWord')),
-      h('div', { class: 'nav-tabs', role: 'tablist' }, tabBtn('results', 'Résultats'), tabBtn('headings', 'Titres')),
+        h('button', { class: 'nav-icon', title: $L('Résultat précédent (Maj+Entrée)'), 'aria-label': $L('Résultat précédent'), onclick: () => this.step(-1) }, icon(I.ChevronUp, 16)),
+        h('button', { class: 'nav-icon', title: $L('Résultat suivant (Entrée)'), 'aria-label': $L('Résultat suivant'), onclick: () => this.step(1) }, icon(I.ChevronDown, 16))),
+      h('div', { class: 'nav-opts' }, opt($L('Respecter la casse et les accents'), 'matchCase'), opt($L('Mot entier'), 'wholeWord')),
+      h('div', { class: 'nav-tabs', role: 'tablist' }, tabBtn('results', $L('Résultats')), tabBtn('headings', $L('Titres'))),
       this.info, this.list, this.outline);
     this.showTab('results');
     let t = 0;
@@ -170,8 +171,8 @@ export class NavPane {
 
   private renderResults(): void {
     const n = this.matches.length;
-    this.info.textContent = !this.input.value ? 'Tapez un mot ou une expression.'
-      : n ? `Résultat ${this.current + 1} sur ${n}` : 'Aucun résultat.';
+    this.info.textContent = !this.input.value ? $L('Tapez un mot ou une expression.')
+      : n ? $L('Résultat {0} sur {1}', this.current + 1, n) : $L('Aucun résultat.');
     const doc = this.editor.state.doc;
     this.list.replaceChildren(...this.matches.slice(0, 300).map((m, i) => {
       const before = doc.textBetween(Math.max(m.from - 40, doc.resolve(m.from).start()), m.from, ' ');
@@ -191,7 +192,7 @@ export class NavPane {
         view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, x.pos + 1)).scrollIntoView());
         (view.nodeDOM(x.pos) as HTMLElement | null)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
         view.focus();
-      } }, x.text || '(titre vide)'))
-      : [h('p', { class: 'nav-info' }, 'Aucun titre. Appliquez les styles « Titre 1 », « Titre 2 »… pour construire le plan du document.')]));
+      } }, x.text || $L('(titre vide)')))
+      : [h('p', { class: 'nav-info' }, $L('Aucun titre. Appliquez les styles « Titre 1 », « Titre 2 »… pour construire le plan du document.'))]));
   }
 }

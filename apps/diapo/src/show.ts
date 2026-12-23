@@ -1,6 +1,7 @@
 // Diaporama plein écran : transitions, animations au clic, stylet et surligneur, pointeur laser,
 // écran noir ou blanc, mode présentateur (notes, diapositive suivante, chronomètre).
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale } from '@suite/ui/i18n';
 import { announce } from '@suite/ui';
 import { h, icon } from '@suite/ui';
 import * as I from 'lucide';
@@ -64,16 +65,16 @@ export class Slideshow {
     if (this.i < 0) this.i = 0;
     this.stage = h('div', { class: 'show-stage' });
     this.ink = h('canvas', { class: 'show-ink' }) as HTMLCanvasElement;
-    const bar = h('div', { class: 'show-bar', role: 'toolbar', 'aria-label': 'Diaporama' },
-      this.btn('Précédente', I.ChevronLeft, () => this.prev()),
-      this.btn('Suivante', I.ChevronRight, () => this.next()),
-      this.btn('Stylet', I.PenLine, () => this.setTool('pen'), 'pen'),
-      this.btn('Surligneur', I.Highlighter, () => this.setTool('marker'), 'marker'),
-      this.btn('Gomme', I.Eraser, () => this.setTool('eraser'), 'eraser'),
-      this.btn('Pointeur laser', I.Pointer, () => this.setTool('laser'), 'laser'),
-      this.btn('Effacer les annotations', I.Trash2, () => { this.strokes.delete(this.slides[this.i].id); this.drawInk(); }),
-      this.btn('Écran noir (B)', I.Square, () => this.blank('black')),
-      this.btn('Fin du diaporama (Échap)', I.X, () => this.exit()));
+    const bar = h('div', { class: 'show-bar', role: 'toolbar', 'aria-label': $L('Diaporama') },
+      this.btn($L('Précédente'), I.ChevronLeft, () => this.prev()),
+      this.btn($L('Suivante'), I.ChevronRight, () => this.next()),
+      this.btn($L('Stylet'), I.PenLine, () => this.setTool('pen'), 'pen'),
+      this.btn($L('Surligneur'), I.Highlighter, () => this.setTool('marker'), 'marker'),
+      this.btn($L('Gomme'), I.Eraser, () => this.setTool('eraser'), 'eraser'),
+      this.btn($L('Pointeur laser'), I.Pointer, () => this.setTool('laser'), 'laser'),
+      this.btn($L('Effacer les annotations'), I.Trash2, () => { this.strokes.delete(this.slides[this.i].id); this.drawInk(); }),
+      this.btn($L('Écran noir (B)'), I.Square, () => this.blank('black')),
+      this.btn($L('Fin du diaporama (Échap)'), I.X, () => this.exit()));
     const view = h('div', { class: 'show-view' }, this.stage, this.ink, this.laser, bar);
     this.root = h('div', { class: 'show', tabindex: '-1' }, view);
     if (opts.presenter) this.buildPresenter(view);
@@ -155,7 +156,7 @@ export class Slideshow {
     setTimeout(after, animate && tr && tr.effect !== 'none' ? tr.dur ?? 700 : 0);
     this.drawInk();
     if (this.presenter) this.renderPresenter();
-    announce(`Diapositive ${this.pres.slides.indexOf(s) + 1}. ${s.elements.filter(isTextual).map((e) => plainText(e.html)).filter(Boolean).join('. ')}`);
+    announce($L('Diapositive {0}. {1}', this.pres.slides.indexOf(s) + 1, s.elements.filter(isTextual).map((e) => plainText(e.html)).filter(Boolean).join('. ')));
   }
 
   private transition(from: HTMLElement, to: HTMLElement, tr: Transition): void {
@@ -261,7 +262,7 @@ export class Slideshow {
     this.root.classList.add('ended');
     this.current?.remove();
     this.current = null;
-    this.stage.replaceChildren(h('div', { class: 'show-end' }, 'Fin du diaporama. Cliquez ou appuyez sur Échap pour quitter.'));
+    this.stage.replaceChildren(h('div', { class: 'show-end' }, $L('Fin du diaporama. Cliquez ou appuyez sur Échap pour quitter.')));
     this.drawInk();
   }
 
@@ -398,13 +399,13 @@ export class Slideshow {
     const p = this.presenter;
     const zoomNotes = (d: number) => { p.fontSize = Math.max(12, Math.min(48, p.fontSize + d)); notes.style.fontSize = `${p.fontSize}px`; };
     const side = h('div', { class: 'pv-side' },
-      h('div', { class: 'pv-label' }, 'Diapositive suivante'), next,
+      h('div', { class: 'pv-label' }, $L('Diapositive suivante')), next,
       h('div', { class: 'pv-label' }, 'Notes', h('span', { class: 'pv-zoom' },
-        h('button', { title: 'Texte plus petit', onclick: () => zoomNotes(-2) }, 'A−'), h('button', { title: 'Texte plus grand', onclick: () => zoomNotes(2) }, 'A+'))), notes);
+        h('button', { title: $L('Texte plus petit'), onclick: () => zoomNotes(-2) }, 'A−'), h('button', { title: $L('Texte plus grand'), onclick: () => zoomNotes(2) }, 'A+'))), notes);
     const top = h('div', { class: 'pv-top' }, elapsed,
-      h('button', { class: 'pv-reset', title: 'Remettre le chronomètre à zéro', onclick: () => { this.started = Date.now(); this.tick(); } }, icon(I.RotateCcw, 16)),
+      h('button', { class: 'pv-reset', title: $L('Remettre le chronomètre à zéro'), onclick: () => { this.started = Date.now(); this.tick(); } }, icon(I.RotateCcw, 16)),
       count, clock,
-      h('button', { class: 'pv-end', onclick: () => this.exit() }, 'Terminer le diaporama'));
+      h('button', { class: 'pv-end', onclick: () => this.exit() }, $L('Terminer le diaporama')));
     cur.append(view);
     p.root = h('div', { class: 'presenter' }, top, h('div', { class: 'pv-main' }, cur, side));
     this.root.append(p.root);
@@ -426,10 +427,10 @@ export class Slideshow {
       p.next.style.height = `${hh * k}px`;
       p.next.append(v);
       fitTexts(v);
-    } else p.next.append(h('div', { class: 'pv-none' }, 'Fin du diaporama'));
-    p.notes.textContent = s?.notes || 'Pas de notes pour cette diapositive.';
+    } else p.next.append(h('div', { class: 'pv-none' }, $L('Fin du diaporama')));
+    p.notes.textContent = s?.notes || $L('Pas de notes pour cette diapositive.');
     p.notes.classList.toggle('muted', !s?.notes);
-    p.count.textContent = `Diapositive ${this.i + 1} sur ${this.slides.length}`;
+    p.count.textContent = $L('Diapositive {0} sur {1}', this.i + 1, this.slides.length);
     this.tick();
   }
   private tick(): void {
@@ -438,7 +439,7 @@ export class Slideshow {
     const t = Math.floor((Date.now() - this.started) / 1000);
     const two = (n: number) => String(n).padStart(2, '0');
     p.elapsed.textContent = `${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
-    p.clock.textContent = new Intl.DateTimeFormat('fr-FR', { hour: '2-digit', minute: '2-digit' }).format(new Date());
+    p.clock.textContent = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(new Date());
   }
 }
 

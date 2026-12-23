@@ -1,6 +1,7 @@
 // Vidéos et sons : fichiers gardés hors de la présentation (l'historique d'annulation ne les recopie pas),
 // choix d'un fichier, image d'aperçu, lecture pendant le diaporama.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { h, icon } from '@suite/ui';
 import { store } from '@suite/platform';
 import * as I from 'lucide';
@@ -68,9 +69,9 @@ export function pickAv(kind: 'video' | 'audio'): Promise<File | null> {
 }
 
 const once = (el: HTMLElement, ok: string, ms: number) => new Promise<void>((res, rej) => {
-  const t = setTimeout(() => rej(new Error('délai dépassé')), ms);
+  const t = setTimeout(() => rej(new Error($L('délai dépassé'))), ms);
   el.addEventListener(ok, () => { clearTimeout(t); res(); }, { once: true });
-  el.addEventListener('error', () => { clearTimeout(t); rej(new Error('format illisible')); }, { once: true });
+  el.addEventListener('error', () => { clearTimeout(t); rej(new Error($L('format illisible'))); }, { once: true });
 });
 
 /** Lit la durée et la taille ; pour une vidéo, capture une image d'aperçu. Échoue si l'appareil ne sait pas lire le fichier. */
@@ -90,7 +91,7 @@ export async function probeAv(url: string, kind: 'video' | 'audio', at?: number)
   }
   if (kind === 'audio') return { dur, w: 0, h: 0 };
   const v = m as HTMLVideoElement;
-  if (!v.videoWidth) throw new Error('format illisible');
+  if (!v.videoWidth) throw new Error($L('format illisible'));
   v.currentTime = at ?? Math.min(1, dur / 10);
   await once(v, 'seeked', 8000).catch(() => {});
   if (v.readyState < 2) await once(v, 'loadeddata', 4000).catch(() => {});
@@ -149,8 +150,8 @@ export function mountPlayer(host: HTMLElement, e: MediaEl): Player | null {
   const stop = (ev: Event) => ev.stopPropagation();
   const seek = h('input', { type: 'range', min: '0', max: '1000', value: '0', 'aria-label': 'Position' }) as HTMLInputElement;
   const time = h('span', { class: 'av-time' });
-  const btn = h('button', { class: 'av-btn', title: 'Lire ou mettre en pause (Alt+P)', 'aria-label': 'Lire ou mettre en pause', onclick: toggle });
-  const mute = h('button', { class: 'av-btn', title: 'Couper ou rétablir le son', 'aria-label': 'Couper ou rétablir le son', onclick: () => { m.muted = !m.muted; draw(); } });
+  const btn = h('button', { class: 'av-btn', title: $L('Lire ou mettre en pause (Alt+P)'), 'aria-label': $L('Lire ou mettre en pause'), onclick: toggle });
+  const mute = h('button', { class: 'av-btn', title: $L('Couper ou rétablir le son'), 'aria-label': $L('Couper ou rétablir le son'), onclick: () => { m.muted = !m.muted; draw(); } });
   const bar = h('div', { class: 'av-bar', onpointerdown: stop, onpointerup: stop, onclick: stop }, btn, seek, time, mute);
   function draw(): void {
     btn.replaceChildren(icon(m.paused ? I.Play : I.Pause, 18));
@@ -170,7 +171,7 @@ export function mountPlayer(host: HTMLElement, e: MediaEl): Player | null {
   m.addEventListener('loadedmetadata', () => { if (from) m.currentTime = from; progress(); });
   m.addEventListener('play', () => { host.classList.remove('blocked'); draw(); });
   m.addEventListener('pause', draw);
-  m.addEventListener('error', () => { host.classList.add('unreadable'); if (!gone) bar.replaceChildren('Cet appareil ne sait pas lire ce format.'); });
+  m.addEventListener('error', () => { host.classList.add('unreadable'); if (!gone) bar.replaceChildren($L('Cet appareil ne sait pas lire ce format.')); });
   host.append(bar);
   draw();
   progress();

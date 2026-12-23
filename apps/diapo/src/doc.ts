@@ -1,5 +1,6 @@
 // Présentation ouverte : contenu, diapositive active, sélection et historique (annuler / rétablir).
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { newSlide } from './design';
 import { uid, type El, type LayoutKey, type Presentation, type Slide } from './model';
 
@@ -97,7 +98,7 @@ export class Deck {
   addSlide(layout?: LayoutKey, at = this.cur + 1): void {
     // Après la diapositive de titre, PowerPoint propose « Titre et contenu » ; sinon la même disposition que la diapositive active.
     const l = layout ?? (this.slide?.layout === 'title' ? 'titleContent' : this.slide?.layout ?? 'titleContent');
-    this.change('Nouvelle diapositive', (p) => { p.slides.splice(at, 0, newSlide(l, p.size)); }, true);
+    this.change($L('Nouvelle diapositive'), (p) => { p.slides.splice(at, 0, newSlide(l, p.size)); }, true);
     this.cur = at;
     this.sel = [];
     this.emit(true);
@@ -110,7 +111,7 @@ export class Deck {
   duplicateSlides(): void {
     const idx = this.targets();
     const last = idx.at(-1)!;
-    this.change('Dupliquer la diapositive', (p) => {
+    this.change($L('Dupliquer la diapositive'), (p) => {
       const copies = idx.map((i) => cloneSlide(p.slides[i]));
       p.slides.splice(last + 1, 0, ...copies);
     }, true);
@@ -123,11 +124,9 @@ export class Deck {
     const idx = this.targets();
     if (idx.length >= this.pres.slides.length) {
       // Une présentation garde toujours au moins une diapositive.
-      this.change('Supprimer la diapositive', (p) => { p.slides = [newSlide('title', p.size)]; }, true);
-      this.cur = 0;
+      this.change($L('Supprimer la diapositive'), (p) => { p.slides = [newSlide('title', p.size)]; this.cur = 0; }, true);
     } else {
-      this.change(idx.length > 1 ? 'Supprimer les diapositives' : 'Supprimer la diapositive', (p) => { p.slides = p.slides.filter((_, i) => !idx.includes(i)); }, true);
-      this.cur = Math.min(idx[0], this.pres.slides.length - 1);
+      this.change(idx.length > 1 ? $L('Supprimer les diapositives') : $L('Supprimer la diapositive'), (p) => { p.slides = p.slides.filter((_, i) => !idx.includes(i)); this.cur = Math.min(idx[0], p.slides.length - 1); }, true);
     }
     this.slideSel.clear();
     this.sel = [];
@@ -137,7 +136,7 @@ export class Deck {
     const idx = this.targets();
     const ids = idx.map((i) => this.pres.slides[i].id);
     const curId = this.slide.id;
-    this.change('Déplacer la diapositive', (p) => {
+    this.change($L('Déplacer la diapositive'), (p) => {
       const moving = idx.map((i) => p.slides[i]);
       const before = idx.filter((i) => i < to).length;
       const rest = p.slides.filter((_, i) => !idx.includes(i));
@@ -174,7 +173,7 @@ export class Deck {
   removeSel(): void {
     const ids = new Set(this.sel);
     if (!ids.size) return;
-    this.change('Supprimer', () => { this.slide.elements = this.slide.elements.filter((e) => !ids.has(e.id)); });
+    this.change($L('Supprimer'), () => { this.slide.elements = this.slide.elements.filter((e) => !ids.has(e.id)); });
     this.sel = [];
     this.emit(false);
   }
@@ -182,7 +181,7 @@ export class Deck {
   order(dir: 'front' | 'back' | 'forward' | 'backward'): void {
     const ids = new Set(this.sel);
     if (!ids.size) return;
-    this.change('Organiser', () => {
+    this.change($L('Organiser'), () => {
       const els = this.slide.elements;
       const sel = els.filter((e) => ids.has(e.id));
       const rest = els.filter((e) => !ids.has(e.id));

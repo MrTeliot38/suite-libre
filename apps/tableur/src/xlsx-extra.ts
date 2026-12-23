@@ -1,5 +1,6 @@
 // Fichiers Excel : filtre automatique, mise en forme conditionnelle, validation des données et graphiques.
 // SPDX-License-Identifier: MPL-2.0
+import { dec, locale } from '@suite/ui/i18n';
 import { drawingMlFx, type PicFx } from '@suite/ui';
 import {
   Sheet, colName, parseCellName, norm, type Range, type Style, type CondRule, type CondOp, type FilterCrit,
@@ -154,7 +155,7 @@ const C_NS = 'xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" x
 
 function richTitle(t: string, look?: { sz: number; ink: string }): string {
   const size = look?.sz ?? 1400, fill = look ? `<a:solidFill><a:srgbClr val="${look.ink}"/></a:solidFill>` : '';
-  return `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0">${fill}</a:defRPr></a:pPr><a:r><a:rPr lang="fr-FR" sz="${size}" b="0">${fill}</a:rPr><a:t>${esc(t)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`;
+  return `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0">${fill}</a:defRPr></a:pPr><a:r><a:rPr lang="${locale}" sz="${size}" b="0">${fill}</a:rPr><a:t>${esc(t)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`;
 }
 
 /** Réglages propres aux présentations : couleurs du thème, taille du texte en points, classeur joint. */
@@ -201,7 +202,7 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine, look?: ChartXm
   }
   const grid = `<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="${gridInk}"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>`;
   const axLine = `<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="${look ? gridInk : 'BFBFBF'}"/></a:solidFill></a:ln></c:spPr>`;
-  const txPr = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${sz}"><a:solidFill><a:srgbClr val="${ink}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>`;
+  const txPr = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${sz}"><a:solidFill><a:srgbClr val="${ink}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="${locale}"/></a:p></c:txPr>`;
   const fmt = data?.fmt ? `<c:numFmt formatCode="${esc(data.fmt)}" sourceLinked="1"/>` : '<c:numFmt formatCode="General" sourceLinked="1"/>';
   const horizontal = ch.kind === 'bar';
   const axes = pie ? '' : ch.kind === 'scatter'
@@ -215,7 +216,7 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine, look?: ChartXm
     `<c:chartSpace ${C_NS}><c:roundedCorners val="0"/><c:chart>${ch.title ? richTitle(ch.title, look && { sz: Math.round(sz * 1.4), ink }) + '<c:autoTitleDeleted val="0"/>' : '<c:autoTitleDeleted val="1"/>'}` +
     `<c:plotArea><c:layout/>${plot}${axes}</c:plotArea>${legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>` +
     (look ? '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>' : '<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr>') +
-    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr${look ? ` sz="${sz}"` : ''}>${look ? `<a:solidFill><a:srgbClr val="${ink}"/></a:solidFill>` : ''}<a:latin typeface="${esc(look?.font ?? 'Calibri')}"/></a:defRPr></a:pPr><a:endParaRPr lang="fr-FR"/></a:p></c:txPr>${look?.tail ?? ''}</c:chartSpace>`;
+    `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr${look ? ` sz="${sz}"` : ''}>${look ? `<a:solidFill><a:srgbClr val="${ink}"/></a:solidFill>` : ''}<a:latin typeface="${esc(look?.font ?? 'Calibri')}"/></a:defRPr></a:pPr><a:endParaRPr lang="${locale}"/></a:p></c:txPr>${look?.tail ?? ''}</c:chartSpace>`;
 }
 
 /** Dessin (ancrage des graphiques) d'une feuille ; firstChart = numéro du premier graphique. */
@@ -355,7 +356,7 @@ export function readSheetExtras(root: Element, s: Sheet, dxfs: Style[]): void {
         else if (/^\*.*\*$/.test(v0)) cols[c] = { op: op0 === 'notEqual' ? 'notContains' : 'contains', a: v0.slice(1, -1) };
         else if (v0.endsWith('*') && op0 === 'equal') cols[c] = { op: 'begins', a: v0.slice(0, -1) };
         else if (v0.startsWith('*') && op0 === 'equal') cols[c] = { op: 'ends', a: v0.slice(1) };
-        else cols[c] = { op: OP_OF[op0] ?? 'eq', a: v0.replace('.', ',') };
+        else cols[c] = { op: OP_OF[op0] ?? 'eq', a: dec(v0) };
       }
     }
     s.autoFilter = { range, cols };

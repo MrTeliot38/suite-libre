@@ -1,28 +1,29 @@
 // Mise en page : format, orientation, marges, colonnes, thème, en-têtes et pieds de page.
 // SPDX-License-Identifier: MPL-2.0
 
+import { $L, locale } from '@suite/ui/i18n';
 export const PAPER = {
-  A4: { label: 'A4 (21 × 29,7 cm)', w: 210, h: 297 },
-  A5: { label: 'A5 (14,8 × 21 cm)', w: 148, h: 210 },
-  A3: { label: 'A3 (29,7 × 42 cm)', w: 297, h: 420 },
-  Letter: { label: 'Lettre US (21,59 × 27,94 cm)', w: 215.9, h: 279.4 },
-  Legal: { label: 'Légal US (21,59 × 35,56 cm)', w: 215.9, h: 355.6 },
+  A4: { label: $L('A4 (21 × 29,7 cm)'), w: 210, h: 297 },
+  A5: { label: $L('A5 (14,8 × 21 cm)'), w: 148, h: 210 },
+  A3: { label: $L('A3 (29,7 × 42 cm)'), w: 297, h: 420 },
+  Letter: { label: $L('Lettre US (21,59 × 27,94 cm)'), w: 215.9, h: 279.4 },
+  Legal: { label: $L('Légal US (21,59 × 35,56 cm)'), w: 215.9, h: 355.6 },
 } as const;
 export type PaperKey = keyof typeof PAPER;
 
 /** Marges prédéfinies, en millimètres (les marges d'un fichier ouvert sont conservées telles quelles). */
 export const MARGIN_PRESETS = [
-  { label: 'Normales (2,5 cm)', mm: 25 },
-  { label: 'Étroites (1,27 cm)', mm: 12.7 },
-  { label: 'Modérées (1,9 cm)', mm: 19 },
-  { label: 'Larges (3,8 cm)', mm: 38 },
+  { label: $L('Normales (2,5 cm)'), mm: 25 },
+  { label: $L('Étroites (1,27 cm)'), mm: 12.7 },
+  { label: $L('Modérées (1,9 cm)'), mm: 19 },
+  { label: $L('Larges (3,8 cm)'), mm: 38 },
 ] as const;
 
 export const DOC_THEMES = {
   standard: { label: 'Standard', body: 'Calibri', heading: 'Calibri Light', color: '#2F4AA8' },
-  classique: { label: 'Classique', body: 'Cambria', heading: 'Cambria', color: '#7A2E2E' },
-  moderne: { label: 'Moderne', body: 'Arial', heading: 'Arial', color: '#0F7C6B' },
-  sobre: { label: 'Sobre', body: 'Times New Roman', heading: 'Arial', color: '#222222' },
+  classique: { label: $L('Classique'), body: 'Cambria', heading: 'Cambria', color: '#7A2E2E' },
+  moderne: { label: $L('Moderne'), body: 'Arial', heading: 'Arial', color: '#0F7C6B' },
+  sobre: { label: $L('Sobre'), body: 'Times New Roman', heading: 'Arial', color: '#222222' },
 } as const;
 export type ThemeKey = keyof typeof DOC_THEMES;
 
@@ -126,5 +127,5 @@ export function applyTheme(page: HTMLElement, s: PageSettings): void {
 /** Remplace les champs d'un en-tête ou pied de page. */
 export function fillFields(text: string, page: number, pages: number, title: string): string {
   return text.replace(/\{PAGE\}/g, String(page)).replace(/\{PAGES\}/g, String(pages))
-    .replace(/\{DATE\}/g, new Date().toLocaleDateString('fr-FR')).replace(/\{TITRE\}/g, title);
+    .replace(/\{DATE\}/g, new Date().toLocaleDateString(locale)).replace(/\{TITRE\}/g, title);
 }

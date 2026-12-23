@@ -1,10 +1,11 @@
 // Grille du tableur : dessin sur un canevas (rapide, même avec des milliers de cellules), sélection,
 // saisie dans la cellule et dans la barre de formule, poignée de recopie, souris, clavier et écran tactile.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, dec } from '@suite/ui/i18n';
 import { displayPicture, h, pictureStyle } from '@suite/ui';
 import { Sheet, colName, cellName, norm, rangeName, DEFAULT_FONT, DEFAULT_SIZE, type Range, type Style, type Cell } from './model';
 import { formatValue, editValue } from './numfmt';
-import { toLocal, refsOf, toFrName, FR_NAMES, FormulaError } from './formula';
+import { ARG_SEP, toLocal, refsOf, localName, FR_NAMES, FormulaError } from './formula';
 import { FUNCTION_NAMES } from './calc';
 import type { SpreadDoc } from './doc';
 import { FUNC_HELP } from './funchelp';
@@ -110,16 +111,16 @@ export class Grid {
     this.scroller = h('div', { class: 'grid-scroll' }, this.canvas, this.spacer);
     this.colStrip = h('div', { class: 'grid-colstrip' });
     this.rowStrip = h('div', { class: 'grid-rowstrip' });
-    this.corner = h('div', { class: 'grid-corner', title: 'Tout sélectionner (Ctrl+A)' });
+    this.corner = h('div', { class: 'grid-corner', title: $L('Tout sélectionner (Ctrl+A)') });
     this.handle = h('div', { class: 'grid-handle', 'aria-hidden': 'true' });
-    this.editor = h('textarea', { class: 'grid-editor', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Contenu de la cellule' });
+    this.editor = h('textarea', { class: 'grid-editor', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': $L('Contenu de la cellule') });
     this.popup = h('div', { class: 'fn-popup', role: 'listbox', hidden: true });
     this.hint = h('div', { class: 'fn-hint', hidden: true });
-    this.listBtn = h('button', { class: 'grid-dd', type: 'button', tabindex: '-1', 'aria-label': 'Ouvrir la liste', title: 'Choisir dans la liste (Alt+Bas)', hidden: true });
+    this.listBtn = h('button', { class: 'grid-dd', type: 'button', tabindex: '-1', 'aria-label': $L('Ouvrir la liste'), title: $L('Choisir dans la liste (Alt+Bas)'), hidden: true });
     this.listBtn.innerHTML = '<svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M1.5 3.5 5 7l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>';
     this.chartLayer = h('div', { class: 'grid-charts' });
     this.noteTip = h('div', { class: 'grid-note', role: 'note', hidden: true });
-    this.el = h('div', { class: 'grid', tabindex: '0', role: 'grid', 'aria-label': 'Feuille de calcul' },
+    this.el = h('div', { class: 'grid', tabindex: '0', role: 'grid', 'aria-label': $L('Feuille de calcul') },
       this.scroller, this.chartLayer, this.colStrip, this.rowStrip, this.corner, this.handle, this.listBtn, this.noteTip, this.editor, this.popup, this.hint);
     this.layoutAxes();
     this.bind();
@@ -494,7 +495,7 @@ export class Grid {
         handles(box, p.id);
         return box;
       }), ...s.charts.map((ch) => {
-        const box = h('div', { class: `grid-chart${ch.id === this.chartSel ? ' on' : ''}`, 'data-id': ch.id, role: 'img', 'aria-label': ch.title || 'Graphique' });
+        const box = h('div', { class: `grid-chart${ch.id === this.chartSel ? ' on' : ''}`, 'data-id': ch.id, role: 'img', 'aria-label': ch.title || $L('Graphique') });
         box.innerHTML = renderChart(ch, chartData(ch, s, this.doc.engine));
         const svg = box.firstElementChild as SVGElement;
         svg.setAttribute('width', '100%'); svg.setAttribute('height', '100%');
@@ -575,8 +576,8 @@ export class Grid {
       target.removeEventListener('pointermove', move);
       target.removeEventListener('pointerup', up);
       target.removeEventListener('pointercancel', up);
-      const what = pic ? 'l’image' : 'le graphique';
-      if (moved) this.doc.updateChart(id, { x: Math.round(next.x), y: Math.round(next.y), w: Math.round(next.w), h: Math.round(next.h) }, handle ? `Redimensionner ${what}` : `Déplacer ${what}`);
+      const what = pic ? $L('l’image') : $L('le graphique');
+      if (moved) this.doc.updateChart(id, { x: Math.round(next.x), y: Math.round(next.y), w: Math.round(next.w), h: Math.round(next.h) }, handle ? $L('Redimensionner {0}', what) : $L('Déplacer {0}', what));
     };
     target.addEventListener('pointermove', move);
     target.addEventListener('pointerup', up);
@@ -895,9 +896,10 @@ export class Grid {
     if (text !== e.original || all) {
       try {
         if (all) this.doc.inputRange(this.doc.sel.range, text);
-        else this.doc.input(e.r, e.c, text);
+        else if (/^[=+-]/.test(text)) this.doc.input(e.r, e.c, text);
+        else this.doc.change($L('Saisie'), () => { this.doc.input(e.r, e.c, text); this.widenFor(e.r, e.c); });
       } catch (err) {
-        this.hooks.onError(err instanceof FormulaError ? `Cette formule contient une erreur : ${err.message}.` : 'Cette saisie n’a pas pu être enregistrée.');
+        this.hooks.onError(err instanceof FormulaError ? $L('Cette formule contient une erreur : {0}.', err.message) : $L('Cette saisie n’a pas pu être enregistrée.'));
         return false;
       }
     }
@@ -905,6 +907,14 @@ export class Grid {
     this.afterMove(move);
     if (move === 'none') this.hooks.onSelect();
     return true;
+  }
+  /** Une date ou un montant qu'on vient de taper élargit sa colonne si besoin, comme dans Excel (sauf largeur déjà choisie). */
+  private widenFor(r: number, c: number): void {
+    const s = this.sheet, cell = s.get(r, c);
+    if (typeof cell?.v !== 'number' || !cell.s?.fmt || cell.s.wrap || s.colW.has(c) || s.mergeAt(r, c)) return;
+    this.ctx.font = this.font({ ...cell.s, size: cell.s.size ?? DEFAULT_SIZE });
+    const w = this.ctx.measureText(formatValue(cell.v, cell.s.fmt).text).width / this.zoom + 10;
+    if (w > s.colWidth(c)) this.doc.setColWidth([c], Math.ceil(w));
   }
   private afterMove(move: 'down' | 'up' | 'right' | 'left' | 'none'): void {
     const g = norm(this.doc.sel.range);
@@ -978,7 +988,7 @@ export class Grid {
     const m = /([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9.]*)$/.exec(before);
     if (m && !/\d$/.test(m[1]) && !/^[A-Z]{1,3}\d/.test(m[1]) && (before.length === m[1].length + 1 || /[=(;+\-*/^&<>:,\s]$/.test(before.slice(0, -m[1].length)))) {
       const q = m[1].toUpperCase();
-      const all = FUNCTION_NAMES.map((name) => ({ name, fr: toFrName(name) }));
+      const all = FUNCTION_NAMES.map((name) => ({ name, fr: localName(name) }));
       const seen = new Set<string>();
       this.popupItems = all.filter((f) => f.fr.startsWith(q) || f.name.startsWith(q))
         .sort((a, b) => a.fr.localeCompare(b.fr)).filter((f) => !seen.has(f.fr) && seen.add(f.fr)).slice(0, 8);
@@ -1004,7 +1014,7 @@ export class Grid {
             const help = FUNC_HELP[en];
             if (help) {
               const argIndex = splitArgs(before.slice(i + 1)).length - 1;
-              this.hint.replaceChildren(h('b', {}, toFrName(en)), '(', ...help.args.flatMap((a, k) => [k ? '; ' : '', k === Math.min(argIndex, help.args.length - 1) ? h('u', {}, a) : a]), ')',
+              this.hint.replaceChildren(h('b', {}, localName(en)), '(', ...help.args.flatMap((a, k) => [k ? ARG_SEP + ' ' : '', k === Math.min(argIndex, help.args.length - 1) ? h('u', {}, a) : a]), ')',
                 h('div', { class: 'fn-hint-desc' }, help.desc));
               this.hint.hidden = false;
               this.placeBelow(this.hint, input);
@@ -1312,7 +1322,7 @@ export class Grid {
         const show = (v: number) => {
           const at = start(edge) + v * this.zoom;
           if (axis === 'col') Object.assign(guide.style, { left: `${at}px` }); else Object.assign(guide.style, { top: `${at}px` });
-          guide.dataset.label = axis === 'col' ? `Largeur : ${((v - 5) / 7).toFixed(2).replace('.', ',')} (${Math.round(v)} pixels)` : `Hauteur : ${(v * 0.75).toFixed(2).replace('.', ',')} (${Math.round(v)} pixels)`;
+          guide.dataset.label = axis === 'col' ? $L('Largeur : {0} ({1} pixels)', dec(((v - 5) / 7).toFixed(2)), Math.round(v)) : $L('Hauteur : {0} ({1} pixels)', dec((v * 0.75).toFixed(2)), Math.round(v));
         };
         let v = base;
         show(v);
@@ -1542,7 +1552,7 @@ export class Grid {
   /** Nom de la sélection pour la zone Nom (« B3 » ou « 3L x 2C » pendant un glissement). */
   selectionName(): string {
     const g = norm(this.doc.sel.range);
-    if (g.r1 === 0 && g.r2 >= 1_048_575 && g.c1 === 0 && g.c2 >= 16_383) return 'Tout';
+    if (g.r1 === 0 && g.r2 >= 1_048_575 && g.c1 === 0 && g.c2 >= 16_383) return $L('Tout');
     return cellName(this.doc.sel.r, this.doc.sel.c);
   }
 }
@@ -1577,7 +1587,7 @@ function splitArgs(s: string): string[] {
     if (ch === '"') q = !q;
     if (!q && ch === '(') depth++;
     if (!q && ch === ')') depth--;
-    if (!q && depth === 0 && ch === ';') { out.push(''); continue; }
+    if (!q && depth === 0 && (ch === ';' || ch === ARG_SEP)) { out.push(''); continue; }
     out[out.length - 1] += ch;
   }
   return out;

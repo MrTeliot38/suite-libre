@@ -1,5 +1,6 @@
 // Classeurs OpenDocument (.ods, LibreOffice) : lecture et écriture.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, dec } from '@suite/ui/i18n';
 import { bakePicture, hasFx, type PicFx } from '@suite/ui';
 import { PIC_MARK } from './xlsx-extra';
 import JSZip from 'jszip';
@@ -53,7 +54,7 @@ function parseBorder(v: string | null): Border | undefined {
 export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
   const zip = await JSZip.loadAsync(data);
   const content = await zip.file('content.xml')?.async('string');
-  if (!content) throw new Error('content.xml manquant');
+  if (!content) throw new Error($L('content.xml manquant'));
   const stylesXml = await zip.file('styles.xml')?.async('string');
   const doc = parseXml(content);
   const warnings: string[] = [];
@@ -145,7 +146,7 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
   let unsupported = 0;
   for (const t of all(doc, 'table')) {
     if (t.parentElement?.localName !== 'spreadsheet') continue;
-    const sheet = new Sheet((a(t, 'table', 'name') ?? `Feuil${wb.sheets.length + 1}`).slice(0, 31));
+    const sheet = new Sheet((a(t, 'table', 'name') ?? $L('Feuil{0}', wb.sheets.length + 1)).slice(0, 31));
     const marks = new Map<string, Map<number, number[]>>();
     const mark = (name: string, r: number, c: number, n: number) => {
       let byCol = marks.get(name);
@@ -202,7 +203,7 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       for (const g of runs) sheet.validations.push({ ...structuredClone(v), range: g });
     }
     // Mise en forme conditionnelle (extension de LibreOffice).
-    try { readCond(t, sheet, resolve); } catch { warnings.push(`certaines règles de la feuille « ${sheet.name} » n’ont pas pu être lues`); }
+    try { readCond(t, sheet, resolve); } catch { warnings.push($L('certaines règles de la feuille « {0} » n’ont pas pu être lues', sheet.name)); }
     for (const f of frames) {
       // Graphique : objet intégré (l'image qui l'accompagne n'est qu'un aperçu).
       const obj = kid(f.el, 'object');
@@ -241,7 +242,7 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
     }
     wb.sheets.push(sheet);
   }
-  if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
+  if (!wb.sheets.length) wb.sheets.push(new Sheet($L('Feuil1')));
   const metaXml = await zip.file('meta.xml')?.async('string');
   const tcdMeta = metaXml ? all(parseXml(metaXml), 'user-defined').find((e) => e.getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:meta:1.0', 'name') === 'TableurTCD') : undefined;
   if (tcdMeta?.textContent) pivotsFromJson(wb.sheets, tcdMeta.textContent);
@@ -266,13 +267,13 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       if (!k) continue;
       // Deux conditions sur la même colonne (≥ et ≤) : « entre ».
       const prev = cols[c];
-      if (prev?.op === 'ge' && k === 'le') cols[c] = { op: 'between', a: prev.a, b: value.replace('.', ',') };
-      else cols[c] = { op: k, a: value.replace('.', ',') };
+      if (prev?.op === 'ge' && k === 'le') cols[c] = { op: 'between', a: prev.a, b: dec(value) };
+      else cols[c] = { op: k, a: dec(value) };
     }
     sh.autoFilter = { range, cols };
     applyFilter(sh);
   }
-  if (unsupported) warnings.push(`${unsupported} objet${unsupported > 1 ? 's' : ''} (forme, image d’un format non pris en charge…) ne ${unsupported > 1 ? 'sont' : 'est'} pas affiché${unsupported > 1 ? 's' : ''}`);
+  if (unsupported) warnings.push($L('{0} objet{1} (forme, image d’un format non pris en charge…) ne {2} pas affiché{3}', unsupported, unsupported > 1 ? 's' : '', unsupported > 1 ? 'sont' : 'est', unsupported > 1 ? 's' : ''));
   return { wb, warnings, active: 0 };
 }
 
@@ -361,7 +362,7 @@ function dataStyleToCode(el: Element, kind: string): string {
       if (group) out = out.replace('#,##00', '#,##0');
       if (n === 'scientific-number') out += 'E+00';
     } else if (n === 'text') out += /^[\s%€$£.,:/-]*$/.test(ch.textContent ?? '') ? ch.textContent : `"${ch.textContent}"`;
-    else if (n === 'currency-symbol') out += ch.textContent?.trim() ? (ch.textContent === '€' ? '€' : `"${ch.textContent}"`) : '';
+    else if (n === 'currency-symbol') out += ch.textContent?.trim() ? (/^[€$£]$/.test(ch.textContent) ? ch.textContent : `"${ch.textContent}"`) : '';
     else if (n === 'day') out += long ? 'dd' : 'd';
     else if (n === 'month') out += a(ch, 'number', 'textual') === 'true' ? (long ? 'mmmm' : 'mmm') : long ? 'mm' : 'm';
     else if (n === 'year') out += long ? 'yyyy' : 'yy';
@@ -735,7 +736,12 @@ function codeToDataStyle(name: string, code: string): string {
   const group = /#,##|0,0/.test(sec);
   const numberEl = `<number:number number:decimal-places="${dec}" number:min-decimal-places="${dec}" number:min-integer-digits="1"${group ? ' number:grouping="true"' : ''}/>`;
   if (sec.includes('%')) return `<number:percentage-style style:name="${name}">${numberEl}<number:text>%</number:text></number:percentage-style>`;
-  if (sec.includes('€')) return `<number:currency-style style:name="${name}">${numberEl}<number:text> </number:text><number:currency-symbol number:language="fr" number:country="FR">€</number:currency-symbol></number:currency-style>`;
+  const cur = /[€$£]/.exec(sec)?.[0];
+  if (cur) {
+    const [l, c] = { '€': ['fr', 'FR'], $: ['en', 'US'], '£': ['en', 'GB'] }[cur]!;
+    const sym = `<number:currency-symbol number:language="${l}" number:country="${c}">${cur}</number:currency-symbol>`;
+    return `<number:currency-style style:name="${name}">${sec.indexOf(cur) < sec.search(/[#0]/) ? sym + numberEl : `${numberEl}<number:text> </number:text>${sym}`}</number:currency-style>`;
+  }
   if (/E\+/i.test(sec)) return `<number:number-style style:name="${name}"><number:scientific-number number:decimal-places="${dec}" number:min-integer-digits="1" number:min-exponent-digits="2"/></number:number-style>`;
   const suffix = /"([^"]*)"\s*$/.exec(sec)?.[1];
   return `<number:number-style style:name="${name}">${numberEl}${suffix ? `<number:text>${esc(' ' + suffix.trim())}</number:text>` : ''}</number:number-style>`;

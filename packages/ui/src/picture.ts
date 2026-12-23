@@ -2,6 +2,7 @@
 // bordure, coins arrondis, ombre, compression. Tout se fait sur l'appareil (canvas), sans réseau.
 // L'image d'origine est gardée : les réglages ne sont « cuits » dans les pixels qu'à l'enregistrement.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from './i18n';
 import { h } from './dom';
 import { openDialog } from './dialog';
 
@@ -39,7 +40,7 @@ export function loadImage(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error('image illisible'));
+    img.onerror = () => reject(new Error($L('image illisible')));
     img.src = src;
   });
 }
@@ -206,7 +207,7 @@ export async function flattenPicture(src: string, fx: PicFx | null | undefined):
 }
 
 // ---------- Boîte « Rogner » ----------
-const RATIOS: [string, number][] = [['Libre', 0], ['Carré 1:1', 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]];
+const RATIOS: [string, number][] = [[$L('Libre'), 0], [$L('Carré 1:1'), 1], ['4:3', 4 / 3], ['3:4', 3 / 4], ['16:9', 16 / 9], ['9:16', 9 / 16]];
 /** Rogner : rectangle à poignées sur l'image tournée ; renvoie le nouveau rognage, ou `null` si annulé. */
 export async function cropDialog(src: string, fx: PicFx | null | undefined): Promise<Crop | null> {
   const f = clean(fx);
@@ -237,7 +238,7 @@ export async function cropDialog(src: string, fx: PicFx | null | undefined): Pro
     } }, label);
     return b;
   });
-  const reset = h('button', { class: 'ui-button', onclick: () => { c = { x: 0, y: 0, w: 1, h: 1 }; fitRatio(); draw(); } }, 'Tout afficher');
+  const reset = h('button', { class: 'ui-button', onclick: () => { c = { x: 0, y: 0, w: 1, h: 1 }; fitRatio(); draw(); } }, $L('Tout afficher'));
   draw();
 
   let drag: { d: string; px: number; py: number; c0: Crop } | null = null;
@@ -275,11 +276,11 @@ export async function cropDialog(src: string, fx: PicFx | null | undefined): Pro
 
   return new Promise((resolve) => {
     let done = false;
-    openDialog('Rogner l’image', h('div', { class: 'crop-dlg' },
-      h('p', { class: 'crop-help' }, 'Faites glisser les poignées pour choisir la partie à garder. L’image d’origine est conservée : vous pourrez revenir en arrière.'),
+    openDialog($L('Rogner l’image'), h('div', { class: 'crop-dlg' },
+      h('p', { class: 'crop-help' }, $L('Faites glisser les poignées pour choisir la partie à garder. L’image d’origine est conservée : vous pourrez revenir en arrière.')),
       stage, h('div', { class: 'crop-ratios' }, ...ratioBtns, reset)), [
-      { label: 'Annuler' },
-      { label: 'Rogner', primary: true, action: () => {
+      { label: $L('Annuler') },
+      { label: $L('Rogner'), primary: true, action: () => {
         done = true;
         const r = (v: number) => Math.round(v * 10000) / 10000;
         const full = c.x < 0.001 && c.y < 0.001 && c.w > 0.999 && c.h > 0.999;
@@ -309,35 +310,35 @@ export async function formatPictureDialog(src: string, cur: PictureFormat, opts:
     return [r, out];
   };
   const colorSel = h('select', { class: 'ui-input', onchange: () => { fx.color = colorSel.value as ColorMode; void refresh(); } },
-    h('option', { value: 'normal' }, 'Couleurs d’origine'), h('option', { value: 'gray' }, 'Nuances de gris'), h('option', { value: 'bw' }, 'Noir et blanc'));
+    h('option', { value: 'normal' }, $L('Couleurs d’origine')), h('option', { value: 'gray' }, $L('Nuances de gris')), h('option', { value: 'bw' }, $L('Noir et blanc')));
   colorSel.value = fx.color ?? 'normal';
   const bw = h('select', { class: 'ui-input', onchange: () => { const v = Number(bw.value); fx.border = v ? { color: bc.value, width: v } : undefined; void refresh(); } },
-    ...[['0', 'Aucune'], ['1', 'Fine (1 px)'], ['2', 'Moyenne (2 px)'], ['4', 'Épaisse (4 px)'], ['8', 'Très épaisse (8 px)']].map(([v, l]) => h('option', { value: v }, l)));
+    ...[['0', $L('Aucune')], ['1', $L('Fine (1 px)')], ['2', $L('Moyenne (2 px)')], ['4', $L('Épaisse (4 px)')], ['8', $L('Très épaisse (8 px)')]].map(([v, l]) => h('option', { value: v }, l)));
   bw.value = String(fx.border?.width ?? 0);
   if (![...bw.options].some((o) => o.value === bw.value)) bw.append(h('option', { value: bw.value }, `${bw.value} px`));
   const bc = h('input', { type: 'color', value: fx.border?.color ?? '#404040', oninput: () => { if (fx.border) fx.border = { ...fx.border, color: bc.value }; void refresh(); } });
   const shadow = h('input', { type: 'checkbox', onchange: () => { fx.shadow = shadow.checked || undefined; void refresh(); } });
   shadow.checked = !!fx.shadow;
-  const alt = h('textarea', { class: 'ui-input pf-alt', rows: '3', placeholder: 'Décrivez l’image en une ou deux phrases (lue par les lecteurs d’écran).' }, cur.alt);
+  const alt = h('textarea', { class: 'ui-input pf-alt', rows: '3', placeholder: $L('Décrivez l’image en une ou deux phrases (lue par les lecteurs d’écran).') }, cur.alt);
   const width = h('input', { type: 'number', class: 'ui-input', min: '0.5', max: '60', step: '0.1', value: cur.width ? (cur.width / 37.8).toFixed(1) : '' });
   const body = h('div', { class: 'pf-dlg' },
     h('div', { class: 'pf-preview' }, prev),
     h('div', { class: 'pf-fields' },
-      h('div', { class: 'pf-title' }, 'Couleur'),
-      row('Couleur', colorSel),
-      row('Luminosité', ...range(-100, 100, fx.bright ?? 0, (v) => { fx.bright = v || undefined; })),
-      row('Contraste', ...range(-100, 100, fx.contrast ?? 0, (v) => { fx.contrast = v || undefined; })),
+      h('div', { class: 'pf-title' }, $L('Couleur')),
+      row($L('Couleur'), colorSel),
+      row($L('Luminosité'), ...range(-100, 100, fx.bright ?? 0, (v) => { fx.bright = v || undefined; })),
+      row($L('Contraste'), ...range(-100, 100, fx.contrast ?? 0, (v) => { fx.contrast = v || undefined; })),
       h('div', { class: 'pf-title' }, 'Style'),
-      row('Bordure', bw, bc),
-      row('Coins arrondis', ...range(0, 50, Math.round((fx.radius ?? 0) * 100), (v) => { fx.radius = v ? v / 100 : undefined; })),
-      row('Ombre', shadow),
-      ...(opts.widthLabel !== false && cur.width ? [h('div', { class: 'pf-title' }, 'Taille'), row('Largeur (cm)', width)] : []),
-      h('div', { class: 'pf-title' }, 'Texte de remplacement'), alt));
+      row($L('Bordure'), bw, bc),
+      row($L('Coins arrondis'), ...range(0, 50, Math.round((fx.radius ?? 0) * 100), (v) => { fx.radius = v ? v / 100 : undefined; })),
+      row($L('Ombre'), shadow),
+      ...(opts.widthLabel !== false && cur.width ? [h('div', { class: 'pf-title' }, $L('Taille')), row($L('Largeur (cm)'), width)] : []),
+      h('div', { class: 'pf-title' }, $L('Texte de remplacement')), alt));
   await refresh();
   return new Promise((resolve) => {
     let done = false;
-    openDialog('Format de l’image', body, [
-      { label: 'Annuler' },
+    openDialog($L('Format de l’image'), body, [
+      { label: $L('Annuler') },
       { label: 'OK', primary: true, action: () => {
         done = true;
         const wcm = parseFloat(width.value.replace(',', '.'));
@@ -349,9 +350,9 @@ export async function formatPictureDialog(src: string, cur: PictureFormat, opts:
 
 /** Menu de choix de compression, commun aux applications. */
 export const COMPRESS_LEVELS: { label: string; side: number; quality: number }[] = [
-  { label: 'Courrier électronique (léger, 1 024 px)', side: 1024, quality: 0.78 },
-  { label: 'Écran (1 600 px)', side: 1600, quality: 0.82 },
-  { label: 'Impression (2 400 px)', side: 2400, quality: 0.88 },
+  { label: $L('Courrier électronique (léger, 1 024 px)'), side: 1024, quality: 0.78 },
+  { label: $L('Écran (1 600 px)'), side: 1600, quality: 0.82 },
+  { label: $L('Impression (2 400 px)'), side: 2400, quality: 0.88 },
 ];
 
 /** Réglages Word (rognage, rotation, miroir, couleurs, contour, ombre) d'une image en DrawingML. */

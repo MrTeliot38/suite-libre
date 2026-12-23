@@ -1,8 +1,9 @@
 // Calcul des formules : évaluation, recalcul du classeur et bibliothèque de fonctions.
 // SPDX-License-Identifier: MPL-2.0
+import { lang } from '@suite/ui/i18n';
 import { CellError, Sheet, Workbook, type Scalar } from './model';
 import { parse, MAX_ROW, MAX_COL, type Node } from './formula';
-import { dateToSerial, formatValue, generalNumber, nowSerial, parseFrNumber, parseInput, serialToParts, todaySerial } from './numfmt';
+import { boolText, dateToSerial, formatValue, generalNumber, nowSerial, parseNumber, parseInput, serialToParts, todaySerial } from './numfmt';
 
 const E = {
   div0: new CellError('#DIV/0!'), value: new CellError('#VALUE!'), ref: new CellError('#REF!'), name: new CellError('#NAME?'),
@@ -200,7 +201,7 @@ function num(v: Scalar): number | CellError {
   if (isErr(v)) return v;
   const t = v.trim();
   if (t === '') return E.value;
-  const n = parseFrNumber(t);
+  const n = parseNumber(t);
   if (n !== null) return n;
   const p = parseInput(t);
   return typeof p.v === 'number' ? p.v : E.value;
@@ -208,7 +209,7 @@ function num(v: Scalar): number | CellError {
 function text(v: Scalar): string | CellError {
   if (v === null) return '';
   if (typeof v === 'string') return v;
-  if (typeof v === 'boolean') return v ? 'VRAI' : 'FAUX';
+  if (typeof v === 'boolean') return boolText(v);
   if (isErr(v)) return v;
   return generalNumber(v);
 }
@@ -320,7 +321,7 @@ function criterion(c: Scalar): (v: Scalar) => boolean {
   const m = /^(<=|>=|<>|<|>|=)?(.*)$/s.exec(c)!;
   const op = m[1] ?? '=';
   const rhs = m[2];
-  const n = parseFrNumber(rhs) ?? (rhs !== '' && typeof parseInput(rhs).v === 'number' ? parseInput(rhs).v as number : null);
+  const n = parseNumber(rhs) ?? (rhs !== '' && typeof parseInput(rhs).v === 'number' ? parseInput(rhs).v as number : null);
   if (n !== null) {
     return (v) => {
       if (typeof v !== 'number') return op === '<>' ;
@@ -446,6 +447,13 @@ export function frFormatToEn(code: string): string {
     else out += ch;
   }
   return out;
+}
+
+/** Format écrit par l'utilisateur, selon la langue. En anglais, un format français (fichier venu d'un autre poste) reste compris. */
+export function localFormatToEn(code: string): string {
+  if (lang === 'fr') return frFormatToEn(code);
+  const bare = code.replace(/"[^"]*"/g, '');
+  return /j|aa/i.test(bare) || /0,00(?![0#])/.test(bare) ? frFormatToEn(code) : code;
 }
 
 function pmt(rate: number, n: number, pv: number, fv = 0, type = 0): number {
@@ -626,7 +634,7 @@ const FUNCS: Record<string, Fn> = {
     const re = new RegExp(f.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.'), 'i');
     const m = re.exec(s.slice(p - 1)); return m ? m.index + p : E.value;
   },
-  TEXT: (args) => { const v = arg(args, 0); const f = argText(args, 1); if (isErr(f)) return f; if (isErr(v)) return v; const n = typeof v === 'string' ? num(v) : v; return formatValue(isErr(n) ? v : n, frFormatToEn(f)).text; },
+  TEXT: (args) => { const v = arg(args, 0); const f = argText(args, 1); if (isErr(f)) return f; if (isErr(v)) return v; const n = typeof v === 'string' ? num(v) : v; return formatValue(isErr(n) ? v : n, localFormatToEn(f)).text; },
   FIXED: (args) => { const x = argNum(args, 0), d = argNum(args, 1, 2); if (isErr(x)) return x; if (isErr(d)) return d; const noSep = bool(arg(args, 2)); return formatValue(round(x, d), (noSep === true ? '0' : '#,##0') + (d > 0 ? '.' + '0'.repeat(d) : '')).text; },
   VALUE: (args) => { const v = arg(args, 0); if (typeof v === 'number') return v; const n = num(v); return n; },
   DATEVALUE: (args) => { const v = argText(args, 0); if (isErr(v)) return v; const p = parseInput(v); return typeof p.v === 'number' ? Math.floor(p.v) : E.value; },

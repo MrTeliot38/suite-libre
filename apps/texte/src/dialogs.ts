@@ -1,5 +1,6 @@
 // Boîtes de dialogue de Texte.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale } from '@suite/ui/i18n';
 import type { Editor } from '@tiptap/core';
 import { h, openDialog, toast } from '@suite/ui';
 import { InkPad, signatures } from '@suite/ink';
@@ -26,11 +27,11 @@ export function findReplaceDialog(editor: Editor, withReplace: boolean): void {
   const info = h('div', { class: 'dlg-info' });
   const next = () => {
     const all = findAll(editor, find.value, mc.checked);
-    if (!all.length) { info.textContent = 'Aucun résultat.'; return; }
+    if (!all.length) { info.textContent = $L('Aucun résultat.'); return; }
     const cur = editor.state.selection.to;
     const hit = all.find((m) => m.from >= cur) ?? all[0];
     editor.chain().setTextSelection(hit).scrollIntoView().run();
-    info.textContent = `Résultat ${all.indexOf(hit) + 1} sur ${all.length}`;
+    info.textContent = $L('Résultat {0} sur {1}', all.indexOf(hit) + 1, all.length);
   };
   const replaceOne = () => {
     const { from: f, to: t } = editor.state.selection;
@@ -45,19 +46,19 @@ export function findReplaceDialog(editor: Editor, withReplace: boolean): void {
     let chain = editor.chain();
     for (const m of [...all].reverse()) chain = chain.insertContentAt(m, repl.value);
     chain.run();
-    info.textContent = `${all.length} remplacement(s) effectué(s).`;
+    info.textContent = $L('{0} remplacement(s) effectué(s).', all.length);
   };
   const body = h('div', {},
-    h('label', { class: 'ui-field' }, 'Rechercher', find),
-    withReplace ? h('label', { class: 'ui-field' }, 'Remplacer par', repl) : null,
-    h('label', { class: 'dlg-check' }, mc, ' Respecter la casse'),
+    h('label', { class: 'ui-field' }, $L('Rechercher'), find),
+    withReplace ? h('label', { class: 'ui-field' }, $L('Remplacer par'), repl) : null,
+    h('label', { class: 'dlg-check' }, mc, $L(' Respecter la casse')),
     info);
   find.addEventListener('keydown', (e) => { if (e.key === 'Enter') next(); });
-  openDialog(withReplace ? 'Rechercher et remplacer' : 'Rechercher', body, [
-    ...(withReplace ? [{ label: 'Tout remplacer', action: () => { replaceAll(); return false; } },
-      { label: 'Remplacer', action: () => { replaceOne(); return false; } }] : []),
-    { label: 'Suivant', primary: true, action: () => { next(); return false; } },
-    { label: 'Fermer' },
+  openDialog(withReplace ? $L('Rechercher et remplacer') : $L('Rechercher'), body, [
+    ...(withReplace ? [{ label: $L('Tout remplacer'), action: () => { replaceAll(); return false; } },
+      { label: $L('Remplacer'), action: () => { replaceOne(); return false; } }] : []),
+    { label: $L('Suivant'), primary: true, action: () => { next(); return false; } },
+    { label: $L('Fermer') },
   ]);
   find.select();
 }
@@ -71,33 +72,33 @@ export async function signatureDialog(editor: Editor): Promise<void> {
   const refresh = async () => {
     const all = await signatures.list();
     list.replaceChildren(...(all.length ? all.map((s) => h('div', { class: 'sig-item' },
-      h('button', { class: 'sig-thumb', title: `Insérer « ${s.name} »`, onclick: () => { insert(s.png); close(); } },
+      h('button', { class: 'sig-thumb', title: $L('Insérer « {0} »', s.name), onclick: () => { insert(s.png); close(); } },
         h('img', { src: s.png, alt: s.name })),
       h('span', {}, s.name),
-      h('button', { class: 'ui-button', onclick: async () => { await signatures.remove(s.id); refresh(); } }, 'Supprimer'),
-    )) : [h('p', { class: 'dlg-info' }, 'Aucune signature enregistrée. Dessinez-en une ci-dessous.')]));
+      h('button', { class: 'ui-button', onclick: async () => { await signatures.remove(s.id); refresh(); } }, $L('Supprimer')),
+    )) : [h('p', { class: 'dlg-info' }, $L('Aucune signature enregistrée. Dessinez-en une ci-dessous.'))]));
   };
   const width = Math.min(440, innerWidth - 80);
   const pad = new InkPad(width, 160);
-  const name = h('input', { class: 'ui-input', value: 'Ma signature' });
+  const name = h('input', { class: 'ui-input', value: $L('Ma signature') });
   const remember = h('input', { type: 'checkbox', checked: true });
   const body = h('div', {},
     list,
-    h('div', { class: 'sig-new' }, 'Nouvelle signature (doigt, stylet ou souris)'),
+    h('div', { class: 'sig-new' }, $L('Nouvelle signature (doigt, stylet ou souris)')),
     h('div', { class: 'sig-pad' }, pad.canvas, h('div', { class: 'sig-line' })),
     h('div', { class: 'sig-tools' },
-      h('button', { class: 'ui-button', onclick: () => pad.undo() }, 'Annuler le trait'),
-      h('button', { class: 'ui-button', onclick: () => pad.clear() }, 'Effacer'),
+      h('button', { class: 'ui-button', onclick: () => pad.undo() }, $L('Annuler le trait')),
+      h('button', { class: 'ui-button', onclick: () => pad.clear() }, $L('Effacer')),
       ...(['#1a237e', '#000000', '#0b5d1e'].map((c) => h('button', { class: 'sig-color', style: `background:${c}`,
-        'aria-label': 'Couleur de l’encre', onclick: () => { pad.color = c; } })))),
-    h('label', { class: 'ui-field' }, 'Nom', name),
-    h('label', { class: 'dlg-check' }, remember, ' Enregistrer sur cet appareil pour la réutiliser'),
-    h('p', { class: 'dlg-info' }, 'Vos signatures restent uniquement sur cet appareil. Elles ne sont jamais envoyées.'));
+        'aria-label': $L('Couleur de l’encre'), onclick: () => { pad.color = c; } })))),
+    h('label', { class: 'ui-field' }, $L('Nom'), name),
+    h('label', { class: 'dlg-check' }, remember, $L(' Enregistrer sur cet appareil pour la réutiliser')),
+    h('p', { class: 'dlg-info' }, $L('Vos signatures restent uniquement sur cet appareil. Elles ne sont jamais envoyées.')));
   await refresh();
   const close = openDialog('Signature', body, [
-    { label: 'Annuler' },
-    { label: 'Insérer', primary: true, action: () => {
-      if (pad.isEmpty) { toast('Dessinez votre signature dans le cadre.'); return false; }
+    { label: $L('Annuler') },
+    { label: $L('Insérer'), primary: true, action: () => {
+      if (pad.isEmpty) { toast($L('Dessinez votre signature dans le cadre.')); return false; }
       const png = pad.toPng();
       if (remember.checked) signatures.add(name.value.trim() || 'Signature', png);
       insert(png);
@@ -112,11 +113,11 @@ export function statsDialog(editor: Editor): void {
   let paragraphs = 0;
   editor.state.doc.descendants((n) => { if (n.isTextblock && n.textContent.trim()) paragraphs++; });
   const rows: [string, number][] = [
-    ['Mots', cc.words()], ['Caractères (espaces compris)', cc.characters()],
-    ['Caractères (sans les espaces)', text.replace(/\s/g, '').length], ['Paragraphes', paragraphs],
+    [$L('Mots'), cc.words()], [$L('Caractères (espaces compris)'), cc.characters()],
+    [$L('Caractères (sans les espaces)'), text.replace(/\s/g, '').length], [$L('Paragraphes'), paragraphs],
   ];
-  openDialog('Statistiques', h('table', { class: 'dlg-stats' },
-    ...rows.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, v.toLocaleString('fr-FR'))))));
+  openDialog($L('Statistiques'), h('table', { class: 'dlg-stats' },
+    ...rows.map(([k, v]) => h('tr', {}, h('td', {}, k), h('td', {}, v.toLocaleString(locale))))));
 }
 
 // ---------- En-tête et pied de page ----------
@@ -134,17 +135,17 @@ export function headerFooterDialog(which: 'header' | 'footer', current: HeaderFo
   const first = h('input', { type: 'checkbox', checked: differentFirst });
   const body = h('div', { class: 'hf-dialog' },
     h('div', { class: 'hf-row' },
-      h('label', { class: 'ui-field' }, 'À gauche', fields[0]),
-      h('label', { class: 'ui-field' }, 'Au centre', fields[1]),
-      h('label', { class: 'ui-field' }, 'À droite', fields[2])),
-    h('div', { class: 'sig-tools' }, 'Insérer :',
-      ...([['N° de page', '{PAGE}'], ['Nombre de pages', '{PAGES}'], ['Date', '{DATE}'], ['Titre', '{TITRE}']] as const)
+      h('label', { class: 'ui-field' }, $L('À gauche'), fields[0]),
+      h('label', { class: 'ui-field' }, $L('Au centre'), fields[1]),
+      h('label', { class: 'ui-field' }, $L('À droite'), fields[2])),
+    h('div', { class: 'sig-tools' }, $L('Insérer :'),
+      ...([[$L('N° de page'), '{PAGE}'], [$L('Nombre de pages'), '{PAGES}'], ['Date', '{DATE}'], [$L('Titre'), '{TITRE}']] as const)
         .map(([l, t]) => h('button', { class: 'ui-button', onmousedown: (e: Event) => e.preventDefault(), onclick: () => insert(t) }, l))),
-    h('label', { class: 'dlg-check' }, first, ' Première page différente (sans en-tête ni pied de page)'),
-    h('p', { class: 'dlg-info' }, 'Le même contenu s’affiche sur toutes les pages. Exemple : « Page {PAGE} sur {PAGES} ».'));
-  openDialog(which === 'header' ? 'En-tête' : 'Pied de page', body, [
-    { label: 'Supprimer', action: () => onSave({ left: '', center: '', right: '' }, first.checked) },
-    { label: 'Annuler' },
+    h('label', { class: 'dlg-check' }, first, $L(' Première page différente (sans en-tête ni pied de page)')),
+    h('p', { class: 'dlg-info' }, $L('Le même contenu s’affiche sur toutes les pages. Exemple : « Page {PAGE} sur {PAGES} ».')));
+  openDialog(which === 'header' ? $L('En-tête') : $L('Pied de page'), body, [
+    { label: $L('Supprimer'), action: () => onSave({ left: '', center: '', right: '' }, first.checked) },
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => onSave({ left: fields[0].value, center: fields[1].value, right: fields[2].value }, first.checked) },
   ]);
 }
@@ -153,9 +154,9 @@ export function headerFooterDialog(which: 'header' | 'footer', current: HeaderFo
 export function footnoteDialog(initial: string, onSave: (text: string | null) => void): void {
   const ta = h('textarea', { class: 'ui-input fn-text', rows: '4' });
   ta.value = initial;
-  openDialog('Note de bas de page', h('label', { class: 'ui-field' }, 'Texte de la note', ta), [
-    { label: 'Supprimer la note', action: () => onSave(null) },
-    { label: 'Annuler' },
+  openDialog($L('Note de bas de page'), h('label', { class: 'ui-field' }, $L('Texte de la note'), ta), [
+    { label: $L('Supprimer la note'), action: () => onSave(null) },
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => onSave(ta.value.trim()) },
   ]);
   setTimeout(() => ta.focus(), 0);

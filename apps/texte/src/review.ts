@@ -1,6 +1,7 @@
 // Révision : commentaires et suivi des modifications (ajouts, suppressions, marques de paragraphe), comme dans Word.
 // Tout est dans le document (marques et attributs) : annulation, brouillons et onglets fonctionnent sans rien de plus.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, locale } from '@suite/ui/i18n';
 import { Extension, Mark, mergeAttributes, type Editor, type JSONContent } from '@tiptap/core';
 import type { Mark as PMMark, Node as PMNode, Schema } from '@tiptap/pm/model';
 import { Fragment, Slice } from '@tiptap/pm/model';
@@ -25,7 +26,7 @@ export const authorColor = (name: string): string => COLORS[[...name].reduce((n,
 export const stampNow = (): string => `${new Date().toISOString().slice(0, 16)}:00Z`;
 export const formatStamp = (date: string): string => {
   const d = new Date(date);
-  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('fr-FR', { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(locale, { day: 'numeric', month: 'short', year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 export const initials = (name: string): string => name.split(/[\s-]+/).filter(Boolean).slice(0, 3).map((w) => w[0].toUpperCase()).join('') || '?';
 
@@ -36,7 +37,7 @@ const stampAttrs = {
 };
 const revHtml = (kind: RevKind, a: Record<string, unknown>) => ({
   class: `tc tc-${kind === 'insertion' ? 'ins' : 'del'}`, 'data-tc': '', 'data-author': a.author, 'data-date': a.date,
-  style: `--tc:${authorColor(String(a.author))}`, title: `${kind === 'insertion' ? 'Ajout' : 'Suppression'} de ${a.author}, ${formatStamp(String(a.date))}`,
+  style: `--tc:${authorColor(String(a.author))}`, title: $L('{0} de {1}, {2}', kind === 'insertion' ? $L('Ajout') : $L('Suppression'), a.author, formatStamp(String(a.date))),
 });
 export const Insertion = Mark.create({
   name: 'insertion', inclusive: false, priority: 60,

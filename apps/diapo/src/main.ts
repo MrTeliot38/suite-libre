@@ -1,11 +1,11 @@
 // Diapo : application principale (ruban, volet des diapositives, zone d'édition, notes, fichiers, diaporama).
 // SPDX-License-Identifier: MPL-2.0
+import { $L, $LX, locale, dec, lang } from '@suite/ui/i18n';
 import '@suite/ui';
 import './fonts';
 import './diapo.css';
 import { askText, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackstage, openDialog, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
-  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode, type MenuControl,
-} from '@suite/ui';
+  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode, type MenuControl, langButtons } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
 import type { ChainedCommands } from '@tiptap/core';
@@ -31,10 +31,10 @@ import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, format
 
 type SaveFormat = 'pptx' | 'odp';
 const TYPES: Record<SaveFormat, FileType> = {
-  pptx: { description: 'Présentation PowerPoint', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', extensions: ['.pptx'] },
-  odp: { description: 'Présentation OpenDocument', mime: 'application/vnd.oasis.opendocument.presentation', extensions: ['.odp'] },
+  pptx: { description: $L('Présentation PowerPoint'), mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', extensions: ['.pptx'] },
+  odp: { description: $L('Présentation OpenDocument'), mime: 'application/vnd.oasis.opendocument.presentation', extensions: ['.odp'] },
 };
-const OPENABLE: FileType[] = [{ description: 'Présentations', mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', extensions: ['.pptx', '.ppsx', '.odp'] }];
+const OPENABLE: FileType[] = [{ description: $L('Présentations'), mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', extensions: ['.pptx', '.ppsx', '.odp'] }];
 const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
 
 // ---------- Documents ouverts ----------
@@ -53,7 +53,7 @@ const shell = new Shell({
 });
 
 const blank = (): Presentation => TEMPLATES[0].make();
-cur = makeDoc(new Deck(blank()), `Présentation${counter++}`);
+cur = makeDoc(new Deck(blank()), $L('Présentation{0}', counter++));
 docs.push(cur);
 
 const editor = new SlideEditor(cur.deck, {
@@ -70,7 +70,7 @@ let thumbTimer: number | undefined;
 function scheduleThumb(): void { clearTimeout(thumbTimer); thumbTimer = window.setTimeout(() => panel.refreshCurrent(), 250); }
 
 // Notes du présentateur, sous la diapositive.
-const notes = h('textarea', { class: 'notes-input', placeholder: 'Cliquez pour ajouter des notes', 'aria-label': 'Notes du présentateur', spellcheck: 'true' }) as HTMLTextAreaElement;
+const notes = h('textarea', { class: 'notes-input', placeholder: $L('Cliquez pour ajouter des notes'), 'aria-label': $L('Notes du présentateur'), spellcheck: 'true' }) as HTMLTextAreaElement;
 notes.addEventListener('input', () => { cur.deck.begin('Notes'); cur.deck.slide.notes = notes.value; cur.deck.version++; scheduleDraft(); docTabs.render(); });
 notes.addEventListener('blur', () => cur.deck.flush());
 const notesPane = h('div', { class: 'notes-pane' }, notes);
@@ -103,16 +103,16 @@ function activate(rec: DocRec): void {
   updateUI();
 }
 function newDoc(p?: Presentation, name?: string): void {
-  show(makeDoc(new Deck(p ?? blank()), name ?? `Présentation${counter++}`));
+  show(makeDoc(new Deck(p ?? blank()), name ?? $L('Présentation{0}', counter++)));
   scheduleDraft();
 }
 function confirmDiscard(d: DocRec): Promise<'save' | 'discard' | 'cancel'> {
   return new Promise((resolve) => {
     let done = false;
-    openDialog('Diapo', h('p', {}, `Voulez-vous enregistrer les modifications apportées à « ${d.name} » ?`), [
-      { label: 'Annuler', action: () => { done = true; resolve('cancel'); } },
-      { label: 'Ne pas enregistrer', action: () => { done = true; resolve('discard'); } },
-      { label: 'Enregistrer', primary: true, action: () => { done = true; resolve('save'); } },
+    openDialog('Diapo', h('p', {}, $L('Voulez-vous enregistrer les modifications apportées à « {0} » ?', d.name)), [
+      { label: $L('Annuler'), action: () => { done = true; resolve('cancel'); } },
+      { label: $L('Ne pas enregistrer'), action: () => { done = true; resolve('discard'); } },
+      { label: $L('Enregistrer'), primary: true, action: () => { done = true; resolve('save'); } },
     ], () => { if (!done) resolve('cancel'); });
   });
 }
@@ -127,7 +127,7 @@ async function closeDoc(d: DocRec = cur): Promise<void> {
   const i = docs.indexOf(d);
   docs.splice(i, 1);
   if (docs.length) { cur = undefined as unknown as DocRec; activate(docs[Math.min(i, docs.length - 1)]); }
-  else { cur = undefined as unknown as DocRec; show(makeDoc(new Deck(blank()), `Présentation${counter++}`)); }
+  else { cur = undefined as unknown as DocRec; show(makeDoc(new Deck(blank()), $L('Présentation{0}', counter++))); }
   scheduleDraft();
 }
 const docTabs = new DocTabs({
@@ -142,19 +142,19 @@ shell.root.classList.add('has-tabs');
 // ---------- Barre d'état ----------
 const slideNo = h('span', { class: 'st-mode' });
 const zoomLabel = h('button', { class: 'st-zoom', title: 'Zoom', onclick: () => zoomMenu(zoomLabel) }, '100 %');
-const notesBtn = h('button', { class: 'st-btn with-label', title: 'Afficher ou masquer les notes', onclick: () => toggleNotes() }, icon(I.NotebookPen, 14), h('span', {}, 'Notes'));
+const notesBtn = h('button', { class: 'st-btn with-label', title: $L('Afficher ou masquer les notes'), onclick: () => toggleNotes() }, icon(I.NotebookPen, 14), h('span', {}, 'Notes'));
 shell.statusLeft.append(slideNo);
 shell.statusRight.append(notesBtn,
-  h('button', { class: 'st-btn', title: 'Mode Normal', 'aria-label': 'Mode Normal', onclick: () => setView('normal') }, icon(I.PanelLeft, 14)),
-  h('button', { class: 'st-btn', title: 'Trieuse de diapositives', 'aria-label': 'Trieuse de diapositives', onclick: () => setView('sorter') }, icon(I.LayoutGrid, 14)),
-  h('button', { class: 'st-btn', title: 'Diaporama à partir de la diapositive actuelle (Maj+F5)', 'aria-label': 'Diaporama', onclick: () => startShow(cur.deck.cur) }, icon(I.Presentation, 14)),
-  h('button', { class: 'st-btn', title: 'Zoom arrière', 'aria-label': 'Zoom arrière', onclick: () => editor.setZoom(editor.zoom - 0.1) }, icon(I.Minus, 14)),
+  h('button', { class: 'st-btn', title: $L('Mode Normal'), 'aria-label': $L('Mode Normal'), onclick: () => setView('normal') }, icon(I.PanelLeft, 14)),
+  h('button', { class: 'st-btn', title: $L('Trieuse de diapositives'), 'aria-label': $L('Trieuse de diapositives'), onclick: () => setView('sorter') }, icon(I.LayoutGrid, 14)),
+  h('button', { class: 'st-btn', title: $L('Diaporama à partir de la diapositive actuelle (Maj+F5)'), 'aria-label': $L('Diaporama'), onclick: () => startShow(cur.deck.cur) }, icon(I.Presentation, 14)),
+  h('button', { class: 'st-btn', title: $L('Zoom arrière'), 'aria-label': $L('Zoom arrière'), onclick: () => editor.setZoom(editor.zoom - 0.1) }, icon(I.Minus, 14)),
   zoomLabel,
-  h('button', { class: 'st-btn', title: 'Zoom avant', 'aria-label': 'Zoom avant', onclick: () => editor.setZoom(editor.zoom + 0.1) }, icon(I.Plus, 14)),
-  h('button', { class: 'st-btn', title: 'Ajuster la diapositive à la fenêtre', 'aria-label': 'Ajuster à la fenêtre', onclick: () => editor.setZoom('fit') }, icon(I.Maximize, 14)));
+  h('button', { class: 'st-btn', title: $L('Zoom avant'), 'aria-label': $L('Zoom avant'), onclick: () => editor.setZoom(editor.zoom + 0.1) }, icon(I.Plus, 14)),
+  h('button', { class: 'st-btn', title: $L('Ajuster la diapositive à la fenêtre'), 'aria-label': $L('Ajuster à la fenêtre'), onclick: () => editor.setZoom('fit') }, icon(I.Maximize, 14)));
 function zoomMenu(anchor: HTMLElement): void {
   openMenu(anchor, [
-    { label: 'Ajuster à la fenêtre', action: () => editor.setZoom('fit'), isActive: () => editor.fit },
+    { label: $L('Ajuster à la fenêtre'), action: () => editor.setZoom('fit'), isActive: () => editor.fit },
     ...[33, 50, 66, 75, 100, 150, 200].map((z) => ({ label: `${z} %`, action: () => editor.setZoom(z / 100), isActive: () => !editor.fit && Math.round(editor.zoom * 100) === z })),
   ]);
 }
@@ -192,7 +192,7 @@ function updateUI(): void {
     const d = cur.deck;
     ribbon.update();
     docTabs.render();
-    slideNo.textContent = `Diapositive ${d.cur + 1} sur ${d.pres.slides.length}${d.slide.hidden ? ' (masquée)' : ''}`;
+    slideNo.textContent = $L('Diapositive {0} sur {1}{2}', d.cur + 1, d.pres.slides.length, d.slide.hidden ? $L(' (masquée)') : '');
     zoomLabel.textContent = `${Math.round(editor.zoom * 100)} %`;
     if (document.activeElement !== notes) notes.value = d.slide.notes;
     document.title = `${dirty(cur) ? '• ' : ''}${cur.name}`;
@@ -207,7 +207,7 @@ function speak(): void {
   const key = `${d.slide.id}/${d.sel.join()}`;
   if (key === spoken || editor.tiptap) return;
   spoken = key;
-  announce(one ? describeObject(one) : d.sel.length > 1 ? `${d.sel.length} objets sélectionnés` : `Diapositive ${d.cur + 1}, ${slideTitle(d.slide) || 'sans titre'}`);
+  announce(one ? describeObject(one) : d.sel.length > 1 ? $L('{0} objets sélectionnés', d.sel.length) : $L('Diapositive {0}, {1}', d.cur + 1, slideTitle(d.slide) || $L('sans titre')));
 }
 /** Couleur unie la plus proche du fond, pour vérifier les contrastes (vide si le fond est une image). */
 const backColor = (s: Slide): string => { const b = slideBg(s, themeOf(cur.deck.pres)); return b.type === 'color' ? b.color : b.type === 'gradient' ? b.from : ''; };
@@ -225,7 +225,7 @@ function fmt(label: string, cmd: (c: ChainedCommands) => ChainedCommands, whole?
   const ed = editor.tiptap;
   if (ed) { cmd(ed.chain().focus()).run(); return; }
   const els = textSel();
-  if (!els.length) { toast('Sélectionnez d’abord une zone de texte ou une forme.'); return; }
+  if (!els.length) { toast($L('Sélectionnez d’abord une zone de texte ou une forme.')); return; }
   cur.deck.change(label, () => { for (const e of els) { if (whole) whole(e); else e.html = transformHtml(e.html || '<p></p>', cmd); } });
 }
 function textState(read: (ed: NonNullable<typeof editor.tiptap>) => boolean): boolean {
@@ -252,17 +252,17 @@ function curFont(): string {
 }
 function setFontSize(n: number): void {
   if (!(n > 0)) return;
-  fmt('Taille de police', (c) => c.setFontSize(`${n}pt`), (e) => { e.size = n; e.html = transformHtml(e.html || '<p></p>', (c) => c.unsetFontSize()); e.autofit = false; });
+  fmt($L('Taille de police'), (c) => c.setFontSize(`${n}pt`), (e) => { e.size = n; e.html = transformHtml(e.html || '<p></p>', (c) => c.unsetFontSize()); e.autofit = false; });
 }
 function growFont(dir: 1 | -1): void {
   const curN = parseFloat(curFontSize()) || 18;
   const next = dir > 0 ? FONT_SIZES.find((s) => s > curN) ?? curN + 8 : [...FONT_SIZES].reverse().find((s) => s < curN) ?? Math.max(1, curN - 1);
   setFontSize(next);
 }
-function setFont(f: string): void { fmt('Police', (c) => c.setFontFamily(f), (e) => { e.font = f; e.html = transformHtml(e.html || '<p></p>', (c) => c.unsetFontFamily()); }); }
-function setColor(c: string): void { fmt('Couleur de police', (x) => x.setColor(c), (e) => { e.color = c; e.html = transformHtml(e.html || '<p></p>', (x) => x.unsetColor()); }); }
+function setFont(f: string): void { fmt($L('Police'), (c) => c.setFontFamily(f), (e) => { e.font = f; e.html = transformHtml(e.html || '<p></p>', (c) => c.unsetFontFamily()); }); }
+function setColor(c: string): void { fmt($L('Couleur de police'), (x) => x.setColor(c), (e) => { e.color = c; e.html = transformHtml(e.html || '<p></p>', (x) => x.unsetColor()); }); }
 function setAlign(a: 'left' | 'center' | 'right' | 'justify'): void {
-  fmt('Aligner', (c) => c.setTextAlign(a), (e) => { e.align = a; e.html = transformHtml(e.html || '<p></p>', (c) => c.unsetTextAlign()); });
+  fmt($L('Aligner'), (c) => c.setTextAlign(a), (e) => { e.align = a; e.html = transformHtml(e.html || '<p></p>', (c) => c.unsetTextAlign()); });
 }
 function curAlign(): string {
   const ed = editor.tiptap;
@@ -271,10 +271,10 @@ function curAlign(): string {
   if (!ed && e) return e.align ?? (e.type === 'shape' ? 'center' : 'left');
   return 'left';
 }
-function setValign(v: 'top' | 'middle' | 'bottom'): void { const els = textSel(); if (els.length) cur.deck.change('Alignement vertical', () => { for (const e of els) e.valign = v; }); }
-function clearFormat(): void { fmt('Effacer la mise en forme', (c) => c.unsetAllMarks(), (e) => { e.html = transformHtml(e.html || '<p></p>', (c) => c.unsetAllMarks()); delete e.color; delete e.font; e.bold = false; }); }
-function list(kind: 'bullet' | 'ordered'): void { fmt('Liste', (c) => (kind === 'bullet' ? c.toggleBulletList() : c.toggleOrderedList())); }
-function indent(dir: 1 | -1): void { fmt('Niveau de liste', (c) => (dir > 0 ? c.sinkListItem('listItem') : c.liftListItem('listItem'))); }
+function setValign(v: 'top' | 'middle' | 'bottom'): void { const els = textSel(); if (els.length) cur.deck.change($L('Alignement vertical'), () => { for (const e of els) e.valign = v; }); }
+function clearFormat(): void { fmt($L('Effacer la mise en forme'), (c) => c.unsetAllMarks(), (e) => { e.html = transformHtml(e.html || '<p></p>', (c) => c.unsetAllMarks()); delete e.color; delete e.font; e.bold = false; }); }
+function list(kind: 'bullet' | 'ordered'): void { fmt($L('Liste'), (c) => (kind === 'bullet' ? c.toggleBulletList() : c.toggleOrderedList())); }
+function indent(dir: 1 | -1): void { fmt($L('Niveau de liste'), (c) => (dir > 0 ? c.sinkListItem('listItem') : c.liftListItem('listItem'))); }
 
 // ---------- Insertion ----------
 function center(w: number, hh: number): { x: number; y: number } {
@@ -284,7 +284,7 @@ function center(w: number, hh: number): { x: number; y: number } {
 function insertTextBox(): void {
   editor.stopEdit();
   const e: TextEl = { id: uid(), type: 'text', ...center(480, 60), w: 480, h: 60, html: '<p></p>', size: 18 };
-  cur.deck.addElement(e, 'Zone de texte');
+  cur.deck.addElement(e, $L('Zone de texte'));
   editor.startEdit(e.id, 'end');
 }
 function insertShape(kind: ShapeKind): void {
@@ -294,7 +294,7 @@ function insertShape(kind: ShapeKind): void {
   const hh = line ? 0 : kind === 'rect' || kind === 'roundRect' || kind.includes('Callout') ? 140 : kind.includes('Arrow') && !kind.startsWith('up') && !kind.startsWith('down') ? 120 : 200;
   const e: ShapeEl = { id: uid(), type: 'shape', shape: kind, ...center(w, hh), w, h: hh, html: '<p></p>', size: 18, name: shapeLabel(kind) };
   if (kind === 'upArrow' || kind === 'downArrow') { e.w = 120; e.h = 220; Object.assign(e, center(120, 220)); }
-  cur.deck.addElement(e, 'Insérer une forme');
+  cur.deck.addElement(e, $L('Insérer une forme'));
   editor.el.focus({ preventScroll: true });
 }
 async function insertPicture(file?: Blob | null): Promise<void> {
@@ -311,14 +311,14 @@ async function insertPicture(file?: Blob | null): Promise<void> {
     const e: PicEl = { id: uid(), type: 'image', src: p.src, x: Math.round(box.x + (box.w - w) / 2), y: Math.round(box.y + (box.h - hh) / 2), w, h: hh,
       name: f instanceof File ? f.name.replace(/\.[^.]+$/, '') : 'Image' };
     editor.stopEdit();
-    if (ph) cur.deck.change('Insérer une image', () => { const s = cur.deck.slide; s.elements.splice(s.elements.indexOf(ph), 1, e); });
-    else cur.deck.addElement(e, 'Insérer une image');
+    if (ph) cur.deck.change($L('Insérer une image'), () => { const s = cur.deck.slide; s.elements.splice(s.elements.indexOf(ph), 1, e); });
+    else cur.deck.addElement(e, $L('Insérer une image'));
     cur.deck.sel = [e.id];
     cur.deck.emit();
-  } catch (err) { console.error(err); toast('Cette image n’a pas pu être lue.'); }
+  } catch (err) { console.error(err); toast($L('Cette image n’a pas pu être lue.')); }
 }
 // ---------- Vidéos et sons ----------
-const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',')} Mo`;
+const mb = (n: number) => $L('{0} Mo', dec((n / 1048576).toFixed(n < 10485760 ? 1 : 0)));
 /** Prépare un fichier ; prévient si l'appareil ne sait pas le lire. */
 async function loadAv(f: File): Promise<Pick<MediaEl, 'kind' | 'media' | 'poster' | 'dur' | 'name'> & { w: number; h: number } | null> {
   const mime = avMime(f.name, f.type);
@@ -326,11 +326,11 @@ async function loadAv(f: File): Promise<Pick<MediaEl, 'kind' | 'media' | 'poster
   const media = putAv(f, mime);
   try {
     const p = await probeAv(getAv(media)!.url, kind);
-    if (f.size > 100 * 1048576) toast(`Ce fichier pèse ${mb(f.size)} : la présentation sera lourde à enregistrer et à envoyer.`, 6000);
+    if (f.size > 100 * 1048576) toast($L('Ce fichier pèse {0} : la présentation sera lourde à enregistrer et à envoyer.', mb(f.size)), 6000);
     return { kind, media, poster: p.poster ?? audioIcon(), dur: p.dur, name: f.name.replace(/\.[^.]+$/, ''), w: p.w, h: p.h };
   } catch (err) {
     console.error(err);
-    openDialog('Format non pris en charge', h('p', {}, `« ${f.name} » ne peut pas être lu sur cet appareil. Convertissez-le en ${kind === 'video' ? 'MP4 (vidéo H.264, son AAC)' : 'MP3 ou M4A'}, le format lu partout.`));
+    openDialog($L('Format non pris en charge'), h('p', {}, $L('« {0} » ne peut pas être lu sur cet appareil. Convertissez-le en {1}, le format lu partout.', f.name, kind === 'video' ? $L('MP4 (vidéo H.264, son AAC)') : $L('MP3 ou M4A'))));
     return null;
   }
 }
@@ -344,22 +344,22 @@ async function insertAv(kind: 'video' | 'audio', file?: File | null): Promise<vo
   const w = a.kind === 'video' ? Math.round(a.w * k) : 96, hh = a.kind === 'video' ? Math.round(a.h * k) : 96;
   const e: MediaEl = { id: uid(), type: 'media', kind: a.kind, media: a.media, poster: a.poster, dur: a.dur, name: a.name, ...center(w, hh), w, h: hh };
   editor.stopEdit();
-  cur.deck.addElement(e, a.kind === 'video' ? 'Insérer une vidéo' : 'Insérer un son');
+  cur.deck.addElement(e, a.kind === 'video' ? $L('Insérer une vidéo') : $L('Insérer un son'));
 }
 /** Enregistre un son au microphone et l'insère sur la diapositive. */
 async function recordSound(): Promise<void> {
   editor.stopEdit();
   let mic: Mic;
-  try { mic = await Mic.open(); } catch (err) { console.error(err); openDialog('Enregistrer un son', h('p', {}, micError(err))); return; }
+  try { mic = await Mic.open(); } catch (err) { console.error(err); openDialog($L('Enregistrer un son'), h('p', {}, micError(err))); return; }
   const box = recorderBox(mic);
   const { w: W, h: H } = SIZES[cur.deck.pres.size];
   const deck = cur.deck;
-  openDialog('Enregistrer un son', box.node, [
-    { label: 'Annuler' },
-    { label: 'Insérer', primary: true, action: () => {
+  openDialog($L('Enregistrer un son'), box.node, [
+    { label: $L('Annuler') },
+    { label: $L('Insérer'), primary: true, action: () => {
       void box.clip().then((c) => {
-        if (!c) { toast('Aucun son n’a été enregistré.'); return; }
-        deck.addElement({ id: uid(), type: 'media', kind: 'audio', media: putAv(c.blob, c.mime), poster: audioIcon(), dur: c.dur, name: 'Son enregistré', x: (W - 96) / 2, y: (H - 96) / 2, w: 96, h: 96 }, 'Enregistrer un son');
+        if (!c) { toast($L('Aucun son n’a été enregistré.')); return; }
+        deck.addElement({ id: uid(), type: 'media', kind: 'audio', media: putAv(c.blob, c.mime), poster: audioIcon(), dur: c.dur, name: $L('Son enregistré'), x: (W - 96) / 2, y: (H - 96) / 2, w: 96, h: 96 }, $L('Enregistrer un son'));
       }).catch((err) => { console.error(err); toast(micError(err)); });
     } },
   ], box.close);
@@ -367,27 +367,27 @@ async function recordSound(): Promise<void> {
 /** Diaporama avec enregistrement de la voix, diapositive par diapositive. */
 async function recordShow(from: number): Promise<void> {
   if (showing) return;
-  if (cur.deck.pres.slides.every((s) => s.hidden)) { toast('Toutes les diapositives sont masquées.'); return; }
+  if (cur.deck.pres.slides.every((s) => s.hidden)) { toast($L('Toutes les diapositives sont masquées.')); return; }
   let mic: Mic;
-  try { mic = await Mic.open(); } catch (err) { console.error(err); openDialog('Enregistrer la voix', h('p', {}, micError(err))); return; }
+  try { mic = await Mic.open(); } catch (err) { console.error(err); openDialog($L('Enregistrer la voix'), h('p', {}, micError(err))); return; }
   if (showing) { mic.close(); return; }
   const deck = cur.deck;
   const rec = new Narrator(mic, () => showing?.exit());
   startShow(from, false, rec, () => void rec.finish().then((takes) => keepTakes(deck, takes)));
 }
 function keepTakes(deck: typeof cur.deck, takes: Map<string, Take>): void {
-  if (!takes.size) { toast('Aucune voix n’a été enregistrée.'); return; }
+  if (!takes.size) { toast($L('Aucune voix n’a été enregistrée.')); return; }
   const auto = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
   const total = [...takes.values()].reduce((a, t) => a + t.dur, 0);
-  openDialog('Garder l’enregistrement ?', h('div', {},
-    h('p', {}, `${takes.size > 1 ? `${takes.size} diapositives enregistrées` : 'Une diapositive enregistrée'}, durée totale ${timeText(total)}. Pendant le diaporama, votre voix démarrera seule sur chacune.`),
-    h('label', { style: 'display:flex;gap:8px;align-items:center' }, auto, ' Passer à la diapositive suivante à la fin de la voix')), [
-    { label: 'Ne pas garder' },
-    { label: 'Garder', primary: true, action: () => {
+  openDialog($L('Garder l’enregistrement ?'), h('div', {},
+    h('p', {}, $L('{0}, durée totale {1}. Pendant le diaporama, votre voix démarrera seule sur chacune.', takes.size > 1 ? $L('{0} diapositives enregistrées', takes.size) : $L('Une diapositive enregistrée'), timeText(total))),
+    h('label', { style: 'display:flex;gap:8px;align-items:center' }, auto, $L(' Passer à la diapositive suivante à la fin de la voix'))), [
+    { label: $L('Ne pas garder') },
+    { label: $L('Garder'), primary: true, action: () => {
       const { w: W, h: H } = SIZES[deck.pres.size];
       const icon = audioIcon();
       const media = new Map([...takes].map(([id, t]) => [id, putAv(t.blob, t.mime)]));
-      deck.change('Enregistrer la voix', (p) => {
+      deck.change($L('Enregistrer la voix'), (p) => {
         for (const s of p.slides) {
           const t = takes.get(s.id);
           if (!t) continue;
@@ -401,8 +401,8 @@ function keepTakes(deck: typeof cur.deck, takes: Map<string, Take>): void {
 }
 function clearNarration(all: boolean): void {
   const idx = all ? cur.deck.pres.slides.map((_, i) => i) : cur.deck.targets();
-  if (!idx.some((i) => cur.deck.pres.slides[i].elements.some(isNarration))) { toast(all ? 'Cette présentation ne contient pas de voix enregistrée.' : 'Cette diapositive ne contient pas de voix enregistrée.'); return; }
-  cur.deck.change('Effacer la voix', (p) => {
+  if (!idx.some((i) => cur.deck.pres.slides[i].elements.some(isNarration))) { toast(all ? $L('Cette présentation ne contient pas de voix enregistrée.') : $L('Cette diapositive ne contient pas de voix enregistrée.')); return; }
+  cur.deck.change($L('Effacer la voix'), (p) => {
     for (const i of idx) {
       const s = p.slides[i];
       if (!s.elements.some(isNarration)) continue;
@@ -418,18 +418,18 @@ function setAv(patch: Partial<MediaEl>, label: string): void { const e = avSel()
 function avDialog(mode: 'play' | 'trim' | 'poster', e = avSel()): void {
   if (!e) return;
   const f = getAv(e.media);
-  if (!f) { toast('Le fichier de cet objet n’est plus disponible.'); return; }
+  if (!f) { toast($L('Le fichier de cet objet n’est plus disponible.')); return; }
   const m = h(e.kind, { controls: true, src: f.url, class: 'av-preview', playsinline: true }) as HTMLMediaElement;
   m.volume = e.volume ?? 1;
   const start = e.from ?? 0;
   m.addEventListener('loadedmetadata', () => { m.currentTime = start; });
   const stop = () => { m.pause(); m.removeAttribute('src'); m.load(); };
-  if (mode === 'play') { openDialog(e.name ?? 'Lecture', h('div', {}, m), [{ label: 'Fermer' }], stop); void m.play().catch(() => {}); return; }
+  if (mode === 'play') { openDialog(e.name ?? $L('Lecture'), h('div', {}, m), [{ label: $L('Fermer') }], stop); void m.play().catch(() => {}); return; }
   if (mode === 'poster') {
-    openDialog('Image d’aperçu', h('div', {}, m, h('p', { class: 'muted' }, 'Arrêtez la vidéo sur l’image à montrer avant la lecture.')), [
-      { label: 'Annuler' },
-      { label: 'Utiliser cette image', primary: true, action: () => {
-        void probeAv(f.url, 'video', m.currentTime).then((p) => { if (p.poster) cur.deck.update(e.id, { poster: p.poster } as Partial<El>, 'Image d’aperçu'); }).catch(() => toast('Cette image n’a pas pu être capturée.'));
+    openDialog($L('Image d’aperçu'), h('div', {}, m, h('p', { class: 'muted' }, $L('Arrêtez la vidéo sur l’image à montrer avant la lecture.'))), [
+      { label: $L('Annuler') },
+      { label: $L('Utiliser cette image'), primary: true, action: () => {
+        void probeAv(f.url, 'video', m.currentTime).then((p) => { if (p.poster) cur.deck.update(e.id, { poster: p.poster } as Partial<El>, $L('Image d’aperçu')); }).catch(() => toast($L('Cette image n’a pas pu être capturée.')));
       } },
     ], stop);
     return;
@@ -437,15 +437,15 @@ function avDialog(mode: 'play' | 'trim' | 'poster', e = avSel()): void {
   const dur = e.dur ?? 0;
   const num = (v: number) => h('input', { type: 'number', class: 'ui-input', min: '0', max: String(dur), step: '0.1', value: String(Math.round(v * 10) / 10) }) as HTMLInputElement;
   const from = num(start), to = num(e.to ?? dur);
-  const here = (i: HTMLInputElement) => h('button', { class: 'ui-btn', onclick: () => { i.value = String(Math.round(m.currentTime * 10) / 10); } }, 'Position actuelle');
-  openDialog(e.kind === 'video' ? 'Découper la vidéo' : 'Découper le son', h('div', { class: 'fc-grid' }, m,
-    h('label', { class: 'ui-field' }, 'Début (secondes) : ', from), here(from), h('label', { class: 'ui-field' }, 'Fin (secondes) : ', to), here(to),
-    h('p', { class: 'muted' }, `Durée du fichier : ${timeText(dur)}. Le fichier n’est pas modifié : seul le passage choisi est lu.`)), [
-    { label: 'Annuler' },
+  const here = (i: HTMLInputElement) => h('button', { class: 'ui-btn', onclick: () => { i.value = String(Math.round(m.currentTime * 10) / 10); } }, $L('Position actuelle'));
+  openDialog(e.kind === 'video' ? $L('Découper la vidéo') : $L('Découper le son'), h('div', { class: 'fc-grid' }, m,
+    h('label', { class: 'ui-field' }, $L('Début (secondes) : '), from), here(from), h('label', { class: 'ui-field' }, $L('Fin (secondes) : '), to), here(to),
+    h('p', { class: 'muted' }, $L('Durée du fichier : {0}. Le fichier n’est pas modifié : seul le passage choisi est lu.', timeText(dur)))), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const a = Math.max(0, Number(from.value) || 0), b = Math.min(dur, Number(to.value) || dur);
-      if (b - a < 0.2) { toast('La fin doit être après le début.'); return false; }
-      cur.deck.update(e.id, { from: a > 0.05 ? a : undefined, to: b < dur - 0.06 ? b : undefined } as Partial<El>, 'Découper');
+      if (b - a < 0.2) { toast($L('La fin doit être après le début.')); return false; }
+      cur.deck.update(e.id, { from: a > 0.05 ? a : undefined, to: b < dur - 0.06 ? b : undefined } as Partial<El>, $L('Découper'));
     } },
   ], stop);
 }
@@ -454,30 +454,30 @@ async function replaceAv(): Promise<void> {
   const f = e && await pickAv(e.kind);
   const a = f && await loadAv(f);
   if (!e || !a) return;
-  if (a.kind !== e.kind) { toast(e.kind === 'video' ? 'Choisissez une vidéo.' : 'Choisissez un son.'); return; }
+  if (a.kind !== e.kind) { toast(e.kind === 'video' ? $L('Choisissez une vidéo.') : $L('Choisissez un son.')); return; }
   cur.deck.update(e.id, { media: a.media, poster: a.poster, dur: a.dur, name: a.name, from: undefined, to: undefined,
-    ...(a.kind === 'video' ? { h: Math.round(e.w * (a.h / a.w)) } : {}) } as Partial<El>, 'Remplacer le fichier');
+    ...(a.kind === 'video' ? { h: Math.round(e.w * (a.h / a.w)) } : {}) } as Partial<El>, $L('Remplacer le fichier'));
 }
 function saveAv(): void {
   const e = avSel(), f = e && getAv(e.media);
   if (!e || !f) return;
   const ext = avExt(f.mime);
-  void saveFile(`${e.name ?? 'media'}.${ext}`, f.blob, { description: e.kind === 'video' ? 'Vidéo' : 'Son', mime: f.mime, extensions: [`.${ext}`] });
+  void saveFile(`${e.name ?? 'media'}.${ext}`, f.blob, { description: e.kind === 'video' ? $L('Vidéo') : $L('Son'), mime: f.mime, extensions: [`.${ext}`] });
 }
 
 function insertTable(): void {
   const rows = h('input', { type: 'number', class: 'ui-input', min: '1', max: '30', value: '4' }) as HTMLInputElement;
   const cols = h('input', { type: 'number', class: 'ui-input', min: '1', max: '12', value: '3' }) as HTMLInputElement;
-  openDialog('Insérer un tableau', h('div', { class: 'fc-grid' },
-    h('label', { class: 'ui-field' }, 'Nombre de colonnes : ', cols), h('label', { class: 'ui-field' }, 'Nombre de lignes : ', rows)), [
-    { label: 'Annuler' },
+  openDialog($L('Insérer un tableau'), h('div', { class: 'fc-grid' },
+    h('label', { class: 'ui-field' }, $L('Nombre de colonnes : '), cols), h('label', { class: 'ui-field' }, $L('Nombre de lignes : '), rows)), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const r = Math.max(1, Math.min(30, Number(rows.value) || 4)), c = Math.max(1, Math.min(12, Number(cols.value) || 3));
       const W = SIZES[cur.deck.pres.size].w;
       const w = Math.min(W - 176, c * 240), hh = r * 46;
       const e: TableEl = { id: uid(), type: 'table', ...center(w, hh), w, h: hh, rows: Array.from({ length: r }, () => Array.from({ length: c }, () => '')), cols: Array.from({ length: c }, () => 1), header: true, banded: true, size: 18 };
       editor.stopEdit();
-      cur.deck.addElement(e, 'Insérer un tableau');
+      cur.deck.addElement(e, $L('Insérer un tableau'));
       editTable(e);
     } },
   ]);
@@ -486,7 +486,7 @@ function insertTable(): void {
  * Grille de saisie : une grille de champs, plus simple au doigt qu'une sélection de cellules.
  * Entrée et les flèches haut/bas changent de ligne ; des cellules copiées dans Tableur ou Excel se collent d'un coup.
  */
-function gridEditor(rows: string[][], min: number, label = (i: number, j: number) => `Ligne ${i + 1}, colonne ${j + 1}`): HTMLElement {
+function gridEditor(rows: string[][], min: number, label = (i: number, j: number) => $L('Ligne {0}, colonne {1}', i + 1, j + 1)): HTMLElement {
   const grid = h('div', { class: 'tbl-edit' });
   const field = (i: number, j: number) => grid.querySelectorAll('tr')[i]?.querySelectorAll('input')[j];
   const go = (i: number, j: number) => { const f = field(i, j); f?.focus(); f?.select(); };
@@ -516,8 +516,8 @@ function gridEditor(rows: string[][], min: number, label = (i: number, j: number
   draw();
   const btn = (text: string, fn: () => void) => h('button', { class: 'ui-btn', onclick: () => { fn(); draw(); } }, text);
   return h('div', {}, h('div', { class: 'tbl-tools' },
-    btn('+ Ligne', () => rows.push(rows[0].map(() => ''))), btn('− Ligne', () => { if (rows.length > min) rows.pop(); }),
-    btn('+ Colonne', () => { for (const r of rows) r.push(''); }), btn('− Colonne', () => { if (rows[0].length > min) for (const r of rows) r.pop(); })), grid);
+    btn($L('+ Ligne'), () => rows.push(rows[0].map(() => ''))), btn($L('− Ligne'), () => { if (rows.length > min) rows.pop(); }),
+    btn($L('+ Colonne'), () => { for (const r of rows) r.push(''); }), btn($L('− Colonne'), () => { if (rows[0].length > min) for (const r of rows) r.pop(); })), grid);
 }
 function openElement(e: El): void {
   if (e.type === 'table') editTable(e);
@@ -526,12 +526,12 @@ function openElement(e: El): void {
 }
 function editTable(t: TableEl): void {
   const rows = t.rows.map((r) => [...r]);
-  openDialog('Modifier le tableau', gridEditor(rows, 1), [
-    { label: 'Annuler' },
+  openDialog($L('Modifier le tableau'), gridEditor(rows, 1), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const hh = Math.max(t.h, rows.length * 40);
       const cols = rows[0].map((_, j) => t.cols[j] ?? 1);
-      cur.deck.update(t.id, { rows, cols, h: rows.length === t.rows.length ? t.h : hh } as Partial<El>, 'Modifier le tableau');
+      cur.deck.update(t.id, { rows, cols, h: rows.length === t.rows.length ? t.h : hh } as Partial<El>, $L('Modifier le tableau'));
     } },
   ]);
 }
@@ -547,64 +547,64 @@ function addChart(c: Pick<ChartEl, 'kind' | 'cats' | 'series'> & Partial<ChartEl
   const box = free ? { x: free.x, y: free.y, w: free.w, h: free.h } : { ...center(w, hh), w, h: hh };
   const e: ChartEl = { id: uid(), type: 'chart', ...box, ...c };
   editor.stopEdit();
-  cur.deck.addElement(e, 'Insérer un graphique');
-  if (free) { cur.deck.change('Insérer un graphique', () => { const els = cur.deck.slide.elements; els.splice(els.indexOf(free), 1); }); cur.deck.sel = [e.id]; cur.deck.emit(); }
+  cur.deck.addElement(e, $L('Insérer un graphique'));
+  if (free) { cur.deck.change($L('Insérer un graphique'), () => { const els = cur.deck.slide.elements; els.splice(els.indexOf(free), 1); }); cur.deck.sel = [e.id]; cur.deck.emit(); }
   return e;
 }
 const insertChart = (kind: ChartKind) => editChart(addChart({ kind, ...sampleChart(kind) }));
 /** Pose un graphique d'un classeur (déjà fait dans Tableur ou Excel), ou en crée un d'après une feuille. */
 async function chartFromFile(target?: ChartEl): Promise<void> {
-  const f = await openFile([{ description: 'Classeur', mime: 'application/octet-stream', extensions: ['.xlsx', '.xlsm', '.ods', '.csv', '.tsv'] }]);
+  const f = await openFile([{ description: $L('Classeur'), mime: 'application/octet-stream', extensions: ['.xlsx', '.xlsm', '.ods', '.csv', '.tsv'] }]);
   if (f) await useChartFile(f.name, f.data, target);
 }
 async function useChartFile(name: string, data: ArrayBuffer, target?: ChartEl): Promise<void> {
   let list: { label: string; c: NonNullable<ReturnType<Awaited<ReturnType<typeof chartSources>>[number]['make']>> }[];
   try { list = (await chartSources(name, data)).flatMap((s) => { const c = s.make(); return c ? [{ label: s.label, c }] : []; }); } catch (e) {
     console.error(e);
-    openDialog('Impossible d’ouvrir le classeur', h('p', {}, `« ${name} » n’a pas pu être lu. Choisissez un fichier .xlsx, .ods ou .csv.`));
+    openDialog($L('Impossible d’ouvrir le classeur'), h('p', {}, $L('« {0} » n’a pas pu être lu. Choisissez un fichier .xlsx, .ods ou .csv.', name)));
     return;
   }
-  if (!list.length) { openDialog('Aucune donnée à représenter', h('p', {}, `« ${name} » ne contient ni graphique, ni colonne de nombres.`)); return; }
+  if (!list.length) { openDialog($L('Aucune donnée à représenter'), h('p', {}, $L('« {0} » ne contient ni graphique, ni colonne de nombres.', name))); return; }
   const use = (c: (typeof list)[number]['c']) => {
-    if (target) cur.deck.update(target.id, { cats: c.cats, series: c.series, fmt: c.fmt } as Partial<El>, 'Données du graphique');
+    if (target) cur.deck.update(target.id, { cats: c.cats, series: c.series, fmt: c.fmt } as Partial<El>, $L('Données du graphique'));
     else addChart(c);
   };
   if (list.length === 1) { use(list[0].c); return; }
-  const pick = h('select', { class: 'ui-input', size: String(Math.min(8, list.length)), 'aria-label': 'Graphique ou feuille' }, ...list.map((x, i) => h('option', { value: String(i), selected: i === 0 }, x.label))) as HTMLSelectElement;
-  openDialog('Choisir dans le classeur', h('label', { class: 'ui-field' }, `Contenu de « ${name} »`, pick), [{ label: 'Annuler' }, { label: 'OK', primary: true, action: () => use(list[Math.max(0, pick.selectedIndex)].c) }]);
+  const pick = h('select', { class: 'ui-input', size: String(Math.min(8, list.length)), 'aria-label': $L('Graphique ou feuille') }, ...list.map((x, i) => h('option', { value: String(i), selected: i === 0 }, x.label))) as HTMLSelectElement;
+  openDialog($L('Choisir dans le classeur'), h('label', { class: 'ui-field' }, $L('Contenu de « {0} »', name), pick), [{ label: $L('Annuler') }, { label: 'OK', primary: true, action: () => use(list[Math.max(0, pick.selectedIndex)].c) }]);
 }
 function editChart(c: ChartEl): void {
   const rows = toGrid(c), scatter = c.kind === 'scatter';
-  openDialog('Données du graphique', h('div', {},
-    h('p', { class: 'dlg-hint' }, `${scatter ? 'Première colonne : les abscisses.' : 'Première colonne : les catégories.'} Première ligne : le nom des séries. Vous pouvez coller des cellules copiées dans Tableur ou Excel.`),
-    gridEditor(rows, 2, (i, j) => (i === 0 ? (j === 0 ? 'Coin de la grille' : `Nom de la série ${j}`) : j === 0 ? `Catégorie ${i}` : `Série ${j}, valeur ${i}`))), [
-    { label: 'Annuler' },
+  openDialog($L('Données du graphique'), h('div', {},
+    h('p', { class: 'dlg-hint' }, $L('{0} Première ligne : le nom des séries. Vous pouvez coller des cellules copiées dans Tableur ou Excel.', scatter ? $L('Première colonne : les abscisses.') : $L('Première colonne : les catégories.'))),
+    gridEditor(rows, 2, (i, j) => (i === 0 ? (j === 0 ? $L('Coin de la grille') : $L('Nom de la série {0}', j)) : j === 0 ? $L('Catégorie {0}', i) : $L('Série {0}, valeur {1}', j, i)))), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const d = fromGrid(rows, c.series);
-      if (!d.series.some((s) => s.values.some((v) => v !== null))) { toast('Saisissez au moins un nombre.'); return false; }
-      cur.deck.update(c.id, d as Partial<El>, 'Données du graphique');
+      if (!d.series.some((s) => s.values.some((v) => v !== null))) { toast($L('Saisissez au moins un nombre.')); return false; }
+      cur.deck.update(c.id, d as Partial<El>, $L('Données du graphique'));
       return true;
     } },
   ]);
 }
 async function chartTitle(): Promise<void> {
   const c = chartSel();
-  const t = c && await askText('Titre du graphique', 'Laissez vide pour ne pas afficher de titre', c.title ?? '');
-  if (c && t !== null && t !== undefined) cur.deck.update(c.id, { title: t.trim() || undefined } as Partial<El>, 'Titre du graphique');
+  const t = c && await askText($L('Titre du graphique'), $L('Laissez vide pour ne pas afficher de titre'), c.title ?? '');
+  if (c && t !== null && t !== undefined) cur.deck.update(c.id, { title: t.trim() || undefined } as Partial<El>, $L('Titre du graphique'));
 }
 async function chartAlt(): Promise<void> {
   const c = chartSel();
-  const t = c && await askText('Texte de remplacement', 'Décrivez ce que montre le graphique pour les personnes qui utilisent un lecteur d’écran', c.alt ?? chartSummary(c));
-  if (c && t !== null && t !== undefined) cur.deck.update(c.id, { alt: t.trim() && t.trim() !== chartSummary(c) ? t.trim() : undefined } as Partial<El>, 'Texte de remplacement');
+  const t = c && await askText($L('Texte de remplacement'), $L('Décrivez ce que montre le graphique pour les personnes qui utilisent un lecteur d’écran'), c.alt ?? chartSummary(c));
+  if (c && t !== null && t !== undefined) cur.deck.update(c.id, { alt: t.trim() && t.trim() !== chartSummary(c) ? t.trim() : undefined } as Partial<El>, $L('Texte de remplacement'));
 }
 
 // ---------- Objets : forme, organisation ----------
-function setFill(c: string | null): void { const els = sel().filter((e) => e.type === 'shape' || e.type === 'text'); if (els.length) cur.deck.change('Remplissage', () => { for (const e of els) (e as ShapeEl).fill = c; }); }
+function setFill(c: string | null): void { const els = sel().filter((e) => e.type === 'shape' || e.type === 'text'); if (els.length) cur.deck.change($L('Remplissage'), () => { for (const e of els) (e as ShapeEl).fill = c; }); }
 function setLine(patch: { color?: string; width?: number; dash?: 'solid' | 'dash' | 'dot' } | null): void {
   const els = sel().filter((e) => e.type === 'shape' || e.type === 'text') as (ShapeEl | TextEl)[];
   if (!els.length) return;
   const t = themeOf(cur.deck.pres);
-  cur.deck.change('Contour', () => {
+  cur.deck.change($L('Contour'), () => {
     for (const e of els) {
       if (!patch) { e.line = null; continue; }
       const base = e.line ?? { color: e.type === 'shape' && isLine(e.shape) ? t.accents[0] : '#404040', width: e.type === 'shape' && isLine(e.shape) ? 2 : 1.5 };
@@ -612,9 +612,9 @@ function setLine(patch: { color?: string; width?: number; dash?: 'solid' | 'dash
     }
   });
 }
-function rotateSel(deg: number): void { cur.deck.updateSel((e) => { e.rot = (((e.rot ?? 0) + deg) % 360 + 360) % 360 || undefined; }, 'Faire pivoter'); }
+function rotateSel(deg: number): void { cur.deck.updateSel((e) => { e.rot = (((e.rot ?? 0) + deg) % 360 + 360) % 360 || undefined; }, $L('Faire pivoter')); }
 function flipSel(hz: boolean): void {
-  cur.deck.updateSel((e) => { if (e.type === 'shape') { if (hz) e.flipH = !e.flipH || undefined; else e.flipV = !e.flipV || undefined; } }, 'Retourner');
+  cur.deck.updateSel((e) => { if (e.type === 'shape') { if (hz) e.flipH = !e.flipH || undefined; else e.flipV = !e.flipV || undefined; } }, $L('Retourner'));
 }
 function align(how: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom'): void {
   const els = sel();
@@ -626,15 +626,15 @@ function align(how: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom')
   cur.deck.updateSel((e) => {
     if (how === 'left') e.x = box.x1; else if (how === 'right') e.x = box.x2 - e.w; else if (how === 'hcenter') e.x = Math.round((box.x1 + box.x2 - e.w) / 2);
     else if (how === 'top') e.y = box.y1; else if (how === 'bottom') e.y = box.y2 - e.h; else e.y = Math.round((box.y1 + box.y2 - e.h) / 2);
-  }, 'Aligner');
+  }, $L('Aligner'));
 }
 function distribute(hz: boolean): void {
   const els = [...sel()].sort((a, b) => (hz ? a.x - b.x : a.y - b.y));
-  if (els.length < 3) { toast('Sélectionnez au moins trois objets.'); return; }
+  if (els.length < 3) { toast($L('Sélectionnez au moins trois objets.')); return; }
   const first = els[0], last = els.at(-1)!;
   const total = els.reduce((s, e) => s + (hz ? e.w : e.h), 0);
   const gap = ((hz ? last.x + last.w - first.x : last.y + last.h - first.y) - total) / (els.length - 1);
-  cur.deck.change('Distribuer', () => {
+  cur.deck.change($L('Distribuer'), () => {
     let pos = hz ? first.x : first.y;
     for (const e of els) { const live = cur.deck.el(e.id)!; if (hz) live.x = Math.round(pos); else live.y = Math.round(pos); pos += (hz ? e.w : e.h) + gap; }
   });
@@ -645,26 +645,26 @@ function sizeDialog(): void {
   const num = (v: number) => h('input', { type: 'number', class: 'ui-input', value: String(Math.round(v)), step: '1' }) as HTMLInputElement;
   const cm = (px: number) => Math.round((px / 96) * 2.54 * 100) / 100;
   const fromCm = (v: string) => Math.round((Number(v.replace(',', '.')) / 2.54) * 96);
-  const w = h('input', { class: 'ui-input', value: String(cm(e.w)).replace('.', ',') }) as HTMLInputElement;
-  const hh = h('input', { class: 'ui-input', value: String(cm(e.h)).replace('.', ',') }) as HTMLInputElement;
+  const w = h('input', { class: 'ui-input', value: dec(cm(e.w)) }) as HTMLInputElement;
+  const hh = h('input', { class: 'ui-input', value: dec(cm(e.h)) }) as HTMLInputElement;
   const rot = num(e.rot ?? 0);
   const keep = h('input', { type: 'checkbox', checked: e.type === 'image' || e.type === 'media' }) as HTMLInputElement;
   const ratio = e.w / Math.max(1, e.h);
-  w.addEventListener('input', () => { if (keep.checked) hh.value = String(cm(fromCm(w.value) / ratio)).replace('.', ','); });
-  hh.addEventListener('input', () => { if (keep.checked) w.value = String(cm(fromCm(hh.value) * ratio)).replace('.', ','); });
-  openDialog('Taille et position', h('div', { class: 'fc-grid' },
-    h('label', { class: 'ui-field' }, 'Largeur (cm) : ', w), h('label', { class: 'ui-field' }, 'Hauteur (cm) : ', hh),
-    h('label', { class: 'ui-check' }, keep, 'Conserver les proportions'),
-    h('label', { class: 'ui-field' }, 'Rotation (°) : ', rot)), [
-    { label: 'Annuler' },
+  w.addEventListener('input', () => { if (keep.checked) hh.value = dec(cm(fromCm(w.value) / ratio)); });
+  hh.addEventListener('input', () => { if (keep.checked) w.value = dec(cm(fromCm(hh.value) * ratio)); });
+  openDialog($L('Taille et position'), h('div', { class: 'fc-grid' },
+    h('label', { class: 'ui-field' }, $L('Largeur (cm) : '), w), h('label', { class: 'ui-field' }, $L('Hauteur (cm) : '), hh),
+    h('label', { class: 'ui-check' }, keep, $L('Conserver les proportions')),
+    h('label', { class: 'ui-field' }, $L('Rotation (°) : '), rot)), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const nw = fromCm(w.value), nh = fromCm(hh.value);
       if (!(nw > 0) || !(nh >= 0)) return;
-      cur.deck.update(e.id, { w: nw, h: nh, x: Math.round(e.x + (e.w - nw) / 2), y: Math.round(e.y + (e.h - nh) / 2), rot: ((Number(rot.value) % 360) + 360) % 360 || undefined }, 'Taille et position');
+      cur.deck.update(e.id, { w: nw, h: nh, x: Math.round(e.x + (e.w - nw) / 2), y: Math.round(e.y + (e.h - nh) / 2), rot: ((Number(rot.value) % 360) + 360) % 360 || undefined }, $L('Taille et position'));
     } },
   ]);
 }
-function changeShape(kind: ShapeKind): void { cur.deck.updateSel((e) => { if (e.type === 'shape' && !isLine(e.shape) && !isLine(kind)) { e.shape = kind; e.name = shapeLabel(kind); } }, 'Modifier la forme'); }
+function changeShape(kind: ShapeKind): void { cur.deck.updateSel((e) => { if (e.type === 'shape' && !isLine(e.shape) && !isLine(kind)) { e.shape = kind; e.name = shapeLabel(kind); } }, $L('Modifier la forme')); }
 
 // ---------- Presse-papiers ----------
 let clip: { els: El[]; stamp: string } | null = null;
@@ -684,7 +684,7 @@ function pasteEls(): void {
   pasteCount++;
   const copies = clip.els.map((e) => ({ ...structuredClone(e), id: uid(), x: e.x + 16 * pasteCount, y: e.y + 16 * pasteCount, ph: undefined } as El));
   for (const c of copies) if (c.type === 'text' && clip.els.find((x) => x.type === 'text' && x.ph)) delete (c as TextEl).ph;
-  cur.deck.change('Coller', () => { cur.deck.slide.elements.push(...copies); });
+  cur.deck.change($L('Coller'), () => { cur.deck.slide.elements.push(...copies); });
   cur.deck.sel = copies.map((c) => c.id);
   cur.deck.emit();
 }
@@ -693,7 +693,7 @@ function duplicateSel(): void {
   if (!els.length) { cur.deck.duplicateSlides(); return; }
   const copies = els.map((e) => ({ ...structuredClone(e), id: uid(), x: e.x + 20, y: e.y + 20 } as El));
   for (const c of copies) if (c.type === 'text') delete c.ph;
-  cur.deck.change('Dupliquer', () => { cur.deck.slide.elements.push(...copies); });
+  cur.deck.change($L('Dupliquer'), () => { cur.deck.slide.elements.push(...copies); });
   cur.deck.sel = copies.map((c) => c.id);
   cur.deck.emit();
 }
@@ -707,13 +707,13 @@ async function pasteFromSystem(): Promise<void> {
     const text = await navigator.clipboard.readText();
     if (clip && text === clip.stamp) { pasteEls(); return; }
     if (text) pasteText(text);
-  } catch { if (clip) pasteEls(); else toast('Utilisez Ctrl+V pour coller.'); }
+  } catch { if (clip) pasteEls(); else toast($L('Utilisez Ctrl+V pour coller.')); }
 }
 function pasteText(text: string): void {
   const lines = text.replace(/\r/g, '').split('\n');
   const e: TextEl = { id: uid(), type: 'text', ...center(640, Math.min(500, 40 * lines.length + 20)), w: 640, h: Math.min(500, 40 * lines.length + 20),
     html: lines.map((l) => `<p>${l.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`).join(''), size: 18, autofit: true };
-  cur.deck.addElement(e, 'Coller');
+  cur.deck.addElement(e, $L('Coller'));
 }
 document.addEventListener('copy', (e) => {
   if (editor.tiptap || isField(document.activeElement) || !sel().length) return;
@@ -753,7 +753,7 @@ document.addEventListener('drop', (e) => {
       if (/\.(pptx|ppsx|odp)$/i.test(f.name)) await openData(f.name, await f.arrayBuffer());
       else if (f.type.startsWith('image/')) await insertPicture(f);
       else if (isAvFile(f)) await insertAv('video', f);
-      else toast(`« ${f.name} » : ce type de fichier ne peut pas être inséré.`);
+      else toast($L('« {0} » : ce type de fichier ne peut pas être inséré.', f.name));
     }
   })();
 });
@@ -762,7 +762,7 @@ const isField = (n: Element | null) => !!n && (n instanceof HTMLInputElement || 
 // ---------- Création : thème, taille, arrière-plan ----------
 function setTheme(key: string): void {
   editor.stopEdit();
-  cur.deck.change('Thème', (p) => {
+  cur.deck.change($L('Thème'), (p) => {
     // Quitter le thème d'un fichier ouvert : son décor de masque part avec lui.
     if (p.theme === 'custom' && key !== 'custom') { for (const s of p.slides) delete s.under; delete p.customTheme; }
     p.theme = key;
@@ -774,7 +774,7 @@ function setSize(s: SlideSize): void {
   if (p.size === s) return;
   editor.stopEdit();
   const k = SIZES[s].w / SIZES[p.size].w;
-  cur.deck.change('Taille des diapositives', (pp) => {
+  cur.deck.change($L('Taille des diapositives'), (pp) => {
     pp.size = s;
     // Les objets sont mis à l'échelle en largeur et recentrés, comme « Ajuster » dans PowerPoint.
     for (const sl of pp.slides) for (const e of [...sl.elements, ...(sl.under ?? [])]) {
@@ -790,16 +790,16 @@ function backgroundDialog(): void {
   const d = cur.deck;
   const t = themeOf(d.pres);
   const cb: Background = d.slide.bg ?? t.bg;
-  const kind = h('select', { class: 'ui-input' }, h('option', { value: 'theme' }, 'Celui du thème'), h('option', { value: 'color' }, 'Couleur unie'),
-    h('option', { value: 'gradient' }, 'Dégradé'), h('option', { value: 'image' }, 'Image')) as HTMLSelectElement;
+  const kind = h('select', { class: 'ui-input' }, h('option', { value: 'theme' }, $L('Celui du thème')), h('option', { value: 'color' }, $L('Couleur unie')),
+    h('option', { value: 'gradient' }, $L('Dégradé')), h('option', { value: 'image' }, 'Image')) as HTMLSelectElement;
   kind.value = d.slide.bg ? d.slide.bg.type : 'theme';
   const c1 = h('input', { type: 'color', value: cb.type === 'color' ? cb.color : cb.type === 'gradient' ? cb.from : '#ffffff' }) as HTMLInputElement;
   const c2 = h('input', { type: 'color', value: cb.type === 'gradient' ? cb.to : '#dddddd' }) as HTMLInputElement;
   const angle = h('input', { type: 'number', class: 'ui-input', value: String(cb.type === 'gradient' ? cb.angle : 135), min: '0', max: '359' }) as HTMLInputElement;
   let img = d.slide.bg?.type === 'image' ? d.slide.bg.src : '';
-  const pick = h('button', { class: 'ui-btn', onclick: async () => { const f = await pickImage(); if (f) { img = (await loadPicture(f)).src; kind.value = 'image'; sync(); } } }, 'Choisir une image…');
+  const pick = h('button', { class: 'ui-btn', onclick: async () => { const f = await pickImage(); if (f) { img = (await loadPicture(f)).src; kind.value = 'image'; sync(); } } }, $L('Choisir une image…'));
   const all = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  const rows = { c1: h('label', { class: 'ui-field' }, 'Couleur : ', c1), c2: h('label', { class: 'ui-field' }, 'Deuxième couleur : ', c2), angle: h('label', { class: 'ui-field' }, 'Angle (°) : ', angle), pick };
+  const rows = { c1: h('label', { class: 'ui-field' }, $L('Couleur : '), c1), c2: h('label', { class: 'ui-field' }, $L('Deuxième couleur : '), c2), angle: h('label', { class: 'ui-field' }, $L('Angle (°) : '), angle), pick };
   const sync = () => {
     rows.c1.hidden = !['color', 'gradient'].includes(kind.value);
     rows.c2.hidden = rows.angle.hidden = kind.value !== 'gradient';
@@ -807,13 +807,13 @@ function backgroundDialog(): void {
   };
   kind.addEventListener('change', sync);
   sync();
-  openDialog('Format de l’arrière-plan', h('div', { class: 'fc-grid' }, h('label', { class: 'ui-field' }, 'Remplissage : ', kind), rows.c1, rows.c2, rows.angle, rows.pick,
-    h('label', { class: 'ui-check' }, all, 'Appliquer à toutes les diapositives')), [
-    { label: 'Annuler' },
+  openDialog($L('Format de l’arrière-plan'), h('div', { class: 'fc-grid' }, h('label', { class: 'ui-field' }, $L('Remplissage : '), kind), rows.c1, rows.c2, rows.angle, rows.pick,
+    h('label', { class: 'ui-check' }, all, $L('Appliquer à toutes les diapositives'))), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const bg: Background | undefined = kind.value === 'color' ? { type: 'color', color: c1.value } : kind.value === 'gradient' ? { type: 'gradient', from: c1.value, to: c2.value, angle: Number(angle.value) || 0 }
         : kind.value === 'image' && img ? { type: 'image', src: img } : undefined;
-      d.change('Arrière-plan', (p) => { for (const s of all.checked ? p.slides : [d.slide]) { if (bg) s.bg = structuredClone(bg); else delete s.bg; } }, true);
+      d.change($L('Arrière-plan'), (p) => { for (const s of all.checked ? p.slides : [d.slide]) { if (bg) s.bg = structuredClone(bg); else delete s.bg; } }, true);
     } },
   ]);
 }
@@ -826,25 +826,25 @@ function footerDialog(): void {
   const text = h('input', { class: 'ui-input', value: f.text ?? '' }) as HTMLInputElement;
   const notTitle = h('input', { type: 'checkbox', checked: f.notOnTitle !== false }) as HTMLInputElement;
   text.addEventListener('input', () => { hasText.checked = !!text.value; });
-  openDialog('En-tête et pied de page', h('div', { class: 'fc-grid' },
-    h('label', { class: 'ui-check' }, date, 'Date du jour'), h('label', { class: 'ui-check' }, num, 'Numéro de diapositive'),
-    h('label', { class: 'ui-check' }, hasText, 'Pied de page :'), text,
-    h('label', { class: 'ui-check' }, notTitle, 'Ne pas afficher sur la diapositive de titre')), [
-    { label: 'Annuler' },
-    { label: 'Appliquer partout', primary: true, action: () => {
+  openDialog($L('En-tête et pied de page'), h('div', { class: 'fc-grid' },
+    h('label', { class: 'ui-check' }, date, $L('Date du jour')), h('label', { class: 'ui-check' }, num, $L('Numéro de diapositive')),
+    h('label', { class: 'ui-check' }, hasText, $L('Pied de page :')), text,
+    h('label', { class: 'ui-check' }, notTitle, $L('Ne pas afficher sur la diapositive de titre'))), [
+    { label: $L('Annuler') },
+    { label: $L('Appliquer partout'), primary: true, action: () => {
       const nf = { date: date.checked || undefined, number: num.checked || undefined, text: hasText.checked && text.value.trim() ? text.value.trim() : undefined, notOnTitle: notTitle.checked || undefined };
-      cur.deck.change('En-tête et pied de page', (pp) => { if (nf.date || nf.number || nf.text) pp.footer = nf; else delete pp.footer; }, true);
+      cur.deck.change($L('En-tête et pied de page'), (pp) => { if (nf.date || nf.number || nf.text) pp.footer = nf; else delete pp.footer; }, true);
     } },
   ]);
 }
 function themeFonts(heading: string, body: string): void {
-  cur.deck.change('Polices du thème', (p) => { p.themeOverride = { ...(p.themeOverride ?? {}), heading, body }; }, true);
+  cur.deck.change($L('Polices du thème'), (p) => { p.themeOverride = { ...(p.themeOverride ?? {}), heading, body }; }, true);
 }
 
 // ---------- Transitions et animations ----------
 const TRANSITIONS: { v: Transition['effect']; label: string; ic: IconNode }[] = [
-  { v: 'none', label: 'Aucune', ic: I.Ban }, { v: 'fade', label: 'Fondu', ic: I.Blend }, { v: 'push', label: 'Pousser', ic: I.ArrowLeftToLine },
-  { v: 'wipe', label: 'Balayer', ic: I.PanelRightOpen }, { v: 'cover', label: 'Couvrir', ic: I.Layers }, { v: 'split', label: 'Fractionner', ic: I.Columns2 },
+  { v: 'none', label: $L('Aucune'), ic: I.Ban }, { v: 'fade', label: $L('Fondu'), ic: I.Blend }, { v: 'push', label: $L('Pousser'), ic: I.ArrowLeftToLine },
+  { v: 'wipe', label: $L('Balayer'), ic: I.PanelRightOpen }, { v: 'cover', label: $L('Couvrir'), ic: I.Layers }, { v: 'split', label: $L('Fractionner'), ic: I.Columns2 },
   { v: 'zoom', label: 'Zoom', ic: I.ZoomIn },
 ];
 function setTransition(patch: Partial<Transition>): void {
@@ -854,8 +854,8 @@ function setTransition(patch: Partial<Transition>): void {
 }
 function transitionAll(): void {
   const t = cur.deck.slide.transition;
-  cur.deck.change('Appliquer à toutes', (p) => { for (const s of p.slides) { if (t) s.transition = { ...t }; else delete s.transition; } }, true);
-  toast('Transition appliquée à toutes les diapositives.');
+  cur.deck.change($L('Appliquer à toutes'), (p) => { for (const s of p.slides) { if (t) s.transition = { ...t }; else delete s.transition; } }, true);
+  toast($L('Transition appliquée à toutes les diapositives.'));
 }
 function previewTransition(): void {
   const node = editor.el.querySelector<HTMLElement>('.stage-slide .slide');
@@ -871,14 +871,14 @@ function previewTransition(): void {
   node.animate(map[t.effect], opt);
 }
 const ANIMS: { v: Anim['effect'] | 'none'; label: string; ic: IconNode }[] = [
-  { v: 'none', label: 'Aucune', ic: I.Ban }, { v: 'appear', label: 'Apparaître', ic: I.Sparkle }, { v: 'fade', label: 'Fondu', ic: I.Blend },
-  { v: 'flyBottom', label: 'Entrée par le bas', ic: I.ArrowUp }, { v: 'flyLeft', label: 'Entrée par la gauche', ic: I.ArrowRight },
-  { v: 'flyRight', label: 'Entrée par la droite', ic: I.ArrowLeft }, { v: 'flyTop', label: 'Entrée par le haut', ic: I.ArrowDown },
-  { v: 'zoom', label: 'Zoom', ic: I.ZoomIn }, { v: 'wipe', label: 'Balayage', ic: I.PanelBottomOpen },
+  { v: 'none', label: $L('Aucune'), ic: I.Ban }, { v: 'appear', label: $L('Apparaître'), ic: I.Sparkle }, { v: 'fade', label: $L('Fondu'), ic: I.Blend },
+  { v: 'flyBottom', label: $L('Entrée par le bas'), ic: I.ArrowUp }, { v: 'flyLeft', label: $L('Entrée par la gauche'), ic: I.ArrowRight },
+  { v: 'flyRight', label: $L('Entrée par la droite'), ic: I.ArrowLeft }, { v: 'flyTop', label: $L('Entrée par le haut'), ic: I.ArrowDown },
+  { v: 'zoom', label: 'Zoom', ic: I.ZoomIn }, { v: 'wipe', label: $L('Balayage'), ic: I.PanelBottomOpen },
 ];
 function setAnim(effect: Anim['effect'] | 'none'): void {
   const els = sel();
-  if (!els.length) { toast('Sélectionnez d’abord un objet de la diapositive.'); return; }
+  if (!els.length) { toast($L('Sélectionnez d’abord un objet de la diapositive.')); return; }
   editor.stopEdit();
   cur.deck.change('Animation', () => {
     let max = Math.max(0, ...cur.deck.slide.elements.map((e) => e.anim?.order ?? 0));
@@ -900,7 +900,7 @@ function setAnimProp(patch: Partial<Anim>, label: string): void {
 function moveAnim(dir: -1 | 1): void {
   const e = sel()[0];
   if (!e?.anim) return;
-  cur.deck.change('Ordre des animations', () => {
+  cur.deck.change($L('Ordre des animations'), () => {
     const list = cur.deck.slide.elements.filter((x) => x.anim).sort((a, b) => a.anim!.order - b.anim!.order);
     const i = list.findIndex((x) => x.id === e.id), j = i + dir;
     if (j < 0 || j >= list.length) return;
@@ -926,7 +926,7 @@ function startShow(from = 0, presenter = false, record?: Narrator, after?: () =>
   if (showing) return;
   editor.stopEdit();
   cur.deck.flush();
-  if (cur.deck.pres.slides.every((s) => s.hidden)) { toast('Toutes les diapositives sont masquées.'); return; }
+  if (cur.deck.pres.slides.every((s) => s.hidden)) { toast($L('Toutes les diapositives sont masquées.')); return; }
   showing = new Slideshow(structuredClone(cur.deck.pres), from, { presenter, record, onExit: (i) => {
     showing = null;
     void keepAwake();
@@ -954,14 +954,14 @@ document.addEventListener('visibilitychange', () => void keepAwake());
 function toggleHidden(): void {
   const idx = cur.deck.targets();
   const hide = !cur.deck.slide.hidden;
-  cur.deck.change(hide ? 'Masquer la diapositive' : 'Afficher la diapositive', (p) => { for (const i of idx) { if (hide) p.slides[i].hidden = true; else delete p.slides[i].hidden; } }, true);
+  cur.deck.change(hide ? $L('Masquer la diapositive') : $L('Afficher la diapositive'), (p) => { for (const i of idx) { if (hide) p.slides[i].hidden = true; else delete p.slides[i].hidden; } }, true);
 }
 
 // ---------- Rechercher et remplacer ----------
 function findDialog(replace: boolean): void {
   editor.stopEdit();
-  const what = h('input', { class: 'ui-input', placeholder: 'Rechercher' }) as HTMLInputElement;
-  const by = h('input', { class: 'ui-input', placeholder: 'Remplacer par' }) as HTMLInputElement;
+  const what = h('input', { class: 'ui-input', placeholder: $L('Rechercher') }) as HTMLInputElement;
+  const by = h('input', { class: 'ui-input', placeholder: $L('Remplacer par') }) as HTMLInputElement;
   const caseS = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const info = h('p', { class: 'muted' });
   let pos = { s: cur.deck.cur, e: -1 };
@@ -981,7 +981,7 @@ function findDialog(replace: boolean): void {
   };
   const next = () => {
     const m = matches();
-    if (!m.length) { info.textContent = 'Aucun résultat.'; return; }
+    if (!m.length) { info.textContent = $L('Aucun résultat.'); return; }
     const flat = m.map((x) => ({ ...x, k: x.s * 10000 + cur.deck.pres.slides[x.s].elements.findIndex((e) => e.id === x.id) }));
     const curK = pos.s * 10000 + pos.e;
     const hit = flat.find((x) => x.k > curK) ?? flat[0];
@@ -989,14 +989,14 @@ function findDialog(replace: boolean): void {
     cur.deck.go(hit.s);
     cur.deck.sel = hit.id ? [hit.id] : [];
     cur.deck.emit();
-    info.textContent = `${m.length} résultat${m.length > 1 ? 's' : ''}.`;
+    info.textContent = $L('{0} résultat{1}.', m.length, m.length > 1 ? 's' : '');
   };
   const replaceAll = () => {
     const q = what.value;
     if (!q) return;
     const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), caseS.checked ? 'g' : 'gi');
     let n = 0;
-    cur.deck.change('Remplacer', (p) => {
+    cur.deck.change($L('Remplacer'), (p) => {
       for (const s of p.slides) {
         for (const e of s.elements) {
           if (isTextual(e) && e.html) {
@@ -1019,13 +1019,13 @@ function findDialog(replace: boolean): void {
         s.notes = s.notes.replace(re, () => { n++; return by.value; });
       }
     });
-    info.textContent = n ? `${n} remplacement${n > 1 ? 's' : ''}.` : 'Aucun résultat.';
+    info.textContent = n ? $L('{0} remplacement{1}.', n, n > 1 ? 's' : '') : $L('Aucun résultat.');
   };
   what.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); next(); } });
-  openDialog(replace ? 'Remplacer' : 'Rechercher', h('div', { class: 'fc-grid find-dlg' }, what, replace ? by : '', h('label', { class: 'ui-check' }, caseS, 'Respecter la casse'), info), [
-    { label: 'Fermer' },
-    ...(replace ? [{ label: 'Remplacer tout', action: () => { replaceAll(); return false; } }] : []),
-    { label: 'Suivant', primary: true, action: () => { next(); return false; } },
+  openDialog(replace ? $L('Remplacer') : $L('Rechercher'), h('div', { class: 'fc-grid find-dlg' }, what, replace ? by : '', h('label', { class: 'ui-check' }, caseS, $L('Respecter la casse')), info), [
+    { label: $L('Fermer') },
+    ...(replace ? [{ label: $L('Remplacer tout'), action: () => { replaceAll(); return false; } }] : []),
+    { label: $L('Suivant'), primary: true, action: () => { next(); return false; } },
   ]);
   setTimeout(() => what.focus(), 30);
 }
@@ -1041,29 +1041,29 @@ function elementMenu(x: number, y: number): void {
   const els = sel();
   if (!els.length) {
     menuAt(x, y, [
-      ...(clip ? [{ label: 'Coller', action: pasteEls }] : []),
-      { label: 'Nouvelle diapositive', action: () => cur.deck.addSlide() },
-      { label: 'Disposition…', action: () => setTimeout(() => menuAt(x, y, layoutItems()), 0) },
-      { label: 'Format de l’arrière-plan…', action: backgroundDialog },
-      { label: 'Zone de texte', action: insertTextBox },
+      ...(clip ? [{ label: $L('Coller'), action: pasteEls }] : []),
+      { label: $L('Nouvelle diapositive'), action: () => cur.deck.addSlide() },
+      { label: $L('Disposition…'), action: () => setTimeout(() => menuAt(x, y, layoutItems()), 0) },
+      { label: $L('Format de l’arrière-plan…'), action: backgroundDialog },
+      { label: $L('Zone de texte'), action: insertTextBox },
     ]);
     return;
   }
   const e = els[0];
   const pic = e.type === 'image' && els.length === 1;
   menuAt(x, y, [
-    { label: 'Couper', action: () => copySel(true) },
-    { label: 'Copier', action: () => copySel() },
-    ...(clip ? [{ label: 'Coller', action: pasteEls }] : []),
-    { label: 'Dupliquer', action: duplicateSel },
-    ...(isTextual(e) && els.length === 1 && !(e.type === 'shape' && isLine(e.shape)) ? [{ label: 'Modifier le texte', action: () => editor.startEdit(e.id, 'end') }] : []),
-    ...(e.type === 'table' ? [{ label: 'Modifier le tableau…', action: () => editTable(e) }] : []),
-    ...(e.type === 'chart' ? [{ label: 'Modifier les données…', action: () => editChart(e) }] : []),
-    ...(avSel() ? [{ label: 'Lire', action: () => avDialog('play') }, { label: 'Découper…', action: () => avDialog('trim') }] : []),
-    ...(pic ? pictureTools.menu() : [{ label: 'Supprimer', action: () => cur.deck.removeSel() }]),
-    { label: 'Premier plan', action: () => cur.deck.order('front') },
-    { label: 'Arrière-plan', action: () => cur.deck.order('back') },
-    { label: 'Taille et position…', action: sizeDialog },
+    { label: $L('Couper'), action: () => copySel(true) },
+    { label: $L('Copier'), action: () => copySel() },
+    ...(clip ? [{ label: $L('Coller'), action: pasteEls }] : []),
+    { label: $L('Dupliquer'), action: duplicateSel },
+    ...(isTextual(e) && els.length === 1 && !(e.type === 'shape' && isLine(e.shape)) ? [{ label: $L('Modifier le texte'), action: () => editor.startEdit(e.id, 'end') }] : []),
+    ...(e.type === 'table' ? [{ label: $L('Modifier le tableau…'), action: () => editTable(e) }] : []),
+    ...(e.type === 'chart' ? [{ label: $L('Modifier les données…'), action: () => editChart(e) }] : []),
+    ...(avSel() ? [{ label: $L('Lire'), action: () => avDialog('play') }, { label: $L('Découper…'), action: () => avDialog('trim') }] : []),
+    ...(pic ? pictureTools.menu() : [{ label: $L('Supprimer'), action: () => cur.deck.removeSel() }]),
+    { label: $L('Premier plan'), action: () => cur.deck.order('front') },
+    { label: $L('Arrière-plan'), action: () => cur.deck.order('back') },
+    { label: $L('Taille et position…'), action: sizeDialog },
   ]);
 }
 function layoutItems(): MenuControl['items'] {
@@ -1072,23 +1072,23 @@ function layoutItems(): MenuControl['items'] {
 function setLayout(k: LayoutKey): void {
   editor.stopEdit();
   const idx = cur.deck.targets();
-  cur.deck.change('Disposition', (p) => { for (const i of idx) p.slides[i] = applyLayout(p.slides[i], k, p.size); }, true);
+  cur.deck.change($L('Disposition'), (p) => { for (const i of idx) p.slides[i] = applyLayout(p.slides[i], k, p.size); }, true);
 }
 function resetSlide(): void {
   editor.stopEdit();
-  cur.deck.change('Rétablir', (p) => { const s = p.slides[cur.deck.cur]; p.slides[cur.deck.cur] = applyLayout(s, s.layout, p.size); }, true);
+  cur.deck.change($LX('Rétablir', 'Reset'), (p) => { const s = p.slides[cur.deck.cur]; p.slides[cur.deck.cur] = applyLayout(s, s.layout, p.size); }, true);
 }
 function slideMenu(x: number, y: number): void {
   const d = cur.deck;
   menuAt(x, y, [
-    { label: 'Nouvelle diapositive', action: () => d.addSlide() },
-    { label: 'Dupliquer la diapositive', action: () => d.duplicateSlides() },
-    { label: 'Supprimer la diapositive', action: () => d.deleteSlides() },
-    { label: d.slide.hidden ? 'Afficher la diapositive' : 'Masquer la diapositive', action: toggleHidden },
-    { label: 'Disposition…', action: () => setTimeout(() => menuAt(x, y, layoutItems()), 0) },
-    { label: 'Format de l’arrière-plan…', action: backgroundDialog },
-    ...(d.cur > 0 ? [{ label: 'Monter', action: () => d.moveSlides(d.cur - 1) }] : []),
-    ...(d.cur < d.pres.slides.length - 1 ? [{ label: 'Descendre', action: () => d.moveSlides(d.cur + 2) }] : []),
+    { label: $L('Nouvelle diapositive'), action: () => d.addSlide() },
+    { label: $L('Dupliquer la diapositive'), action: () => d.duplicateSlides() },
+    { label: $L('Supprimer la diapositive'), action: () => d.deleteSlides() },
+    { label: d.slide.hidden ? $L('Afficher la diapositive') : $L('Masquer la diapositive'), action: toggleHidden },
+    { label: $L('Disposition…'), action: () => setTimeout(() => menuAt(x, y, layoutItems()), 0) },
+    { label: $L('Format de l’arrière-plan…'), action: backgroundDialog },
+    ...(d.cur > 0 ? [{ label: $L('Monter'), action: () => d.moveSlides(d.cur - 1) }] : []),
+    ...(d.cur < d.pres.slides.length - 1 ? [{ label: $L('Descendre'), action: () => d.moveSlides(d.cur + 2) }] : []),
   ]);
 }
 
@@ -1103,7 +1103,7 @@ function shapePicker(label: string, fn: (k: ShapeKind) => void, noLines = false)
   const outside = (e: Event) => { if (!pop.contains(e.target as Node)) close(); };
   const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   const pop = h('div', { class: 'shape-picker', role: 'dialog', 'aria-label': label },
-    ...SHAPE_GROUPS.filter((g) => !noLines || g.label !== 'Lignes').map((g) => h('div', { class: 'sp-group' }, h('div', { class: 'sp-label' }, g.label),
+    ...SHAPE_GROUPS.filter((g) => !noLines || g.label !== $LX('Lignes', 'Lines')).map((g) => h('div', { class: 'sp-group' }, h('div', { class: 'sp-label' }, g.label),
       h('div', { class: 'sp-grid' }, ...g.items.map((it) => {
         const ico = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
         ico.setAttribute('viewBox', '-2 -2 28 28'); ico.setAttribute('width', '26'); ico.setAttribute('height', '26');
@@ -1131,215 +1131,215 @@ function shapePicker(label: string, fn: (k: ShapeKind) => void, noLines = false)
 const colorPresets = (fn: (c: string) => void): MenuControl['items'] => {
   const t = themeOf(cur?.deck.pres ?? blank());
   return [
-    ...t.accents.map((c, i) => ({ label: `Couleur du thème ${i + 1}`, action: () => fn(c) })),
-    { label: 'Blanc', action: () => fn('#FFFFFF') }, { label: 'Noir', action: () => fn('#000000') }, { label: 'Gris', action: () => fn('#7F7F7F') },
+    ...t.accents.map((c, i) => ({ label: $L('Couleur du thème {0}', i + 1), action: () => fn(c) })),
+    { label: $L('Blanc'), action: () => fn('#FFFFFF') }, { label: $L('Noir'), action: () => fn('#000000') }, { label: $L('Gris'), action: () => fn('#7F7F7F') },
   ];
 };
 const firstShape = () => sel().find((e) => e.type === 'shape' || e.type === 'text') as ShapeEl | TextEl | undefined;
 const shapeSel = () => sel().some((e) => e.type === 'shape' || (e.type === 'text' && !editing()));
 
 const tabs: RibbonTab[] = [
-  { id: 'home', label: 'Accueil', groups: [
-    { label: 'Presse-papiers', collapse: 3, controls: [
-      { type: 'button', label: 'Coller', icon: I.ClipboardPaste, size: 'large', shortcut: 'Ctrl+V', action: () => void pasteFromSystem() },
-      { type: 'button', label: 'Couper', icon: I.Scissors, shortcut: 'Ctrl+X', action: () => (editing() ? document.execCommand('cut') : copySel(true)) },
-      { type: 'button', label: 'Copier', icon: I.Copy, shortcut: 'Ctrl+C', action: () => (editing() ? document.execCommand('copy') : copySel()) },
-      { type: 'button', label: 'Dupliquer', icon: I.CopyPlus, shortcut: 'Ctrl+D', action: duplicateSel },
+  { id: 'home', label: $L('Accueil'), groups: [
+    { label: $L('Presse-papiers'), collapse: 3, controls: [
+      { type: 'button', label: $L('Coller'), icon: I.ClipboardPaste, size: 'large', shortcut: 'Ctrl+V', action: () => void pasteFromSystem() },
+      { type: 'button', label: $L('Couper'), icon: I.Scissors, shortcut: 'Ctrl+X', action: () => (editing() ? document.execCommand('cut') : copySel(true)) },
+      { type: 'button', label: $L('Copier'), icon: I.Copy, shortcut: 'Ctrl+C', action: () => (editing() ? document.execCommand('copy') : copySel()) },
+      { type: 'button', label: $L('Dupliquer'), icon: I.CopyPlus, shortcut: 'Ctrl+D', action: duplicateSel },
     ] },
-    { label: 'Diapositives', collapse: 6, controls: [
-      { type: 'menu', label: 'Nouvelle diapositive', icon: I.SquarePlus, size: 'large', items: LAYOUTS.map((l) => ({ label: l.name, action: () => cur.deck.addSlide(l.key) })) },
-      { type: 'menu', label: 'Disposition', icon: I.LayoutTemplate, items: [] },
-      { type: 'button', label: 'Rétablir', icon: I.RotateCcw, showLabel: true, action: resetSlide },
-      { type: 'button', label: 'Supprimer', icon: I.Trash2, showLabel: true, action: () => cur.deck.deleteSlides() },
+    { label: $L('Diapositives'), collapse: 6, controls: [
+      { type: 'menu', label: $L('Nouvelle diapositive'), icon: I.SquarePlus, size: 'large', items: LAYOUTS.map((l) => ({ label: l.name, action: () => cur.deck.addSlide(l.key) })) },
+      { type: 'menu', label: $L('Disposition'), icon: I.LayoutTemplate, items: [] },
+      { type: 'button', label: $LX('Rétablir', 'Reset'), icon: I.RotateCcw, showLabel: true, action: resetSlide },
+      { type: 'button', label: $L('Supprimer'), icon: I.Trash2, showLabel: true, action: () => cur.deck.deleteSlides() },
     ] },
-    { label: 'Police', collapse: 8, controls: [
-      { type: 'select', label: 'Police', width: 140, options: FONTS.map((f) => ({ value: f, label: f })), getValue: curFont, onChange: setFont },
-      { type: 'select', label: 'Taille de police', width: 62, options: FONT_SIZES.map((s) => ({ value: String(s), label: String(s) })), getValue: curFontSize, onChange: (v) => setFontSize(Number(v)) },
-      { type: 'button', label: 'Augmenter la taille de police', icon: I.AArrowUp, shortcut: 'Ctrl+Maj+>', action: () => growFont(1) },
-      { type: 'button', label: 'Diminuer la taille de police', icon: I.AArrowDown, shortcut: 'Ctrl+Maj+<', action: () => growFont(-1) },
-      { type: 'button', label: 'Effacer la mise en forme', icon: I.RemoveFormatting, action: clearFormat },
+    { label: $L('Police'), collapse: 8, controls: [
+      { type: 'select', label: $L('Police'), width: 140, options: FONTS.map((f) => ({ value: f, label: f })), getValue: curFont, onChange: setFont },
+      { type: 'select', label: $L('Taille de police'), width: 62, options: FONT_SIZES.map((s) => ({ value: String(s), label: String(s) })), getValue: curFontSize, onChange: (v) => setFontSize(Number(v)) },
+      { type: 'button', label: $L('Augmenter la taille de police'), icon: I.AArrowUp, shortcut: $L('Ctrl+Maj+>'), action: () => growFont(1) },
+      { type: 'button', label: $L('Diminuer la taille de police'), icon: I.AArrowDown, shortcut: $L('Ctrl+Maj+<'), action: () => growFont(-1) },
+      { type: 'button', label: $L('Effacer la mise en forme'), icon: I.RemoveFormatting, action: clearFormat },
       { type: 'break' },
-      { type: 'button', label: 'Gras', icon: I.Bold, shortcut: 'Ctrl+G', isActive: () => textState((e) => e.isActive('bold')), action: () => fmt('Gras', (c) => c.toggleBold()) },
-      { type: 'button', label: 'Italique', icon: I.Italic, shortcut: 'Ctrl+I', isActive: () => textState((e) => e.isActive('italic')), action: () => fmt('Italique', (c) => c.toggleItalic()) },
-      { type: 'button', label: 'Souligné', icon: I.Underline, shortcut: 'Ctrl+U', isActive: () => textState((e) => e.isActive('underline')), action: () => fmt('Souligné', (c) => c.toggleUnderline()) },
-      { type: 'button', label: 'Barré', icon: I.Strikethrough, isActive: () => textState((e) => e.isActive('strike')), action: () => fmt('Barré', (c) => c.toggleStrike()) },
-      { type: 'color', label: 'Couleur de police', icon: I.Baseline, getValue: () => (editor.tiptap?.getAttributes('textStyle').color as string) ?? textSel()[0]?.color ?? '#C00000', onChange: setColor },
-      { type: 'color', label: 'Surlignage', icon: I.Highlighter, getValue: () => '#FFFF00', onChange: (c) => fmt('Surlignage', (x) => x.setBackgroundColor(c)) },
+      { type: 'button', label: $L('Gras'), icon: I.Bold, shortcut: $L('Ctrl+G'), isActive: () => textState((e) => e.isActive('bold')), action: () => fmt($L('Gras'), (c) => c.toggleBold()) },
+      { type: 'button', label: $L('Italique'), icon: I.Italic, shortcut: 'Ctrl+I', isActive: () => textState((e) => e.isActive('italic')), action: () => fmt($L('Italique'), (c) => c.toggleItalic()) },
+      { type: 'button', label: $L('Souligné'), icon: I.Underline, shortcut: 'Ctrl+U', isActive: () => textState((e) => e.isActive('underline')), action: () => fmt($L('Souligné'), (c) => c.toggleUnderline()) },
+      { type: 'button', label: $L('Barré'), icon: I.Strikethrough, isActive: () => textState((e) => e.isActive('strike')), action: () => fmt($L('Barré'), (c) => c.toggleStrike()) },
+      { type: 'color', label: $L('Couleur de police'), icon: I.Baseline, getValue: () => (editor.tiptap?.getAttributes('textStyle').color as string) ?? textSel()[0]?.color ?? '#C00000', onChange: setColor },
+      { type: 'color', label: $L('Surlignage'), icon: I.Highlighter, getValue: () => '#FFFF00', onChange: (c) => fmt($L('Surlignage'), (x) => x.setBackgroundColor(c)) },
     ] },
-    { label: 'Paragraphe', collapse: 7, controls: [
-      { type: 'button', label: 'Puces', icon: I.List, isActive: () => textState((e) => e.isActive('bulletList')), action: () => list('bullet') },
-      { type: 'button', label: 'Numérotation', icon: I.ListOrdered, isActive: () => textState((e) => e.isActive('orderedList')), action: () => list('ordered') },
-      { type: 'button', label: 'Diminuer le niveau de liste', icon: I.IndentDecrease, shortcut: 'Maj+Tab', action: () => indent(-1) },
-      { type: 'button', label: 'Augmenter le niveau de liste', icon: I.IndentIncrease, shortcut: 'Tab', action: () => indent(1) },
+    { label: $L('Paragraphe'), collapse: 7, controls: [
+      { type: 'button', label: $L('Puces'), icon: I.List, isActive: () => textState((e) => e.isActive('bulletList')), action: () => list('bullet') },
+      { type: 'button', label: $L('Numérotation'), icon: I.ListOrdered, isActive: () => textState((e) => e.isActive('orderedList')), action: () => list('ordered') },
+      { type: 'button', label: $L('Diminuer le niveau de liste'), icon: I.IndentDecrease, shortcut: $L('Maj+Tab'), action: () => indent(-1) },
+      { type: 'button', label: $L('Augmenter le niveau de liste'), icon: I.IndentIncrease, shortcut: 'Tab', action: () => indent(1) },
       { type: 'break' },
-      { type: 'button', label: 'Aligner à gauche', icon: I.AlignLeft, shortcut: 'Ctrl+L', isActive: () => hasText() && curAlign() === 'left', action: () => setAlign('left') },
-      { type: 'button', label: 'Centrer', icon: I.AlignCenter, shortcut: 'Ctrl+E', isActive: () => hasText() && curAlign() === 'center', action: () => setAlign('center') },
-      { type: 'button', label: 'Aligner à droite', icon: I.AlignRight, shortcut: 'Ctrl+R', isActive: () => hasText() && curAlign() === 'right', action: () => setAlign('right') },
-      { type: 'button', label: 'Justifier', icon: I.AlignJustify, shortcut: 'Ctrl+J', isActive: () => hasText() && curAlign() === 'justify', action: () => setAlign('justify') },
-      { type: 'menu', label: 'Aligner le texte verticalement', icon: I.AlignVerticalJustifyCenter, size: 'small', items: [
-        { label: 'En haut', action: () => setValign('top'), isActive: () => (textSel()[0]?.valign ?? 'top') === 'top' },
-        { label: 'Au milieu', action: () => setValign('middle'), isActive: () => textSel()[0]?.valign === 'middle' },
-        { label: 'En bas', action: () => setValign('bottom'), isActive: () => textSel()[0]?.valign === 'bottom' },
+      { type: 'button', label: $L('Aligner à gauche'), icon: I.AlignLeft, shortcut: 'Ctrl+L', isActive: () => hasText() && curAlign() === 'left', action: () => setAlign('left') },
+      { type: 'button', label: $L('Centrer'), icon: I.AlignCenter, shortcut: 'Ctrl+E', isActive: () => hasText() && curAlign() === 'center', action: () => setAlign('center') },
+      { type: 'button', label: $L('Aligner à droite'), icon: I.AlignRight, shortcut: 'Ctrl+R', isActive: () => hasText() && curAlign() === 'right', action: () => setAlign('right') },
+      { type: 'button', label: $L('Justifier'), icon: I.AlignJustify, shortcut: 'Ctrl+J', isActive: () => hasText() && curAlign() === 'justify', action: () => setAlign('justify') },
+      { type: 'menu', label: $L('Aligner le texte verticalement'), icon: I.AlignVerticalJustifyCenter, size: 'small', items: [
+        { label: $L('En haut'), action: () => setValign('top'), isActive: () => (textSel()[0]?.valign ?? 'top') === 'top' },
+        { label: $L('Au milieu'), action: () => setValign('middle'), isActive: () => textSel()[0]?.valign === 'middle' },
+        { label: $L('En bas'), action: () => setValign('bottom'), isActive: () => textSel()[0]?.valign === 'bottom' },
       ] },
     ] },
-    { label: 'Dessin', collapse: 5, controls: [
-      { type: 'button', label: 'Formes', icon: I.Shapes, size: 'large', action: () => shapePicker('Formes', insertShape) },
-      { type: 'menu', label: 'Organiser', icon: I.Layers, size: 'large', items: [
-        { label: 'Mettre au premier plan', action: () => cur.deck.order('front') }, { label: 'Mettre à l’arrière-plan', action: () => cur.deck.order('back') },
-        { label: 'Avancer', action: () => cur.deck.order('forward') }, { label: 'Reculer', action: () => cur.deck.order('backward') },
-        { label: 'Aligner à gauche', action: () => align('left') }, { label: 'Centrer horizontalement', action: () => align('hcenter') }, { label: 'Aligner à droite', action: () => align('right') },
-        { label: 'Aligner en haut', action: () => align('top') }, { label: 'Centrer verticalement', action: () => align('vcenter') }, { label: 'Aligner en bas', action: () => align('bottom') },
-        { label: 'Distribuer horizontalement', action: () => distribute(true) }, { label: 'Distribuer verticalement', action: () => distribute(false) },
+    { label: $L('Dessin'), collapse: 5, controls: [
+      { type: 'button', label: $L('Formes'), icon: I.Shapes, size: 'large', action: () => shapePicker($L('Formes'), insertShape) },
+      { type: 'menu', label: $L('Organiser'), icon: I.Layers, size: 'large', items: [
+        { label: $L('Mettre au premier plan'), action: () => cur.deck.order('front') }, { label: $L('Mettre à l’arrière-plan'), action: () => cur.deck.order('back') },
+        { label: $L('Avancer'), action: () => cur.deck.order('forward') }, { label: $L('Reculer'), action: () => cur.deck.order('backward') },
+        { label: $L('Aligner à gauche'), action: () => align('left') }, { label: $L('Centrer horizontalement'), action: () => align('hcenter') }, { label: $L('Aligner à droite'), action: () => align('right') },
+        { label: $L('Aligner en haut'), action: () => align('top') }, { label: $L('Centrer verticalement'), action: () => align('vcenter') }, { label: $L('Aligner en bas'), action: () => align('bottom') },
+        { label: $L('Distribuer horizontalement'), action: () => distribute(true) }, { label: $L('Distribuer verticalement'), action: () => distribute(false) },
       ] },
-      { type: 'color', label: 'Remplissage de la forme', icon: I.PaintBucket, isEnabled: shapeSel, getValue: () => firstShape()?.fill ?? themeOf(cur.deck.pres).accents[0], onChange: (c) => setFill(c) },
-      { type: 'color', label: 'Contour de la forme', icon: I.PenLine, isEnabled: shapeSel, getValue: () => firstShape()?.line?.color ?? '#404040', onChange: (c) => setLine({ color: c }) },
+      { type: 'color', label: $L('Remplissage de la forme'), icon: I.PaintBucket, isEnabled: shapeSel, getValue: () => firstShape()?.fill ?? themeOf(cur.deck.pres).accents[0], onChange: (c) => setFill(c) },
+      { type: 'color', label: $L('Contour de la forme'), icon: I.PenLine, isEnabled: shapeSel, getValue: () => firstShape()?.line?.color ?? '#404040', onChange: (c) => setLine({ color: c }) },
     ] },
-    { label: 'Modification', collapse: 2, controls: [
-      { type: 'button', label: 'Rechercher', icon: I.Search, showLabel: true, shortcut: 'Ctrl+F', action: () => findDialog(false) },
-      { type: 'button', label: 'Remplacer', icon: I.Replace, showLabel: true, shortcut: 'Ctrl+H', action: () => findDialog(true) },
-      { type: 'button', label: 'Sélectionner tout', icon: I.SquareDashedMousePointer, showLabel: true, action: () => selectAll() },
+    { label: $L('Modification'), collapse: 2, controls: [
+      { type: 'button', label: $L('Rechercher'), icon: I.Search, showLabel: true, shortcut: 'Ctrl+F', action: () => findDialog(false) },
+      { type: 'button', label: $L('Remplacer'), icon: I.Replace, showLabel: true, shortcut: 'Ctrl+H', action: () => findDialog(true) },
+      { type: 'button', label: $L('Sélectionner tout'), icon: I.SquareDashedMousePointer, showLabel: true, action: () => selectAll() },
     ] },
   ] },
-  { id: 'insert', label: 'Insertion', groups: [
-    { label: 'Diapositives', controls: [
-      { type: 'menu', label: 'Nouvelle diapositive', icon: I.SquarePlus, size: 'large', items: LAYOUTS.map((l) => ({ label: l.name, action: () => cur.deck.addSlide(l.key) })) },
-      { type: 'button', label: 'Dupliquer la diapositive', icon: I.Copy, showLabel: true, action: () => cur.deck.duplicateSlides() },
+  { id: 'insert', label: $L('Insertion'), groups: [
+    { label: $L('Diapositives'), controls: [
+      { type: 'menu', label: $L('Nouvelle diapositive'), icon: I.SquarePlus, size: 'large', items: LAYOUTS.map((l) => ({ label: l.name, action: () => cur.deck.addSlide(l.key) })) },
+      { type: 'button', label: $L('Dupliquer la diapositive'), icon: I.Copy, showLabel: true, action: () => cur.deck.duplicateSlides() },
     ] },
-    { label: 'Tableaux', controls: [{ type: 'button', label: 'Tableau', icon: I.Table, size: 'large', action: insertTable }] },
-    { label: 'Images', controls: [{ type: 'button', label: 'Images', icon: I.Image, size: 'large', action: () => void insertPicture() }] },
-    { label: 'Multimédia', controls: [
-      { type: 'button', label: 'Vidéo', icon: I.Film, size: 'large', action: () => void insertAv('video') },
+    { label: $L('Tableaux'), controls: [{ type: 'button', label: $L('Tableau'), icon: I.Table, size: 'large', action: insertTable }] },
+    { label: $L('Images'), controls: [{ type: 'button', label: $L('Images'), icon: I.Image, size: 'large', action: () => void insertPicture() }] },
+    { label: $L('Multimédia'), controls: [
+      { type: 'button', label: $L('Vidéo'), icon: I.Film, size: 'large', action: () => void insertAv('video') },
       { type: 'menu', label: 'Audio', icon: I.Volume2, size: 'large', items: [
-        { label: 'À partir d’un fichier…', action: () => void insertAv('audio') }, { label: 'Enregistrer un son…', action: () => void recordSound() }] },
+        { label: $L('À partir d’un fichier…'), action: () => void insertAv('audio') }, { label: $L('Enregistrer un son…'), action: () => void recordSound() }] },
     ] },
     { label: 'Illustrations', controls: [
-      { type: 'button', label: 'Formes', icon: I.Shapes, size: 'large', action: () => shapePicker('Formes', insertShape) },
-      { type: 'menu', label: 'Graphique', icon: I.ChartColumn, size: 'large', items: [
-        ...CHART_KINDS.map((k) => ({ label: k.label, action: () => insertChart(k.kind) })), { label: 'Depuis un classeur…', action: () => void chartFromFile() }] },
+      { type: 'button', label: $L('Formes'), icon: I.Shapes, size: 'large', action: () => shapePicker($L('Formes'), insertShape) },
+      { type: 'menu', label: $L('Graphique'), icon: I.ChartColumn, size: 'large', items: [
+        ...CHART_KINDS.map((k) => ({ label: k.label, action: () => insertChart(k.kind) })), { label: $L('Depuis un classeur…'), action: () => void chartFromFile() }] },
     ] },
-    { label: 'Texte', controls: [
-      { type: 'button', label: 'Zone de texte', icon: I.TextCursorInput, size: 'large', action: insertTextBox },
-      { type: 'button', label: 'En-tête et pied de page', icon: I.PanelBottom, size: 'large', action: footerDialog },
-      { type: 'button', label: 'Date', icon: I.CalendarDays, showLabel: true, action: () => insertTextAt(new Intl.DateTimeFormat('fr-FR', { dateStyle: 'long' }).format(new Date())) },
-      { type: 'button', label: 'Numéro de diapositive', icon: I.Hash, showLabel: true, action: () => insertTextAt(String(cur.deck.cur + 1)) },
+    { label: $L('Texte'), controls: [
+      { type: 'button', label: $L('Zone de texte'), icon: I.TextCursorInput, size: 'large', action: insertTextBox },
+      { type: 'button', label: $L('En-tête et pied de page'), icon: I.PanelBottom, size: 'large', action: footerDialog },
+      { type: 'button', label: 'Date', icon: I.CalendarDays, showLabel: true, action: () => insertTextAt(new Intl.DateTimeFormat(locale, { dateStyle: 'long' }).format(new Date())) },
+      { type: 'button', label: $L('Numéro de diapositive'), icon: I.Hash, showLabel: true, action: () => insertTextAt(String(cur.deck.cur + 1)) },
     ] },
   ] },
-  { id: 'design', label: 'Création', groups: [
-    { label: 'Thèmes', controls: [
-      { type: 'gallery', label: 'Thèmes', items: THEMES.map((t) => ({ value: t.key, label: t.name, className: `theme-swatch th-${t.key}` })), getValue: () => cur.deck.pres.theme, onChange: setTheme },
+  { id: 'design', label: $L('Création'), groups: [
+    { label: $L('Thèmes'), controls: [
+      { type: 'gallery', label: $L('Thèmes'), items: THEMES.map((t) => ({ value: t.key, label: t.name, className: `theme-swatch th-${t.key}` })), getValue: () => cur.deck.pres.theme, onChange: setTheme },
     ] },
-    { label: 'Variantes', collapse: 2, controls: [
-      { type: 'menu', label: 'Polices', icon: I.Type, items: [
-        { label: 'Celles du thème', action: () => cur.deck.change('Polices du thème', (p) => { if (p.themeOverride) { delete p.themeOverride.heading; delete p.themeOverride.body; } }, true) },
+    { label: $L('Variantes'), collapse: 2, controls: [
+      { type: 'menu', label: $L('Polices'), icon: I.Type, items: [
+        { label: $L('Celles du thème'), action: () => cur.deck.change($L('Polices du thème'), (p) => { if (p.themeOverride) { delete p.themeOverride.heading; delete p.themeOverride.body; } }, true) },
         { label: 'Calibri Light / Calibri', action: () => themeFonts('Calibri Light', 'Calibri') },
         { label: 'Arial', action: () => themeFonts('Arial', 'Arial') },
         { label: 'Cambria / Calibri', action: () => themeFonts('Cambria', 'Calibri') },
         { label: 'Times New Roman', action: () => themeFonts('Times New Roman', 'Times New Roman') },
         { label: 'Verdana', action: () => themeFonts('Verdana', 'Verdana') },
       ] },
-      { type: 'color', label: 'Couleur principale', icon: I.Palette, getValue: () => themeOf(cur.deck.pres).accents[0], onChange: (c) => cur.deck.change('Couleur du thème', (p) => { p.themeOverride = { ...(p.themeOverride ?? {}), accent: c }; }, true) },
+      { type: 'color', label: $L('Couleur principale'), icon: I.Palette, getValue: () => themeOf(cur.deck.pres).accents[0], onChange: (c) => cur.deck.change($L('Couleur du thème'), (p) => { p.themeOverride = { ...(p.themeOverride ?? {}), accent: c }; }, true) },
     ] },
-    { label: 'Personnaliser', controls: [
-      { type: 'menu', label: 'Taille des diapositives', icon: I.RectangleHorizontal, size: 'large', items: [
-        { label: 'Grand écran (16:9)', action: () => setSize('16:9'), isActive: () => cur.deck.pres.size === '16:9' },
+    { label: $L('Personnaliser'), controls: [
+      { type: 'menu', label: $L('Taille des diapositives'), icon: I.RectangleHorizontal, size: 'large', items: [
+        { label: $L('Grand écran (16:9)'), action: () => setSize('16:9'), isActive: () => cur.deck.pres.size === '16:9' },
         { label: 'Standard (4:3)', action: () => setSize('4:3'), isActive: () => cur.deck.pres.size === '4:3' },
       ] },
-      { type: 'button', label: 'Format de l’arrière-plan', icon: I.PaintRoller, size: 'large', action: backgroundDialog },
+      { type: 'button', label: $L('Format de l’arrière-plan'), icon: I.PaintRoller, size: 'large', action: backgroundDialog },
     ] },
   ] },
   { id: 'transitions', label: 'Transitions', groups: [
-    { label: 'Aperçu', controls: [{ type: 'button', label: 'Aperçu', icon: I.Play, size: 'large', action: previewTransition }] },
-    { label: 'Transition vers cette diapositive', controls: TRANSITIONS.map((t) => ({ type: 'button' as const, label: t.label, icon: t.ic, size: 'large' as const,
+    { label: $L('Aperçu'), controls: [{ type: 'button', label: $L('Aperçu'), icon: I.Play, size: 'large', action: previewTransition }] },
+    { label: $L('Transition vers cette diapositive'), controls: TRANSITIONS.map((t) => ({ type: 'button' as const, label: t.label, icon: t.ic, size: 'large' as const,
       isActive: () => (cur.deck.slide.transition?.effect ?? 'none') === t.v, action: () => setTransition({ effect: t.v }) })) },
-    { label: 'Minutage', collapse: 1, controls: [
-      { type: 'select', label: 'Durée', width: 110, options: [['400', 'Rapide (0,4 s)'], ['700', 'Moyenne (0,7 s)'], ['1200', 'Lente (1,2 s)'], ['2000', 'Très lente (2 s)']].map(([value, label]) => ({ value, label })),
+    { label: $L('Minutage'), collapse: 1, controls: [
+      { type: 'select', label: $L('Durée'), width: 110, options: [['400', $L('Rapide (0,4 s)')], ['700', $L('Moyenne (0,7 s)')], ['1200', $L('Lente (1,2 s)')], ['2000', $L('Très lente (2 s)')]].map(([value, label]) => ({ value, label })),
         getValue: () => String(cur.deck.slide.transition?.dur ?? 700), onChange: (v) => setTransition({ dur: Number(v) }) },
-      { type: 'select', label: 'Passer à la diapositive suivante', width: 150, options: [['', 'Manuellement'], ['3000', 'Après 3 s'], ['5000', 'Après 5 s'], ['10000', 'Après 10 s'], ['30000', 'Après 30 s'], ['60000', 'Après 1 min']].map(([value, label]) => ({ value, label })),
+      { type: 'select', label: $L('Passer à la diapositive suivante'), width: 150, options: [['', $L('Manuellement')], ['3000', $L('Après 3 s')], ['5000', $L('Après 5 s')], ['10000', $L('Après 10 s')], ['30000', $L('Après 30 s')], ['60000', $L('Après 1 min')]].map(([value, label]) => ({ value, label })),
         getValue: () => String(cur.deck.slide.transition?.advance ?? ''), onChange: (v) => setTransition({ advance: v ? Number(v) : undefined }) },
-      { type: 'button', label: 'Appliquer partout', icon: I.CopyCheck, showLabel: true, action: transitionAll },
+      { type: 'button', label: $L('Appliquer partout'), icon: I.CopyCheck, showLabel: true, action: transitionAll },
     ] },
   ] },
   { id: 'animations', label: 'Animations', groups: [
-    { label: 'Aperçu', controls: [{ type: 'button', label: 'Aperçu', icon: I.Play, size: 'large', action: () => previewAnims() }] },
+    { label: $L('Aperçu'), controls: [{ type: 'button', label: $L('Aperçu'), icon: I.Play, size: 'large', action: () => previewAnims() }] },
     { label: 'Animation', controls: ANIMS.map((a) => ({ type: 'button' as const, label: a.label, icon: a.ic, size: 'large' as const,
       isActive: () => anySel() && (a.v === 'none' ? !sel()[0].anim : sel()[0].anim?.effect === a.v), action: () => setAnim(a.v) })) },
-    { label: 'Minutage', collapse: 1, controls: [
-      { type: 'select', label: 'Démarrer', width: 170, options: [['click', 'Au clic'], ['with', 'Avec la précédente'], ['after', 'Après la précédente']].map(([value, label]) => ({ value, label })),
-        getValue: () => sel()[0]?.anim?.trigger ?? 'click', onChange: (v) => setAnimProp({ trigger: v as Anim['trigger'] }, 'Démarrage de l’animation') },
-      { type: 'select', label: 'Durée', width: 110, options: [['300', 'Rapide (0,3 s)'], ['500', 'Moyenne (0,5 s)'], ['1000', 'Lente (1 s)'], ['2000', 'Très lente (2 s)']].map(([value, label]) => ({ value, label })),
-        getValue: () => String(sel()[0]?.anim?.dur ?? 500), onChange: (v) => setAnimProp({ dur: Number(v) }, 'Durée de l’animation') },
-      { type: 'button', label: 'Déplacer avant', icon: I.ArrowUp, showLabel: true, action: () => moveAnim(-1) },
-      { type: 'button', label: 'Déplacer après', icon: I.ArrowDown, showLabel: true, action: () => moveAnim(1) },
+    { label: $L('Minutage'), collapse: 1, controls: [
+      { type: 'select', label: $L('Démarrer'), width: 170, options: [['click', $L('Au clic')], ['with', $L('Avec la précédente')], ['after', $L('Après la précédente')]].map(([value, label]) => ({ value, label })),
+        getValue: () => sel()[0]?.anim?.trigger ?? 'click', onChange: (v) => setAnimProp({ trigger: v as Anim['trigger'] }, $L('Démarrage de l’animation')) },
+      { type: 'select', label: $L('Durée'), width: 110, options: [['300', $L('Rapide (0,3 s)')], ['500', $L('Moyenne (0,5 s)')], ['1000', $L('Lente (1 s)')], ['2000', $L('Très lente (2 s)')]].map(([value, label]) => ({ value, label })),
+        getValue: () => String(sel()[0]?.anim?.dur ?? 500), onChange: (v) => setAnimProp({ dur: Number(v) }, $L('Durée de l’animation')) },
+      { type: 'button', label: $L('Déplacer avant'), icon: I.ArrowUp, showLabel: true, action: () => moveAnim(-1) },
+      { type: 'button', label: $L('Déplacer après'), icon: I.ArrowDown, showLabel: true, action: () => moveAnim(1) },
     ] },
   ] },
-  { id: 'show', label: 'Diaporama', groups: [
-    { label: 'Démarrage du diaporama', controls: [
-      { type: 'button', label: 'À partir du début', icon: I.Play, size: 'large', shortcut: 'F5', action: () => startShow(0) },
-      { type: 'button', label: 'À partir de la diapositive actuelle', icon: I.Presentation, size: 'large', shortcut: 'Maj+F5', action: () => startShow(cur.deck.cur) },
+  { id: 'show', label: $L('Diaporama'), groups: [
+    { label: $L('Démarrage du diaporama'), controls: [
+      { type: 'button', label: $L('À partir du début'), icon: I.Play, size: 'large', shortcut: 'F5', action: () => startShow(0) },
+      { type: 'button', label: $L('À partir de la diapositive actuelle'), icon: I.Presentation, size: 'large', shortcut: $L('Maj+F5'), action: () => startShow(cur.deck.cur) },
     ] },
-    { label: 'Configuration', controls: [
-      { type: 'button', label: 'Mode présentateur', icon: I.MonitorSpeaker, size: 'large', shortcut: 'Alt+F5', action: () => startShow(cur.deck.cur, true) },
-      { type: 'button', label: 'Masquer la diapositive', icon: I.EyeOff, size: 'large', isActive: () => !!cur.deck.slide.hidden, action: toggleHidden },
+    { label: $L('Configuration'), controls: [
+      { type: 'button', label: $L('Mode présentateur'), icon: I.MonitorSpeaker, size: 'large', shortcut: 'Alt+F5', action: () => startShow(cur.deck.cur, true) },
+      { type: 'button', label: $L('Masquer la diapositive'), icon: I.EyeOff, size: 'large', isActive: () => !!cur.deck.slide.hidden, action: toggleHidden },
     ] },
-    { label: 'Voix', controls: [
-      { type: 'menu', label: 'Enregistrer la voix', icon: I.Mic, size: 'large', items: [
-        { label: 'À partir du début', action: () => void recordShow(0) },
-        { label: 'À partir de la diapositive actuelle', action: () => void recordShow(cur.deck.cur) }] },
-      { type: 'menu', label: 'Effacer la voix', icon: I.MicOff, items: [
-        { label: 'De cette diapositive', action: () => clearNarration(false) },
-        { label: 'De toutes les diapositives', action: () => clearNarration(true) }] },
-    ] },
-  ] },
-  { id: 'review', label: 'Révision', groups: [
-    { label: 'Vérification', controls: [
-      { type: 'button', label: 'Vérifier l’accessibilité', icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkDeck(cur.deck, backColor)) },
-      { type: 'button', label: 'Rechercher', icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => findDialog(false) },
+    { label: $L('Voix'), controls: [
+      { type: 'menu', label: $L('Enregistrer la voix'), icon: I.Mic, size: 'large', items: [
+        { label: $L('À partir du début'), action: () => void recordShow(0) },
+        { label: $L('À partir de la diapositive actuelle'), action: () => void recordShow(cur.deck.cur) }] },
+      { type: 'menu', label: $L('Effacer la voix'), icon: I.MicOff, items: [
+        { label: $L('De cette diapositive'), action: () => clearNarration(false) },
+        { label: $L('De toutes les diapositives'), action: () => clearNarration(true) }] },
     ] },
   ] },
-  { id: 'view', label: 'Affichage', groups: [
-    { label: 'Modes d’affichage', controls: [
+  { id: 'review', label: $L('Révision'), groups: [
+    { label: $L('Vérification'), controls: [
+      { type: 'button', label: $L('Vérifier l’accessibilité'), icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkDeck(cur.deck, backColor)) },
+      { type: 'button', label: $L('Rechercher'), icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => findDialog(false) },
+    ] },
+  ] },
+  { id: 'view', label: $L('Affichage'), groups: [
+    { label: $L('Modes d’affichage'), controls: [
       { type: 'button', label: 'Normal', icon: I.PanelLeft, size: 'large', isActive: () => view === 'normal', action: () => setView('normal') },
-      { type: 'button', label: 'Trieuse de diapositives', icon: I.LayoutGrid, size: 'large', isActive: () => view === 'sorter', action: () => setView('sorter') },
+      { type: 'button', label: $L('Trieuse de diapositives'), icon: I.LayoutGrid, size: 'large', isActive: () => view === 'sorter', action: () => setView('sorter') },
     ] },
-    { label: 'Afficher', controls: [{ type: 'button', label: 'Notes', icon: I.NotebookPen, size: 'large', isActive: () => notesOpen, action: () => toggleNotes() }] },
+    { label: $L('Afficher'), controls: [{ type: 'button', label: 'Notes', icon: I.NotebookPen, size: 'large', isActive: () => notesOpen, action: () => toggleNotes() }] },
     { label: 'Zoom', controls: [
-      { type: 'button', label: 'Zoom avant', icon: I.ZoomIn, size: 'large', action: () => editor.setZoom(editor.zoom + 0.1) },
-      { type: 'button', label: 'Zoom arrière', icon: I.ZoomOut, size: 'large', action: () => editor.setZoom(editor.zoom - 0.1) },
-      { type: 'button', label: 'Ajuster à la fenêtre', icon: I.Scan, size: 'large', action: () => editor.setZoom('fit') },
+      { type: 'button', label: $L('Zoom avant'), icon: I.ZoomIn, size: 'large', action: () => editor.setZoom(editor.zoom + 0.1) },
+      { type: 'button', label: $L('Zoom arrière'), icon: I.ZoomOut, size: 'large', action: () => editor.setZoom(editor.zoom - 0.1) },
+      { type: 'button', label: $L('Ajuster à la fenêtre'), icon: I.Scan, size: 'large', action: () => editor.setZoom('fit') },
     ] },
   ] },
-  { id: 'shape', label: 'Format de la forme', contextual: () => sel().some((e) => e.type === 'shape' || e.type === 'text' || e.type === 'table') && !sel().some((e) => e.type === 'image'), groups: [
-    { label: 'Insérer des formes', collapse: 1, controls: [
-      { type: 'button', label: 'Modifier la forme', icon: I.Shapes, size: 'large', action: () => shapePicker('Modifier la forme', changeShape, true) },
+  { id: 'shape', label: $L('Format de la forme'), contextual: () => sel().some((e) => e.type === 'shape' || e.type === 'text' || e.type === 'table') && !sel().some((e) => e.type === 'image'), groups: [
+    { label: $L('Insérer des formes'), collapse: 1, controls: [
+      { type: 'button', label: $L('Modifier la forme'), icon: I.Shapes, size: 'large', action: () => shapePicker($L('Modifier la forme'), changeShape, true) },
     ] },
-    { label: 'Styles de forme', collapse: 4, controls: [
-      { type: 'color', label: 'Remplissage', icon: I.PaintBucket, getValue: () => firstShape()?.fill ?? themeOf(cur.deck.pres).accents[0], onChange: (c) => setFill(c) },
-      { type: 'menu', label: 'Remplissage', icon: I.PaintBucket, size: 'small', items: [{ label: 'Aucun remplissage', action: () => setFill(null) }, ...colorPresets((c) => setFill(c))] },
-      { type: 'color', label: 'Contour', icon: I.PenLine, getValue: () => firstShape()?.line?.color ?? '#404040', onChange: (c) => setLine({ color: c }) },
-      { type: 'menu', label: 'Contour', icon: I.PenLine, size: 'small', items: [
-        { label: 'Aucun contour', action: () => setLine(null) },
-        ...[0.75, 1.5, 2.25, 3, 4.5, 6].map((w) => ({ label: `Épaisseur ${String(w).replace('.', ',')} pt`, action: () => setLine({ width: Math.round(w * (96 / 72) * 10) / 10 }) })),
-        { label: 'Trait plein', action: () => setLine({ dash: 'solid' }) }, { label: 'Tirets', action: () => setLine({ dash: 'dash' }) }, { label: 'Pointillés', action: () => setLine({ dash: 'dot' }) },
+    { label: $L('Styles de forme'), collapse: 4, controls: [
+      { type: 'color', label: $L('Remplissage'), icon: I.PaintBucket, getValue: () => firstShape()?.fill ?? themeOf(cur.deck.pres).accents[0], onChange: (c) => setFill(c) },
+      { type: 'menu', label: $L('Remplissage'), icon: I.PaintBucket, size: 'small', items: [{ label: $L('Aucun remplissage'), action: () => setFill(null) }, ...colorPresets((c) => setFill(c))] },
+      { type: 'color', label: $L('Contour'), icon: I.PenLine, getValue: () => firstShape()?.line?.color ?? '#404040', onChange: (c) => setLine({ color: c }) },
+      { type: 'menu', label: $L('Contour'), icon: I.PenLine, size: 'small', items: [
+        { label: $L('Aucun contour'), action: () => setLine(null) },
+        ...[0.75, 1.5, 2.25, 3, 4.5, 6].map((w) => ({ label: $L('Épaisseur {0} pt', dec(w)), action: () => setLine({ width: Math.round(w * (96 / 72) * 10) / 10 }) })),
+        { label: $L('Trait plein'), action: () => setLine({ dash: 'solid' }) }, { label: $L('Tirets'), action: () => setLine({ dash: 'dash' }) }, { label: $L('Pointillés'), action: () => setLine({ dash: 'dot' }) },
       ] },
-      { type: 'button', label: 'Ombre', icon: I.Layers2, showLabel: true, isActive: () => !!(firstShape() as ShapeEl | undefined)?.shadow,
-        action: () => cur.deck.updateSel((e) => { if (e.type === 'shape') e.shadow = !e.shadow || undefined; }, 'Ombre') },
-      { type: 'button', label: 'Ajuster le texte', icon: I.Shrink, showLabel: true, isActive: () => !!firstShape()?.autofit,
-        action: () => cur.deck.updateSel((e) => { if (isTextual(e)) e.autofit = !e.autofit || undefined; }, 'Ajuster le texte') },
+      { type: 'button', label: $L('Ombre'), icon: I.Layers2, showLabel: true, isActive: () => !!(firstShape() as ShapeEl | undefined)?.shadow,
+        action: () => cur.deck.updateSel((e) => { if (e.type === 'shape') e.shadow = !e.shadow || undefined; }, $L('Ombre')) },
+      { type: 'button', label: $L('Ajuster le texte'), icon: I.Shrink, showLabel: true, isActive: () => !!firstShape()?.autofit,
+        action: () => cur.deck.updateSel((e) => { if (isTextual(e)) e.autofit = !e.autofit || undefined; }, $L('Ajuster le texte')) },
     ] },
-    { label: 'Organiser', collapse: 3, controls: [
-      { type: 'button', label: 'Premier plan', icon: I.BringToFront, showLabel: true, action: () => cur.deck.order('front') },
-      { type: 'button', label: 'Arrière-plan', icon: I.SendToBack, showLabel: true, action: () => cur.deck.order('back') },
-      { type: 'menu', label: 'Aligner', icon: I.AlignHorizontalJustifyCenter, items: [
-        { label: 'Aligner à gauche', action: () => align('left') }, { label: 'Centrer', action: () => align('hcenter') }, { label: 'Aligner à droite', action: () => align('right') },
-        { label: 'Aligner en haut', action: () => align('top') }, { label: 'Au milieu', action: () => align('vcenter') }, { label: 'Aligner en bas', action: () => align('bottom') },
-        { label: 'Distribuer horizontalement', action: () => distribute(true) }, { label: 'Distribuer verticalement', action: () => distribute(false) },
+    { label: $L('Organiser'), collapse: 3, controls: [
+      { type: 'button', label: $L('Premier plan'), icon: I.BringToFront, showLabel: true, action: () => cur.deck.order('front') },
+      { type: 'button', label: $L('Arrière-plan'), icon: I.SendToBack, showLabel: true, action: () => cur.deck.order('back') },
+      { type: 'menu', label: $L('Aligner'), icon: I.AlignHorizontalJustifyCenter, items: [
+        { label: $L('Aligner à gauche'), action: () => align('left') }, { label: $L('Centrer'), action: () => align('hcenter') }, { label: $L('Aligner à droite'), action: () => align('right') },
+        { label: $L('Aligner en haut'), action: () => align('top') }, { label: $L('Au milieu'), action: () => align('vcenter') }, { label: $L('Aligner en bas'), action: () => align('bottom') },
+        { label: $L('Distribuer horizontalement'), action: () => distribute(true) }, { label: $L('Distribuer verticalement'), action: () => distribute(false) },
       ] },
-      { type: 'menu', label: 'Faire pivoter', icon: I.RotateCw, items: [
-        { label: 'Faire pivoter à droite de 90°', action: () => rotateSel(90) }, { label: 'Faire pivoter à gauche de 90°', action: () => rotateSel(-90) },
-        { label: 'Retourner horizontalement', action: () => flipSel(true) }, { label: 'Retourner verticalement', action: () => flipSel(false) },
+      { type: 'menu', label: $L('Faire pivoter'), icon: I.RotateCw, items: [
+        { label: $L('Faire pivoter à droite de 90°'), action: () => rotateSel(90) }, { label: $L('Faire pivoter à gauche de 90°'), action: () => rotateSel(-90) },
+        { label: $L('Retourner horizontalement'), action: () => flipSel(true) }, { label: $L('Retourner verticalement'), action: () => flipSel(false) },
       ] },
     ] },
-    { label: 'Taille', collapse: 2, controls: [{ type: 'button', label: 'Taille et position', icon: I.Scaling, size: 'large', action: sizeDialog }] },
+    { label: $L('Taille'), collapse: 2, controls: [{ type: 'button', label: $L('Taille et position'), icon: I.Scaling, size: 'large', action: sizeDialog }] },
   ] },
 ];
 // Le menu « Disposition » est calculé à l'ouverture (coche de la disposition active).
@@ -1353,49 +1353,49 @@ const pictureTools = createPictureTools({
   replaceAll: (patches, label) => cur.deck.change(label, (p) => { for (const s of p.slides) for (const e of s.elements) { const x = patches.get(e.id); if (x) Object.assign(e, x); } }),
 });
 tabs.push(pictureTools.tab);
-tabs.push({ id: 'media', label: 'Lecture', contextual: () => !!avSel(), groups: [
-  { label: 'Aperçu', controls: [{ type: 'button', label: 'Lire', icon: I.Play, size: 'large', action: () => avDialog('play') }] },
-  { label: 'Modification', collapse: 2, controls: [
-    { type: 'button', label: 'Découper', icon: I.Scissors, size: 'large', action: () => avDialog('trim') },
-    { type: 'button', label: 'Image d’aperçu', icon: I.Image, size: 'large', isEnabled: () => avSel()?.kind === 'video', action: () => avDialog('poster') },
+tabs.push({ id: 'media', label: $L('Lecture'), contextual: () => !!avSel(), groups: [
+  { label: $L('Aperçu'), controls: [{ type: 'button', label: $L('Lire'), icon: I.Play, size: 'large', action: () => avDialog('play') }] },
+  { label: $L('Modification'), collapse: 2, controls: [
+    { type: 'button', label: $L('Découper'), icon: I.Scissors, size: 'large', action: () => avDialog('trim') },
+    { type: 'button', label: $L('Image d’aperçu'), icon: I.Image, size: 'large', isEnabled: () => avSel()?.kind === 'video', action: () => avDialog('poster') },
   ] },
-  { label: 'Options de lecture', collapse: 1, controls: [
-    { type: 'select', label: 'Démarrage', width: 170, options: [{ value: 'click', label: 'Au clic sur l’objet' }, { value: 'auto', label: 'Automatiquement' }],
-      getValue: () => (avSel()?.auto ? 'auto' : 'click'), onChange: (v) => setAv({ auto: v === 'auto' || undefined }, 'Démarrage') },
-    { type: 'select', label: 'Volume', width: 100, options: [['1', 'Fort'], ['0.6', 'Moyen'], ['0.3', 'Faible'], ['0', 'Muet']].map(([value, label]) => ({ value, label })),
+  { label: $L('Options de lecture'), collapse: 1, controls: [
+    { type: 'select', label: $L('Démarrage'), width: 170, options: [{ value: 'click', label: $L('Au clic sur l’objet') }, { value: 'auto', label: $L('Automatiquement') }],
+      getValue: () => (avSel()?.auto ? 'auto' : 'click'), onChange: (v) => setAv({ auto: v === 'auto' || undefined }, $L('Démarrage')) },
+    { type: 'select', label: 'Volume', width: 100, options: [['1', $L('Fort')], ['0.6', $L('Moyen')], ['0.3', $L('Faible')], ['0', $L('Muet')]].map(([value, label]) => ({ value, label })),
       getValue: () => { const v = avSel()?.volume ?? 1; return v > 0.8 ? '1' : v > 0.45 ? '0.6' : v > 0.05 ? '0.3' : '0'; }, onChange: (v) => setAv({ volume: v === '1' ? undefined : Number(v) }, 'Volume') },
-    { type: 'button', label: 'Lire en boucle', icon: I.Repeat, showLabel: true, isActive: () => !!avSel()?.loop, action: () => setAv({ loop: !avSel()?.loop || undefined }, 'Lire en boucle') },
-    { type: 'button', label: 'Sur toutes les diapositives', icon: I.Layers, showLabel: true, isEnabled: () => avSel()?.kind === 'audio', isActive: () => !!avSel()?.across, action: () => setAv({ across: !avSel()?.across || undefined, ...(avSel()?.across ? {} : { auto: true }) }, 'Sur toutes les diapositives') },
-    { type: 'button', label: 'Masquer l’icône', icon: I.EyeOff, showLabel: true, isEnabled: () => avSel()?.kind === 'audio', isActive: () => !!avSel()?.hideIcon, action: () => setAv({ hideIcon: !avSel()?.hideIcon || undefined }, 'Masquer l’icône') },
+    { type: 'button', label: $L('Lire en boucle'), icon: I.Repeat, showLabel: true, isActive: () => !!avSel()?.loop, action: () => setAv({ loop: !avSel()?.loop || undefined }, $L('Lire en boucle')) },
+    { type: 'button', label: $L('Sur toutes les diapositives'), icon: I.Layers, showLabel: true, isEnabled: () => avSel()?.kind === 'audio', isActive: () => !!avSel()?.across, action: () => setAv({ across: !avSel()?.across || undefined, ...(avSel()?.across ? {} : { auto: true }) }, $L('Sur toutes les diapositives')) },
+    { type: 'button', label: $L('Masquer l’icône'), icon: I.EyeOff, showLabel: true, isEnabled: () => avSel()?.kind === 'audio', isActive: () => !!avSel()?.hideIcon, action: () => setAv({ hideIcon: !avSel()?.hideIcon || undefined }, $L('Masquer l’icône')) },
   ] },
-  { label: 'Fichier', collapse: 2, controls: [
-    { type: 'button', label: 'Remplacer', icon: I.RefreshCw, showLabel: true, action: () => void replaceAv() },
-    { type: 'button', label: 'Enregistrer le fichier', icon: I.FileDown, showLabel: true, action: saveAv },
-    { type: 'button', label: 'Taille et position', icon: I.Scaling, showLabel: true, action: sizeDialog },
+  { label: $L('Fichier'), collapse: 2, controls: [
+    { type: 'button', label: $L('Remplacer'), icon: I.RefreshCw, showLabel: true, action: () => void replaceAv() },
+    { type: 'button', label: $L('Enregistrer le fichier'), icon: I.FileDown, showLabel: true, action: saveAv },
+    { type: 'button', label: $L('Taille et position'), icon: I.Scaling, showLabel: true, action: sizeDialog },
   ] },
 ] });
-tabs.push({ id: 'chart', label: 'Graphique', contextual: () => !!chartSel(), groups: [
-  { label: 'Données', controls: [
-    { type: 'button', label: 'Modifier les données', icon: I.Table2, size: 'large', action: () => { const c = chartSel(); if (c) editChart(c); } },
-    { type: 'button', label: 'Depuis un classeur', icon: I.FileSpreadsheet, size: 'large', action: () => void chartFromFile(chartSel()) },
+tabs.push({ id: 'chart', label: $L('Graphique'), contextual: () => !!chartSel(), groups: [
+  { label: $L('Données'), controls: [
+    { type: 'button', label: $L('Modifier les données'), icon: I.Table2, size: 'large', action: () => { const c = chartSel(); if (c) editChart(c); } },
+    { type: 'button', label: $L('Depuis un classeur'), icon: I.FileSpreadsheet, size: 'large', action: () => void chartFromFile(chartSel()) },
   ] },
   { label: 'Type', controls: [
-    { type: 'menu', label: 'Type de graphique', icon: I.ChartColumn, size: 'large', items: CHART_KINDS.map((k) => ({ label: k.label, action: () => setChart({ kind: k.kind }, 'Type de graphique'), isActive: () => chartSel()?.kind === k.kind })) },
-    { type: 'button', label: 'Empilé', icon: I.ChartColumnStacked, showLabel: true, isEnabled: () => ['col', 'bar', 'area'].includes(chartSel()?.kind ?? ''), isActive: () => !!chartSel()?.stacked, action: () => setChart({ stacked: !chartSel()?.stacked || undefined }, 'Empilé') },
+    { type: 'menu', label: $L('Type de graphique'), icon: I.ChartColumn, size: 'large', items: CHART_KINDS.map((k) => ({ label: k.label, action: () => setChart({ kind: k.kind }, $L('Type de graphique')), isActive: () => chartSel()?.kind === k.kind })) },
+    { type: 'button', label: $L('Empilé'), icon: I.ChartColumnStacked, showLabel: true, isEnabled: () => ['col', 'bar', 'area'].includes(chartSel()?.kind ?? ''), isActive: () => !!chartSel()?.stacked, action: () => setChart({ stacked: !chartSel()?.stacked || undefined }, $L('Empilé')) },
   ] },
-  { label: 'Présentation', collapse: 2, controls: [
-    { type: 'button', label: 'Titre', icon: I.Heading, size: 'large', action: () => void chartTitle() },
-    { type: 'select', label: 'Légende', width: 150, options: [{ value: 'auto', label: 'Légende automatique' }, { value: 'bottom', label: 'Légende en bas' }, { value: 'right', label: 'Légende à droite' }, { value: 'top', label: 'Légende en haut' }, { value: 'none', label: 'Sans légende' }],
-      getValue: () => chartSel()?.legend ?? 'auto', onChange: (v) => setChart({ legend: v === 'auto' ? undefined : v as ChartEl['legend'] }, 'Légende') },
-    { type: 'select', label: 'Taille du texte', width: 80, options: [10, 12, 14, 16, 18, 20, 24].map((n) => ({ value: String(n), label: `${n} pt` })), getValue: () => String(chartSel()?.size ?? 14), onChange: (v) => setChart({ size: Number(v) }, 'Taille du texte') },
-    { type: 'button', label: 'Afficher les valeurs', icon: I.Tag, showLabel: true, isActive: () => { const c = chartSel(); return !!c && (c.labels ?? (c.kind === 'pie' || c.kind === 'doughnut')); },
-      action: () => { const c = chartSel(); if (c) setChart({ labels: !(c.labels ?? (c.kind === 'pie' || c.kind === 'doughnut')) }, 'Afficher les valeurs'); } },
+  { label: $L('Présentation'), collapse: 2, controls: [
+    { type: 'button', label: $L('Titre'), icon: I.Heading, size: 'large', action: () => void chartTitle() },
+    { type: 'select', label: $L('Légende'), width: 150, options: [{ value: 'auto', label: $L('Légende automatique') }, { value: 'bottom', label: $L('Légende en bas') }, { value: 'right', label: $L('Légende à droite') }, { value: 'top', label: $L('Légende en haut') }, { value: 'none', label: $L('Sans légende') }],
+      getValue: () => chartSel()?.legend ?? 'auto', onChange: (v) => setChart({ legend: v === 'auto' ? undefined : v as ChartEl['legend'] }, $L('Légende')) },
+    { type: 'select', label: $L('Taille du texte'), width: 80, options: [10, 12, 14, 16, 18, 20, 24].map((n) => ({ value: String(n), label: `${n} pt` })), getValue: () => String(chartSel()?.size ?? 14), onChange: (v) => setChart({ size: Number(v) }, $L('Taille du texte')) },
+    { type: 'button', label: $L('Afficher les valeurs'), icon: I.Tag, showLabel: true, isActive: () => { const c = chartSel(); return !!c && (c.labels ?? (c.kind === 'pie' || c.kind === 'doughnut')); },
+      action: () => { const c = chartSel(); if (c) setChart({ labels: !(c.labels ?? (c.kind === 'pie' || c.kind === 'doughnut')) }, $L('Afficher les valeurs')); } },
   ] },
-  { label: 'Objet', collapse: 3, controls: [
-    { type: 'button', label: 'Texte de remplacement', icon: I.MessageSquareText, size: 'large', action: () => void chartAlt() },
-    { type: 'button', label: 'Taille et position', icon: I.Scaling, showLabel: true, action: sizeDialog },
-    { type: 'button', label: 'Premier plan', icon: I.BringToFront, showLabel: true, action: () => cur.deck.order('front') },
-    { type: 'button', label: 'Arrière-plan', icon: I.SendToBack, showLabel: true, action: () => cur.deck.order('back') },
+  { label: $L('Objet'), collapse: 3, controls: [
+    { type: 'button', label: $L('Texte de remplacement'), icon: I.MessageSquareText, size: 'large', action: () => void chartAlt() },
+    { type: 'button', label: $L('Taille et position'), icon: I.Scaling, showLabel: true, action: sizeDialog },
+    { type: 'button', label: $L('Premier plan'), icon: I.BringToFront, showLabel: true, action: () => cur.deck.order('front') },
+    { type: 'button', label: $L('Arrière-plan'), icon: I.SendToBack, showLabel: true, action: () => cur.deck.order('back') },
   ] },
 ] });
 const ribbon = new Ribbon({ tabs, onFile: () => backstage() });
@@ -1405,7 +1405,7 @@ function insertTextAt(text: string): void {
   const ed = editor.tiptap;
   if (ed) { ed.chain().focus().insertContent(text).run(); return; }
   const e: TextEl = { id: uid(), type: 'text', ...center(400, 50), w: 400, h: 50, html: `<p>${text}</p>`, size: 18 };
-  cur.deck.addElement(e, 'Insérer');
+  cur.deck.addElement(e, $L('Insérer'));
 }
 function selectAll(): void {
   if (editor.tiptap) { editor.tiptap.commands.selectAll(); return; }
@@ -1424,11 +1424,11 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
   if (already) { activate(already); return; }
   const ext = name.toLowerCase().split('.').pop() ?? '';
   if (ext === 'ppt') {
-    openDialog('Format non pris en charge', h('p', {}, `« ${name} » est une ancienne présentation PowerPoint (.ppt, avant 2007). Ouvrez-la dans PowerPoint ou LibreOffice et enregistrez-la en .pptx ou .odp.`));
+    openDialog($L('Format non pris en charge'), h('p', {}, $L('« {0} » est une ancienne présentation PowerPoint (.ppt, avant 2007). Ouvrez-la dans PowerPoint ou LibreOffice et enregistrez-la en .pptx ou .odp.', name)));
     return;
   }
   try {
-    toast('Ouverture…', 1200);
+    toast($L('Ouverture…'), 1200);
     const r = ext === 'odp' ? await readOdp(data) : await readPptx(data);
     const format: SaveFormat = ext === 'odp' ? 'odp' : 'pptx';
     // Un diaporama PowerPoint (.ppsx) s'ouvre et s'enregistre comme présentation .pptx.
@@ -1437,10 +1437,10 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
     const replace = docs.length === 1 && !dirty(cur) && cur.deck.pres.slides.length === 1 && cur.deck.version === 0 && !cur.handle && !cur.libId;
     if (replace) { const old = cur; old.off(); docs.splice(0, 1); }
     show(rec);
-    if (r.warnings.length) toast(`Présentation ouverte : ${r.warnings.join(' · ')}.`, 6000);
+    if (r.warnings.length) toast($L('Présentation ouverte : {0}.', r.warnings.join(' · ')), 6000);
   } catch (e) {
     console.error(e);
-    openDialog('Impossible d’ouvrir le fichier', h('p', {}, `« ${name} » n’a pas pu être lu. Il est peut-être endommagé ou protégé par un mot de passe.`));
+    openDialog($L('Impossible d’ouvrir le fichier'), h('p', {}, $L('« {0} » n’a pas pu être lu. Il est peut-être endommagé ou protégé par un mot de passe.', name)));
   }
 }
 async function save(saveAs = false, format: SaveFormat = cur.format): Promise<boolean> {
@@ -1449,7 +1449,7 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
   d.deck.flush();
   let blob: Blob;
   try { blob = format === 'odp' ? await writeOdp(d.deck.pres) : await writePptx(d.deck.pres); }
-  catch (e) { console.error(e); toast('L’enregistrement a échoué.'); return false; }
+  catch (e) { console.error(e); toast($L('L’enregistrement a échoué.')); return false; }
   const version = d.deck.version;
   if (!canSaveInPlace()) {
     const update = !saveAs && format === d.format && d.libId;
@@ -1460,12 +1460,12 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
       scheduleDraft();
       updateUI();
     } catch (e) { console.error(e); }
-    if (update) { toast(`Enregistré sur cet appareil : ${d.name}.${format}`); return true; }
+    if (update) { toast($L('Enregistré sur cet appareil : {0}.{1}', d.name, format)); return true; }
   }
   const handle = !saveAs && format === d.format ? d.handle : undefined;
   const res = await saveFile(`${d.name}.${format}`, blob, TYPES[format], handle);
   if (!res) {
-    if (d.libId && !dirty(d)) toast('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.', 5000);
+    if (d.libId && !dirty(d)) toast($L('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.'), 5000);
     return !!(d.libId && !dirty(d));
   }
   d.handle = res.handle;
@@ -1479,24 +1479,24 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
 }
 async function exportImages(format: 'png' | 'jpeg', all: boolean): Promise<void> {
   editor.stopEdit();
-  toast('Préparation des images…', 2500);
+  toast($L('Préparation des images…'), 2500);
   try {
     const r = await slidesToImages(cur.deck.pres, format, all ? undefined : cur.deck.cur);
-    const name = all ? cur.name : `${cur.name} - diapositive ${cur.deck.cur + 1}`;
-    await saveFile(`${name}.${r.ext}`, r.blob, r.ext === 'zip' ? { description: 'Archive ZIP', mime: 'application/zip', extensions: ['.zip'] }
-      : { description: format === 'png' ? 'Image PNG' : 'Image JPEG', mime: format === 'png' ? 'image/png' : 'image/jpeg', extensions: [`.${r.ext}`] });
-  } catch (e) { console.error(e); toast('L’export a échoué.'); }
+    const name = all ? cur.name : $L('{0} - diapositive {1}', cur.name, cur.deck.cur + 1);
+    await saveFile(`${name}.${r.ext}`, r.blob, r.ext === 'zip' ? { description: $L('Archive ZIP'), mime: 'application/zip', extensions: ['.zip'] }
+      : { description: format === 'png' ? $L('Image PNG') : $L('Image JPEG'), mime: format === 'png' ? 'image/png' : 'image/jpeg', extensions: [`.${r.ext}`] });
+  } catch (e) { console.error(e); toast($L('L’export a échoué.')); }
 }
 function printDialog(pdf = false): void {
   editor.stopEdit();
-  const mode = h('select', { class: 'ui-input' }, h('option', { value: 'slides' }, 'Diapositives en pleine page'), h('option', { value: 'notes' }, 'Pages de notes'),
-    h('option', { value: 'handout3' }, 'Documents : 3 diapositives par page (avec lignes)'), h('option', { value: 'handout6' }, 'Documents : 6 diapositives par page')) as HTMLSelectElement;
+  const mode = h('select', { class: 'ui-input' }, h('option', { value: 'slides' }, $L('Diapositives en pleine page')), h('option', { value: 'notes' }, $L('Pages de notes')),
+    h('option', { value: 'handout3' }, $L('Documents : 3 diapositives par page (avec lignes)')), h('option', { value: 'handout6' }, $L('Documents : 6 diapositives par page'))) as HTMLSelectElement;
   const hidden = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  openDialog(pdf ? 'Exporter en PDF' : 'Imprimer', h('div', { class: 'fc-grid' },
-    h('label', { class: 'ui-field' }, 'Imprimer : ', mode), h('label', { class: 'ui-check' }, hidden, 'Inclure les diapositives masquées'),
-    h('p', { class: 'muted' }, 'Pour un PDF, choisissez « Enregistrer au format PDF » (ou « Microsoft Print to PDF ») comme imprimante.')), [
-    { label: 'Annuler' },
-    { label: pdf ? 'Créer le PDF' : 'Imprimer', primary: true, action: () => runPrint(mode.value as PrintMode, hidden.checked) },
+  openDialog(pdf ? $L('Exporter en PDF') : $L('Imprimer'), h('div', { class: 'fc-grid' },
+    h('label', { class: 'ui-field' }, $L('Imprimer : '), mode), h('label', { class: 'ui-check' }, hidden, $L('Inclure les diapositives masquées')),
+    h('p', { class: 'muted' }, $L('Pour un PDF, choisissez « Enregistrer au format PDF » (ou « Microsoft Print to PDF ») comme imprimante.'))), [
+    { label: $L('Annuler') },
+    { label: pdf ? $L('Créer le PDF') : $L('Imprimer'), primary: true, action: () => runPrint(mode.value as PrintMode, hidden.checked) },
   ]);
 }
 function runPrint(mode: PrintMode, hidden: boolean): void {
@@ -1515,7 +1515,7 @@ function outlineText(): void {
     const parts = s.elements.filter(isTextual).map((e) => plainText(e.html)).filter(Boolean);
     return `${i + 1}. ${parts.join('\n   ')}`;
   }).join('\n\n');
-  void saveFile(`${cur.name} - plan.txt`, new Blob([text], { type: 'text/plain;charset=utf-8' }), { description: 'Texte', mime: 'text/plain', extensions: ['.txt'] });
+  void saveFile($L('{0} - plan.txt', cur.name), new Blob([text], { type: 'text/plain;charset=utf-8' }), { description: $L('Texte'), mime: 'text/plain', extensions: ['.txt'] });
 }
 
 // ---------- Raccourcis clavier ----------
@@ -1548,9 +1548,9 @@ document.addEventListener('keydown', (e) => {
       case 'y': return run(redo);
       case 'd': return run(duplicateSel);
       case 'a': if (!editor.tiptap) return run(selectAll); return;
-      case 'b': case 'g': return run(() => fmt('Gras', (c) => c.toggleBold()));
-      case 'i': return run(() => fmt('Italique', (c) => c.toggleItalic()));
-      case 'u': return run(() => fmt('Souligné', (c) => c.toggleUnderline()));
+      case 'b': case 'g': return run(() => fmt($L('Gras'), (c) => c.toggleBold()));
+      case 'i': return run(() => fmt($L('Italique'), (c) => c.toggleItalic()));
+      case 'u': return run(() => fmt($L('Souligné'), (c) => c.toggleUnderline()));
       case 'l': return run(() => setAlign('left'));
       case 'e': return run(() => setAlign('center'));
       case 'r': return run(() => setAlign('right'));
@@ -1625,24 +1625,24 @@ function openPanel(close: () => void): HTMLElement {
   const listEl = h('div', { class: 'bs-list lib-list' });
   const wrap = h('div', { class: 'bs-open' },
     h('div', { class: 'bs-list' }, h('button', { onclick: () => { close(); void open(); } }, icon(I.FolderOpen, 22),
-      h('div', {}, 'Parcourir…', h('small', {}, isIOS() ? 'App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés' : 'PowerPoint (.pptx, .ppsx), OpenDocument (.odp)')))),
+      h('div', {}, $L('Parcourir…'), h('small', {}, isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : 'PowerPoint (.pptx, .ppsx), OpenDocument (.odp)')))),
     listEl);
   const fill = async () => {
     const entries = await listLibrary();
-    listEl.replaceChildren(h('h3', { class: 'bs-h' }, 'Sur cet appareil'),
+    listEl.replaceChildren(h('h3', { class: 'bs-h' }, $L('Sur cet appareil')),
       ...(entries.length ? entries.map((en) => h('div', { class: 'lib-row' },
         h('button', { class: 'lib-open', onclick: async () => {
           const data = await readLibrary(en.id);
           close();
-          if (data) await openData(en.name, data, undefined, en.id); else toast('Cette présentation n’est plus disponible.');
+          if (data) await openData(en.name, data, undefined, en.id); else toast($L('Cette présentation n’est plus disponible.'));
         } }, icon(I.Presentation, 22), h('div', {}, en.name, h('small', {}, `${formatDate(en.date)} · ${formatSize(en.size)}`))),
-        h('button', { class: 'lib-del', title: `Retirer « ${en.name} » de cet appareil`, 'aria-label': `Retirer ${en.name}`,
-          onclick: () => openDialog('Retirer de cet appareil', h('p', {}, `« ${en.name} » sera retirée de la liste et effacée de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.`), [
-            { label: 'Annuler' }, { label: 'Retirer', primary: true, action: () => { removeLibrary(en.id).then(fill); } },
+        h('button', { class: 'lib-del', title: $L('Retirer « {0} » de cet appareil', en.name), 'aria-label': $L('Retirer {0}', en.name),
+          onclick: () => openDialog($L('Retirer de cet appareil'), h('p', {}, $L('« {0} » sera retirée de la liste et effacée de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.', en.name)), [
+            { label: $L('Annuler') }, { label: $L('Retirer'), primary: true, action: () => { removeLibrary(en.id).then(fill); } },
           ]) }, icon(I.Trash2, 18))))
         : [h('p', { class: 'bs-empty' }, canSaveInPlace()
-          ? 'Sur cet ordinateur, vos présentations sont enregistrées directement dans vos dossiers.'
-          : 'Les présentations que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.')]));
+          ? $L('Sur cet ordinateur, vos présentations sont enregistrées directement dans vos dossiers.')
+          : $L('Les présentations que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.'))]));
   };
   void fill();
   return wrap;
@@ -1652,46 +1652,47 @@ function backstage(): void {
   const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>
     h('button', { onclick: () => { close(); fn(); } }, icon(ic, 22), h('div', {}, label, h('small', {}, desc)));
   const items: BackstageItem[] = [
-    { label: 'Nouveau', icon: I.FilePlus, panel: () => h('div', { class: 'bs-list' }, ...TEMPLATES.map((t, i) =>
-      formatBtn(t.name, t.desc, I.Presentation, () => newDoc(t.make(), i === 0 ? `Présentation${counter++}` : t.name)))) },
-    { label: 'Ouvrir', icon: I.FolderOpen, panel: openPanel },
-    { label: 'Enregistrer', icon: I.Save, action: () => void save() },
-    { label: 'Enregistrer sous', icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('Présentation PowerPoint (.pptx)', 'Recommandé : PowerPoint, LibreOffice, Keynote, Google Slides…', I.FileDown, () => void save(true, 'pptx')),
-      formatBtn('Présentation OpenDocument (.odp)', 'Format libre : LibreOffice Impress, Collabora, OnlyOffice…', I.FileDown, () => void save(true, 'odp'))) },
-    { label: 'Exporter', icon: I.FileOutput, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('PDF', 'Choisissez « Enregistrer au format PDF » comme imprimante', I.FileType, () => printDialog(true)),
-      formatBtn('Images PNG (toutes les diapositives)', 'Une image par diapositive, dans une archive .zip', I.Images, () => void exportImages('png', true)),
-      formatBtn('Image PNG (diapositive actuelle)', 'Pour un réseau social, un courriel, un document', I.Image, () => void exportImages('png', false)),
-      formatBtn('Images JPEG (toutes les diapositives)', 'Plus légères, pour les photos', I.Images, () => void exportImages('jpeg', true)),
-      formatBtn('Plan en texte (.txt)', 'Le texte de chaque diapositive, sans mise en forme', I.FileText, outlineText)) },
-    { label: 'Imprimer', icon: I.Printer, action: () => printDialog() },
-    { label: 'Fermer', icon: I.X, action: () => void closeDoc() },
-    { label: 'Quitter Diapo', icon: I.Power, action: quit },
+    { label: $L('Nouveau'), icon: I.FilePlus, panel: () => h('div', { class: 'bs-list' }, ...TEMPLATES.map((t, i) =>
+      formatBtn(t.name, t.desc, I.Presentation, () => newDoc(t.make(), i === 0 ? $L('Présentation{0}', counter++) : t.name)))) },
+    { label: $L('Ouvrir'), icon: I.FolderOpen, panel: openPanel },
+    { label: $L('Enregistrer'), icon: I.Save, action: () => void save() },
+    { label: $L('Enregistrer sous'), icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
+      formatBtn($L('Présentation PowerPoint (.pptx)'), $L('Recommandé : PowerPoint, LibreOffice, Keynote, Google Slides…'), I.FileDown, () => void save(true, 'pptx')),
+      formatBtn($L('Présentation OpenDocument (.odp)'), $L('Format libre : LibreOffice Impress, Collabora, OnlyOffice…'), I.FileDown, () => void save(true, 'odp'))) },
+    { label: $L('Exporter'), icon: I.FileOutput, panel: () => h('div', { class: 'bs-list' },
+      formatBtn('PDF', $L('Choisissez « Enregistrer au format PDF » comme imprimante'), I.FileType, () => printDialog(true)),
+      formatBtn($L('Images PNG (toutes les diapositives)'), $L('Une image par diapositive, dans une archive .zip'), I.Images, () => void exportImages('png', true)),
+      formatBtn($L('Image PNG (diapositive actuelle)'), $L('Pour un réseau social, un courriel, un document'), I.Image, () => void exportImages('png', false)),
+      formatBtn($L('Images JPEG (toutes les diapositives)'), $L('Plus légères, pour les photos'), I.Images, () => void exportImages('jpeg', true)),
+      formatBtn($L('Plan en texte (.txt)'), $L('Le texte de chaque diapositive, sans mise en forme'), I.FileText, outlineText)) },
+    { label: $L('Imprimer'), icon: I.Printer, action: () => printDialog() },
+    { label: $L('Fermer'), icon: I.X, action: () => void closeDoc() },
+    { label: $L('Quitter Diapo'), icon: I.Power, action: quit },
     { label: 'Options', icon: I.Settings, panel: () => h('div', { class: 'bs-list' },
-      ...([['auto', 'Automatique (comme le système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const).map(([v, l]) =>
-        h('button', { class: getTheme() === v ? 'active' : '', onclick: () => { applyTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, `Thème : ${l}`)))) },
-    { label: 'Aide', icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('Raccourcis clavier', 'Les mêmes que PowerPoint ; ⌘ à la place de Ctrl sur iPad', I.Keyboard, shortcutsDialog),
-      formatBtn('Rechercher une commande', 'Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)', I.Search, () => cmdSearch.focus())) },
-    { label: 'À propos', icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, 'Diapo 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.'),
-      h('p', {}, 'Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.'),
-      h('p', {}, 'Ouvre et enregistre les présentations PowerPoint (.pptx) et OpenDocument (.odp). Exporte en PDF et en images.'),
-      h('p', {}, 'Composants libres : TipTap, JSZip, html-to-image, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.')) },
+      ...([['auto', $L('Automatique (comme le système)')], ['light', $L('Clair')], ['dark', $L('Sombre')]] as const).map(([v, l]) =>
+        h('button', { class: getTheme() === v ? 'active' : '', 'aria-pressed': String(getTheme() === v), onclick: () => { applyTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, $L('Thème : {0}', l)))),
+      ...langButtons(keepWork)) },
+    { label: $L('Aide'), icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
+      formatBtn($L('Raccourcis clavier'), $L('Les mêmes que PowerPoint ; ⌘ à la place de Ctrl sur iPad'), I.Keyboard, shortcutsDialog),
+      formatBtn($L('Rechercher une commande'), $L('Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)'), I.Search, () => cmdSearch.focus())) },
+    { label: $L('À propos'), icon: I.Info, panel: () => h('div', { class: 'bs-note' },
+      h('p', {}, $L('Diapo 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.')),
+      h('p', {}, $L('Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.')),
+      h('p', {}, $L('Ouvre et enregistre les présentations PowerPoint (.pptx) et OpenDocument (.odp). Exporte en PDF et en images.')),
+      h('p', {}, $L('Composants libres : TipTap, JSZip, html-to-image, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },
   ];
   const close = openBackstage('Diapo', items);
 }
 function shortcutsDialog(): void {
   const rows: [string, string][] = [
-    ['F5', 'Diaporama à partir du début'], ['Maj+F5', 'Diaporama à partir de la diapositive actuelle'], ['Alt+F5', 'Mode présentateur'],
-    ['Ctrl+M', 'Nouvelle diapositive'], ['Ctrl+D', 'Dupliquer'], ['Suppr', 'Supprimer l’objet ou la diapositive'],
-    ['Entrée, F2', 'Modifier le texte de l’objet'], ['Échap', 'Quitter la saisie, désélectionner'], ['Tab', 'Objet suivant'],
-    ['Flèches', 'Déplacer l’objet (Maj : pas fin)'], ['Ctrl+G, I, U', 'Gras, italique, souligné'], ['Ctrl+L, E, R, J', 'Aligner à gauche, centrer, à droite, justifier'],
-    ['Ctrl+Maj+> / <', 'Agrandir, réduire le texte'], ['Ctrl+F, Ctrl+H', 'Rechercher, remplacer'], ['Ctrl+Z, Ctrl+Y', 'Annuler, rétablir'],
-    ['Pendant le diaporama', 'Espace ou → : suivant ; ← : précédent ; B : écran noir ; W : écran blanc ; numéro + Entrée : aller à ; Ctrl+P : stylet ; Ctrl+L : laser ; E : effacer l’encre ; Échap : terminer'],
+    ['F5', $L('Diaporama à partir du début')], [$L('Maj+F5'), $L('Diaporama à partir de la diapositive actuelle')], ['Alt+F5', $L('Mode présentateur')],
+    ['Ctrl+M', $L('Nouvelle diapositive')], ['Ctrl+D', $L('Dupliquer')], [$L('Suppr'), $L('Supprimer l’objet ou la diapositive')],
+    [$L('Entrée, F2'), $L('Modifier le texte de l’objet')], [$L('Échap'), $L('Quitter la saisie, désélectionner')], ['Tab', $L('Objet suivant')],
+    [$L('Flèches'), $L('Déplacer l’objet (Maj : pas fin)')], [$L('Ctrl+G, I, U'), $L('Gras, italique, souligné')], ['Ctrl+L, E, R, J', $L('Aligner à gauche, centrer, à droite, justifier')],
+    [$L('Ctrl+Maj+> / <'), $L('Agrandir, réduire le texte')], ['Ctrl+F, Ctrl+H', $L('Rechercher, remplacer')], ['Ctrl+Z, Ctrl+Y', $L('Annuler, rétablir')],
+    [$L('Pendant le diaporama'), $L('Espace ou → : suivant ; ← : précédent ; B : écran noir ; W : écran blanc ; numéro + Entrée : aller à ; Ctrl+P : stylet ; Ctrl+L : laser ; E : effacer l’encre ; Échap : terminer')],
   ];
-  openDialog('Raccourcis clavier', h('table', { class: 'kbd-table' }, ...rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v)))));
+  openDialog($L('Raccourcis clavier'), h('table', { class: 'kbd-table' }, ...rows.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v)))));
 }
 function quit(): void {
   void quitApp({
@@ -1706,11 +1707,16 @@ function quit(): void {
 const cmdSearch = createCommandSearch({
   commands: () => ribbon.commands(),
   onFindText: (q) => { findDialog(false); setTimeout(() => { const i = document.querySelector<HTMLInputElement>('.find-dlg input'); if (i) { i.value = q; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); } }, 30); },
-  synonyms: {
+  synonyms: lang === 'fr' ? {
     'nouvelle diapositive': ['page', 'ajouter', 'slide'], 'à partir du début': ['présenter', 'lancer', 'projeter', 'plein écran'],
     images: ['photo', 'illustration'], vidéo: ['film', 'mp4'], audio: ['son', 'musique', 'mp3'], formes: ['rectangle', 'cercle', 'flèche', 'dessin'], 'zone de texte': ['texte', 'écrire'],
     transitions: ['passage', 'effet'], animation: ['apparition', 'effet'], thèmes: ['modèle', 'couleurs', 'style'],
     'format de l’arrière-plan': ['fond', 'couleur de fond'], 'mode présentateur': ['notes', 'chronomètre'],
+  } : {
+    'new slide': ['page', 'add'], 'from beginning': ['present', 'start', 'project', 'full screen'],
+    picture: ['photo', 'image', 'illustration'], video: ['movie', 'mp4'], audio: ['sound', 'music', 'mp3'], shapes: ['rectangle', 'circle', 'arrow', 'drawing'], 'text box': ['text', 'write'],
+    transitions: ['effect'], animation: ['appear', 'effect'], themes: ['template', 'colors', 'colours', 'style'],
+    background: ['fill', 'colour'], presenter: ['notes', 'timer'],
   },
 });
 shell.searchSlot.append(cmdSearch.el);
@@ -1718,14 +1724,16 @@ shell.searchSlot.append(cmdSearch.el);
 // ---------- Plateformes ----------
 setGestureFallback((name, run) => new Promise((resolve) => {
   let done = false;
-  openDialog('Présentation prête', h('p', {}, `« ${name} » est prête. Touchez le bouton, puis choisissez « Enregistrer dans Fichiers ».`), [
-    { label: 'Annuler' },
-    { label: 'Enregistrer dans Fichiers', primary: true, action: () => { done = true; run().then(() => resolve(true), () => resolve(false)); } },
+  openDialog($L('Présentation prête'), h('p', {}, $L('« {0} » est prête. Touchez le bouton, puis choisissez « Enregistrer dans Fichiers ».', name)), [
+    { label: $L('Annuler') },
+    { label: $L('Enregistrer dans Fichiers'), primary: true, action: () => { done = true; run().then(() => resolve(true), () => resolve(false)); } },
   ], () => { if (!done) resolve(false); });
 }));
 persistStorage();
 offerInstall('Diapo');
-offerUpdates('Diapo', async () => { await writeDraft(); leaving = true; });
+/** Avant un rechargement : le travail en cours est gardé et retrouvé ensuite. */
+async function keepWork(): Promise<void> { await writeDraft(); leaving = true; }
+offerUpdates('Diapo', keepWork);
 (window as unknown as { launchQueue?: { setConsumer(fn: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue?.setConsumer(async (p) => {
   for (const fh of p.files) { const file = await fh.getFile(); await openData(file.name, await file.arrayBuffer(), fh); }
 });
@@ -1735,10 +1743,10 @@ async function receiveAndroidFile(): Promise<void> {
   if (!raw) return;
   const f = JSON.parse(raw) as { name?: string; mime?: string; data?: string; error?: string };
   if (f.error || !f.data) {
-    openDialog('Impossible d’ouvrir le fichier', h('p', {}, 'La présentation reçue n’a pas pu être lue. Enregistrez-la d’abord dans Fichiers, puis ouvrez-la depuis Fichier › Ouvrir.'));
+    openDialog($L('Impossible d’ouvrir le fichier'), h('p', {}, $L('La présentation reçue n’a pas pu être lue. Enregistrez-la d’abord dans Fichiers, puis ouvrez-la depuis Fichier › Ouvrir.')));
     return;
   }
-  let name = f.name || 'Présentation';
+  let name = f.name || $L('Présentation');
   const ext = ({ 'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx', 'application/vnd.openxmlformats-officedocument.presentationml.slideshow': 'ppsx', 'application/vnd.oasis.opendocument.presentation': 'odp' } as Record<string, string>)[f.mime ?? ''];
   if (ext && !/\.(pptx|ppsx|odp)$/i.test(name)) name += `.${ext}`;
   const bin = atob(f.data);
@@ -1765,10 +1773,10 @@ Object.assign(window as object, { __diapoIncoming: () => void receiveAndroidFile
     first.off();
     docs.splice(docs.indexOf(first), 1);
     docTabs.render();
-    toast(drafts.length > 1 ? `${drafts.length} présentations non enregistrées ont été récupérées.` : 'Votre dernière présentation non enregistrée a été récupérée.', 4000);
+    toast(drafts.length > 1 ? $L('{0} présentations non enregistrées ont été récupérées.', drafts.length) : $L('Votre dernière présentation non enregistrée a été récupérée.'), 4000);
   } else activate(cur);
   await receiveAndroidFile();
-  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast(`« ${name} » n’a pas pu être lu.`));
+  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast($L('« {0} » n’a pas pu être lu.', name)));
 })();
 
 // Pour les tests automatisés et le débogage.

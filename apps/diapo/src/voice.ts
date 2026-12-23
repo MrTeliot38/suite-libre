@@ -1,6 +1,7 @@
 // Enregistrement de la voix : microphone, commentaire diapositive par diapositive pendant le diaporama,
 // et enregistrement simple d'un son. Tout reste sur l'appareil.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, $LX } from '@suite/ui/i18n';
 import { announce, h, icon } from '@suite/ui';
 import * as I from 'lucide';
 import type { El, MediaEl } from './model';
@@ -39,10 +40,10 @@ async function toWav(blob: Blob): Promise<Blob> {
 /** Message clair quand le microphone n'est pas disponible. */
 export function micError(err: unknown): string {
   const n = (err as Error)?.name;
-  if (n === 'NotAllowedError' || n === 'SecurityError') return 'L’accès au microphone est refusé. Autorisez-le pour Diapo dans les réglages de l’appareil ou du navigateur, puis réessayez.';
-  if (n === 'NotFoundError' || n === 'OverconstrainedError') return 'Aucun microphone n’a été trouvé. Branchez-en un, puis réessayez.';
-  if (n === 'NotReadableError' || n === 'AbortError') return 'Le microphone est déjà utilisé par une autre application. Fermez-la, puis réessayez.';
-  return 'L’enregistrement du son n’est pas possible sur cet appareil.';
+  if (n === 'NotAllowedError' || n === 'SecurityError') return $L('L’accès au microphone est refusé. Autorisez-le pour Diapo dans les réglages de l’appareil ou du navigateur, puis réessayez.');
+  if (n === 'NotFoundError' || n === 'OverconstrainedError') return $L('Aucun microphone n’a été trouvé. Branchez-en un, puis réessayez.');
+  if (n === 'NotReadableError' || n === 'AbortError') return $L('Le microphone est déjà utilisé par une autre application. Fermez-la, puis réessayez.');
+  return $L('L’enregistrement du son n’est pas possible sur cet appareil.');
 }
 
 export class Mic {
@@ -140,12 +141,12 @@ export class Narrator {
 
   constructor(private mic: Mic, onStop: () => void) {
     const stop = (e: Event) => e.stopPropagation();
-    this.bar = h('div', { class: 'rec-bar', role: 'toolbar', 'aria-label': 'Enregistrement de la voix', onpointerup: stop, onclick: stop,
+    this.bar = h('div', { class: 'rec-bar', role: 'toolbar', 'aria-label': $L('Enregistrement de la voix'), onpointerup: stop, onclick: stop,
       // Le clic ne prend pas le focus : la barre d'espace continue de passer à la diapositive suivante.
       onpointerdown: (e: Event) => { e.stopPropagation(); e.preventDefault(); }, onmousedown: (e: Event) => e.preventDefault() },
       this.main, h('span', { class: 'rec-meter', 'aria-hidden': 'true' }, this.meter), this.time, this.note,
-      h('button', { class: 'rec-end', type: 'button', title: 'Terminer l’enregistrement (Échap)', onclick: onStop }, 'Terminer'));
-    mic.onlost = () => { this.cut(); this.set('idle'); this.note.textContent = 'Le microphone n’est plus disponible.'; announce('Le microphone n’est plus disponible.'); };
+      h('button', { class: 'rec-end', type: 'button', title: $L('Terminer l’enregistrement (Échap)'), onclick: onStop }, $L('Terminer')));
+    mic.onlost = () => { this.cut(); this.set('idle'); this.note.textContent = $L('Le microphone n’est plus disponible.'); announce($L('Le microphone n’est plus disponible.')); };
     this.set('idle');
     const tick = () => {
       this.meter.style.width = `${Math.round(mic.level() * 100)}%`;
@@ -159,23 +160,23 @@ export class Narrator {
   private set(s: Narrator['state']): void {
     this.state = s;
     this.bar.dataset.state = s;
-    const label = s === 'on' ? 'Pause' : s === 'pause' ? 'Reprendre' : s === 'count' ? 'Annuler' : 'Enregistrer';
+    const label = s === 'on' ? 'Pause' : s === 'pause' ? $L('Reprendre') : s === 'count' ? $L('Annuler') : $LX('Enregistrer', 'Record');
     this.main.replaceChildren(icon(s === 'on' ? I.Pause : s === 'count' ? I.X : I.Mic, 18), label);
     this.main.title = `${label} (R)`;
     this.big.hidden = s !== 'count';
-    this.note.textContent = s === 'idle' && this.takes.has(this.slide) ? 'Déjà enregistrée ; recommencer la remplace' : '';
+    this.note.textContent = s === 'idle' && this.takes.has(this.slide) ? $L('Déjà enregistrée ; recommencer la remplace') : '';
     if (s !== 'count') clearInterval(this.countTimer);
   }
   /** Bouton principal et touche R. */
   toggle(): void {
-    if (this.state === 'on') { this.mic.pause(); this.set('pause'); announce('Enregistrement en pause'); return; }
-    if (this.state === 'pause') { this.mic.resume(); this.set('on'); announce('Enregistrement repris'); return; }
+    if (this.state === 'on') { this.mic.pause(); this.set('pause'); announce($L('Enregistrement en pause')); return; }
+    if (this.state === 'pause') { this.mic.resume(); this.set('on'); announce($L('Enregistrement repris')); return; }
     if (this.state === 'count') { this.set('idle'); return; }
     if (!this.slide) return;
     let n = 3;
     this.set('count');
     this.big.textContent = String(n);
-    announce('Enregistrement dans trois secondes');
+    announce($L('Enregistrement dans trois secondes'));
     this.countTimer = window.setInterval(() => {
       if (--n > 0) { this.big.textContent = String(n); return; }
       this.begin();
@@ -221,9 +222,9 @@ export function recorderBox(mic: Mic): { node: HTMLElement; clip: () => Promise<
   let last: Promise<Clip | null> = Promise.resolve(null), on = false, url = '';
   const player = h('audio', { controls: true, class: 'av-preview', hidden: true }) as HTMLAudioElement;
   const time = h('span', { class: 'rec-time' }, '0:00'), meter = h('i', {});
-  const note = h('p', { class: 'dlg-hint', role: 'status' }, 'Appuyez sur Enregistrer, puis parlez.');
+  const note = h('p', { class: 'dlg-hint', role: 'status' }, $L('Appuyez sur Enregistrer, puis parlez.'));
   const btn = h('button', { class: 'ui-button', type: 'button' });
-  const draw = () => btn.replaceChildren(icon(on ? I.Square : I.Mic, 16), on ? ' Arrêter' : ' Enregistrer');
+  const draw = () => btn.replaceChildren(icon(on ? I.Square : I.Mic, 16), on ? $L(' Arrêter') : $L(' Enregistrer'));
   const halt = () => {
     if (!on) return;
     on = false;
@@ -234,17 +235,17 @@ export function recorderBox(mic: Mic): { node: HTMLElement; clip: () => Promise<
       if (url) URL.revokeObjectURL(url);
       player.src = url = URL.createObjectURL(c.blob);
       player.hidden = false;
-      note.textContent = `Durée : ${timeText(c.dur)}. Vous pouvez écouter, recommencer ou insérer.`;
+      note.textContent = $L('Durée : {0}. Vous pouvez écouter, recommencer ou insérer.', timeText(c.dur));
     }).catch((err) => { note.textContent = micError(err); });
   };
   btn.addEventListener('click', () => {
     if (on) { halt(); return; }
     player.pause();
     player.hidden = true;
-    try { mic.start(); on = true; note.textContent = 'Enregistrement en cours…'; } catch (err) { note.textContent = micError(err); }
+    try { mic.start(); on = true; note.textContent = $L('Enregistrement en cours…'); } catch (err) { note.textContent = micError(err); }
     draw();
   });
-  mic.onlost = () => { halt(); note.textContent = 'Le microphone n’est plus disponible.'; };
+  mic.onlost = () => { halt(); note.textContent = $L('Le microphone n’est plus disponible.'); };
   draw();
   let frame = 0;
   const tick = () => { meter.style.width = `${Math.round(mic.level() * 100)}%`; if (on) time.textContent = timeText(mic.elapsed / 1000); frame = requestAnimationFrame(tick); };

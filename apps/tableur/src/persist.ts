@@ -1,5 +1,6 @@
 // Classeur ↔ objet simple, pour les brouillons gardés sur l'appareil (IndexedDB).
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { Sheet, Workbook, CellError, type Cell, type Merge, type AutoFilter, type CondRule, type Validation, type Chart, type Picture, type Pivot } from './model';
 
 interface SheetData {
@@ -44,6 +45,6 @@ export function fromData(data: WorkbookData): Workbook {
     s.pivots = d.pivots ?? [];
     wb.sheets.push(s);
   }
-  if (!wb.sheets.length) wb.sheets.push(new Sheet('Feuil1'));
+  if (!wb.sheets.length) wb.sheets.push(new Sheet($L('Feuil1')));
   return wb;
 }

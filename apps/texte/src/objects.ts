@@ -1,5 +1,6 @@
 // Objets insérables : notes de bas de page, formes, zones de dessin.
 // SPDX-License-Identifier: MPL-2.0
+import { $L } from '@suite/ui/i18n';
 import { Node, ResizableNodeView, mergeAttributes } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
 
@@ -33,7 +34,7 @@ export const Footnote = Node.create({
       const dom = document.createElement('sup');
       dom.className = 'fn-ref';
       dom.textContent = '•';
-      dom.title = 'Note de bas de page (cliquez pour modifier)';
+      dom.title = $L('Note de bas de page (cliquez pour modifier)');
       dom.addEventListener('click', () => { const p = getPos(); if (typeof p === 'number') onFootnoteClick(p); });
       return { dom, ignoreMutation: () => true };
     };
@@ -43,9 +44,9 @@ export const Footnote = Node.create({
 // ---------- Formes ----------
 export type ShapeKind = 'rect' | 'rounded' | 'ellipse' | 'triangle' | 'diamond' | 'arrow' | 'star' | 'line' | 'callout';
 export const SHAPES: { kind: ShapeKind; label: string }[] = [
-  { kind: 'rect', label: 'Rectangle' }, { kind: 'rounded', label: 'Rectangle arrondi' }, { kind: 'ellipse', label: 'Ellipse' },
-  { kind: 'triangle', label: 'Triangle' }, { kind: 'diamond', label: 'Losange' }, { kind: 'arrow', label: 'Flèche' },
-  { kind: 'star', label: 'Étoile' }, { kind: 'callout', label: 'Bulle' }, { kind: 'line', label: 'Trait' },
+  { kind: 'rect', label: 'Rectangle' }, { kind: 'rounded', label: $L('Rectangle arrondi') }, { kind: 'ellipse', label: 'Ellipse' },
+  { kind: 'triangle', label: 'Triangle' }, { kind: 'diamond', label: $L('Losange') }, { kind: 'arrow', label: $L('Flèche') },
+  { kind: 'star', label: $L('Étoile') }, { kind: 'callout', label: $L('Bulle') }, { kind: 'line', label: $L('Trait') },
 ];
 
 export interface ShapeAttrs { kind: ShapeKind; width: number; height: number; fill: string; stroke: string; strokeWidth: number; text: string; textColor: string }
@@ -172,7 +173,7 @@ export const Ink = Node.create({
       surface.className = 'ink-surface';
       const handle = document.createElement('div');
       handle.className = 'ink-resize';
-      handle.title = 'Faites glisser pour changer la hauteur';
+      handle.title = $L('Faites glisser pour changer la hauteur');
       dom.append(surface, handle);
       let strokes: InkStroke[] = JSON.parse(node.attrs.strokes || '[]');
       let live: InkStroke | null = null;

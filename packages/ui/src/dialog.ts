@@ -1,10 +1,11 @@
+import { $L } from './i18n';
 import { h } from './dom';
 import { focusables, trapFocus } from './a11y';
 
 export interface DialogButton { label: string; primary?: boolean; action?: () => void | boolean }
 
 /** Boîte de dialogue modale. Un bouton dont l'action renvoie `false` garde la boîte ouverte. */
-export function openDialog(title: string, body: HTMLElement, buttons: DialogButton[] = [{ label: 'Fermer' }], onClose?: () => void): () => void {
+export function openDialog(title: string, body: HTMLElement, buttons: DialogButton[] = [{ label: $L('Fermer') }], onClose?: () => void): () => void {
   let closed = false;
   const close = () => { if (closed) return; closed = true; giveBack(); overlay.remove(); document.removeEventListener('keydown', onKey); onClose?.(); };
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && [...document.querySelectorAll('.ui-overlay')].at(-1) === overlay) close(); };
@@ -29,7 +30,7 @@ export function askText(title: string, label: string, initial = ''): Promise<str
     const input = h('input', { class: 'ui-input', value: initial,
       onkeydown: (e: Event) => { if ((e as KeyboardEvent).key === 'Enter') { done = true; resolve(input.value); close(); } } });
     const close = openDialog(title, h('label', { class: 'ui-field' }, label, input), [
-      { label: 'Annuler', action: () => { done = true; resolve(null); } },
+      { label: $L('Annuler'), action: () => { done = true; resolve(null); } },
       { label: 'OK', primary: true, action: () => { done = true; resolve(input.value); } },
     ]);
     const obs = new MutationObserver(() => { if (!document.contains(input)) { obs.disconnect(); if (!done) resolve(null); } });

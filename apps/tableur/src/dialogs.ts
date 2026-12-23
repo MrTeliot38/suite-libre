@@ -1,17 +1,19 @@
 // Boîtes de dialogue du Tableur : format de cellule (Ctrl+1), rechercher/remplacer, insérer une fonction, trier, raccourcis.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, $LX, lang, monthFirst } from '@suite/ui/i18n';
 import { h, openDialog, toast } from '@suite/ui';
 import { norm, colName, cellName, type Range, type Style } from './model';
-import { formatValue, editValue } from './numfmt';
-import { frFormatToEn, FUNCTION_NAMES } from './calc';
-import { toLocal, toFrName } from './formula';
+import { ACCOUNTING, DATE_CODE, DATE_TIME_CODE, LONG_DATE_CODE, MONEY, moneyCode, formatValue, editValue } from './numfmt';
+import { localFormatToEn, FUNCTION_NAMES } from './calc';
+import { ARG_SEP, toLocal, localName } from './formula';
 import { FUNC_HELP, CATEGORIES, MOST_USED } from './funchelp';
 import type { SpreadDoc } from './doc';
 import { fontStack } from './grid';
 
 /** Code de format interne → tel qu'un utilisateur d'Excel en français l'écrit (« # ##0,00 € », « jj/mm/aaaa »). */
 export function enFormatToFr(code: string): string {
-  if (!code || code === 'General') return 'Standard';
+  if (!code || code === 'General') return $LX('Standard', 'General');
+  if (lang !== 'fr') return code;
   let out = '', q = false, br = false;
   for (let i = 0; i < code.length; i++) {
     const ch = code[i];
@@ -27,22 +29,21 @@ export function enFormatToFr(code: string): string {
   }
   return out;
 }
-export const frFormatToCode = (fr: string) => (/^standard$/i.test(fr.trim()) ? 'General' : frFormatToEn(fr.trim()));
+export const frFormatToCode = (fr: string) => (/^(standard|general)$/i.test(fr.trim()) ? 'General' : localFormatToEn(fr.trim()));
 
-const EURO = '#,##0.00 "€"';
 interface Cat { label: string; codes: { code: string; label?: string }[]; decimals?: boolean }
 const CATS: Cat[] = [
-  { label: 'Standard', codes: [{ code: 'General' }] },
-  { label: 'Nombre', codes: [{ code: '#,##0.00' }, { code: '0.00' }, { code: '#,##0.00;[Red]-#,##0.00' }], decimals: true },
-  { label: 'Monétaire', codes: [{ code: EURO }, { code: `${EURO};[Red]-${EURO}` }, { code: '#,##0 "€"' }], decimals: true },
-  { label: 'Comptabilité', codes: [{ code: '#,##0.00 "€";-#,##0.00 "€";"- €"' }], decimals: true },
-  { label: 'Date', codes: [{ code: 'dd/mm/yyyy' }, { code: 'dddd d mmmm yyyy' }, { code: 'd mmmm yyyy' }, { code: 'd mmm yyyy' }, { code: 'mmmm yyyy' }, { code: 'mm/yyyy' }, { code: 'dd/mm/yyyy hh:mm' }] },
-  { label: 'Heure', codes: [{ code: 'hh:mm' }, { code: 'hh:mm:ss' }, { code: '[h]:mm', label: 'Durée (plus de 24 h)' }] },
-  { label: 'Pourcentage', codes: [{ code: '0.00%' }, { code: '0%' }], decimals: true },
+  { label: $LX('Standard', 'General'), codes: [{ code: 'General' }] },
+  { label: $L('Nombre'), codes: [{ code: '#,##0.00' }, { code: '0.00' }, { code: '#,##0.00;[Red]-#,##0.00' }], decimals: true },
+  { label: $L('Monétaire'), codes: [{ code: MONEY }, { code: `${MONEY};[Red]-${MONEY}` }, { code: moneyCode(0) }], decimals: true },
+  { label: $L('Comptabilité'), codes: [{ code: ACCOUNTING }], decimals: true },
+  { label: 'Date', codes: [{ code: DATE_CODE }, { code: LONG_DATE_CODE }, { code: monthFirst ? 'mmmm d, yyyy' : 'd mmmm yyyy' }, { code: monthFirst ? 'mmm d, yyyy' : 'd mmm yyyy' }, { code: 'mmmm yyyy' }, { code: 'mm/yyyy' }, { code: DATE_TIME_CODE }] },
+  { label: $L('Heure'), codes: [{ code: 'hh:mm' }, { code: 'hh:mm:ss' }, { code: '[h]:mm', label: $L('Durée (plus de 24 h)') }] },
+  { label: $L('Pourcentage'), codes: [{ code: '0.00%' }, { code: '0%' }], decimals: true },
   { label: 'Fraction', codes: [{ code: '# ?/?' }, { code: '# ??/??' }] },
-  { label: 'Scientifique', codes: [{ code: '0.00E+00' }], decimals: true },
-  { label: 'Texte', codes: [{ code: '@', label: 'Le contenu est gardé tel que saisi' }] },
-  { label: 'Spécial', codes: [{ code: '00 00 00 00 00', label: 'Téléphone' }, { code: '00000', label: 'Code postal' }, { code: '0 00 00 00 000 000 00', label: 'N° de sécurité sociale' }] },
+  { label: $L('Scientifique'), codes: [{ code: '0.00E+00' }], decimals: true },
+  { label: $L('Texte'), codes: [{ code: '@', label: $L('Le contenu est gardé tel que saisi') }] },
+  { label: $L('Spécial'), codes: [{ code: '00 00 00 00 00', label: $L('Téléphone') }, { code: '00000', label: $L('Code postal') }, { code: '0 00 00 00 000 000 00', label: $L('N° de sécurité sociale') }] },
 ];
 const sampleFor = (code: string) => (/[dyhs]/i.test(code.replace(/"[^"]*"/g, '')) ? 46388.6 : /^0+( 0+)+$/.test(code) ? 612345678 : code === '00000' ? 38000 : -1234.5);
 const withDecimals = (code: string, n: number) => code.replace(/0(\.0+)?(?=[^0#]|$)/g, (m, d) => (d !== undefined || n ? '0' + (n ? '.' + '0'.repeat(n) : '') : m));
@@ -62,17 +63,17 @@ export function formatCellsDialog(doc: SpreadDoc, tab: 'number' | 'align' | 'fon
   const codesList = h('div', { class: 'fc-codes' });
   const preview = h('div', { class: 'fc-preview' });
   const decInput = h('input', { class: 'ui-input', type: 'number', min: '0', max: '10', style: 'width:70px' }) as HTMLInputElement;
-  const decRow = h('label', { class: 'ui-field inline' }, 'Nombre de décimales : ', decInput);
-  const custom = h('input', { class: 'ui-input', spellcheck: 'false', 'aria-label': 'Code de format' }) as HTMLInputElement;
+  const decRow = h('label', { class: 'ui-field inline' }, $L('Nombre de décimales : '), decInput);
+  const custom = h('input', { class: 'ui-input', spellcheck: 'false', 'aria-label': $L('Code de format') }) as HTMLInputElement;
   let cat = CATS.find((c) => c.codes.some((x) => x.code === code)) ?? (code === 'General' ? CATS[0] : null);
   const showPreview = () => {
     const f = formatValue(sample ?? sampleFor(code), code);
-    preview.textContent = `Exemple : ${f.text}`;
+    preview.textContent = $L('Exemple : {0}', f.text);
     preview.style.color = f.color ?? '';
   };
   const setCode = (c: string) => { code = c; patch.fmt = c === 'General' ? undefined : c; custom.value = enFormatToFr(c); renderCodes(); showPreview(); };
-  const renderCats = () => catList.replaceChildren(...[...CATS, { label: 'Personnalisée', codes: [] } as Cat].map((c) => h('button', {
-    class: `fc-cat${(cat ? cat.label : 'Personnalisée') === c.label ? ' on' : ''}`, role: 'option',
+  const renderCats = () => catList.replaceChildren(...[...CATS, { label: $L('Personnalisée'), codes: [] } as Cat].map((c) => h('button', {
+    class: `fc-cat${(cat ? cat.label : $L('Personnalisée')) === c.label ? ' on' : ''}`, role: 'option',
     onclick: () => { cat = c.codes.length ? c : null; if (c.codes.length) setCode(c.codes[0].code); else { renderCats(); renderCodes(); custom.focus(); } renderCats(); },
   }, c.label)));
   const renderCodes = () => {
@@ -89,11 +90,11 @@ export function formatCellsDialog(doc: SpreadDoc, tab: 'number' | 'align' | 'fon
     })(), x.label ? h('small', {}, x.label) : null)));
   };
   decInput.addEventListener('input', () => { const n = Math.max(0, Math.min(10, +decInput.value || 0)); if (cat?.decimals) setCode(withDecimals(code, n)); });
-  custom.addEventListener('input', () => { code = frFormatToCode(custom.value || 'Standard'); patch.fmt = code === 'General' ? undefined : code; cat = CATS.find((c) => c.codes.some((x) => x.code === code)) ?? null; renderCats(); renderCodes(); showPreview(); });
+  custom.addEventListener('input', () => { code = frFormatToCode(custom.value || $LX('Standard', 'General')); patch.fmt = code === 'General' ? undefined : code; cat = CATS.find((c) => c.codes.some((x) => x.code === code)) ?? null; renderCats(); renderCodes(); showPreview(); });
   custom.value = enFormatToFr(code);
   renderCats(); renderCodes(); showPreview();
   const numberPane = h('div', { class: 'fc-pane fc-number' }, catList,
-    h('div', { class: 'fc-right' }, preview, decRow, codesList, h('label', { class: 'ui-field' }, 'Code (comme dans Excel) : ', custom)));
+    h('div', { class: 'fc-right' }, preview, decRow, codesList, h('label', { class: 'ui-field' }, $L('Code (comme dans Excel) : '), custom)));
 
   // --- Alignement ---
   const sel = (label: string, options: [string, string][], value: string, on: (v: string) => void) => {
@@ -107,14 +108,14 @@ export function formatCellsDialog(doc: SpreadDoc, tab: 'number' | 'align' | 'fon
   const indent = h('input', { class: 'ui-input', type: 'number', min: '0', max: '15', value: String(cur.indent ?? 0), style: 'width:70px',
     oninput: () => { patch.indent = +indent.value || undefined; } }) as HTMLInputElement;
   const alignPane = h('div', { class: 'fc-pane fc-grid' },
-    sel('Horizontal :', [['', 'Standard'], ['left', 'Gauche'], ['center', 'Centré'], ['right', 'Droite']], cur.h ?? '', (v) => { patch.h = (v || undefined) as Style['h']; }),
-    sel('Vertical :', [['bottom', 'Bas'], ['middle', 'Centré'], ['top', 'Haut']], cur.v ?? 'bottom', (v) => { patch.v = v === 'bottom' ? undefined : v as Style['v']; }),
-    h('label', { class: 'ui-field' }, 'Retrait : ', indent),
-    check('Renvoyer à la ligne automatiquement', !!cur.wrap, (v) => { patch.wrap = v || undefined; }));
+    sel($L('Horizontal :'), [['', $LX('Standard', 'General')], ['left', $L('Gauche')], ['center', $L('Centré')], ['right', $L('Droite')]], cur.h ?? '', (v) => { patch.h = (v || undefined) as Style['h']; }),
+    sel($L('Vertical :'), [['bottom', $L('Bas')], ['middle', $L('Centré')], ['top', $L('Haut')]], cur.v ?? 'bottom', (v) => { patch.v = v === 'bottom' ? undefined : v as Style['v']; }),
+    h('label', { class: 'ui-field' }, $L('Retrait : '), indent),
+    check($L('Renvoyer à la ligne automatiquement'), !!cur.wrap, (v) => { patch.wrap = v || undefined; }));
 
   // --- Police ---
   const fonts = ['Calibri', 'Arial', 'Cambria', 'Times New Roman', 'Courier New', 'Verdana'];
-  const fontPrev = h('div', { class: 'fc-font-preview' }, 'AaBbCc 123,45 €');
+  const fontPrev = h('div', { class: 'fc-font-preview' }, $L('AaBbCc ' + formatValue(123.45, MONEY).text));
   const updFont = () => {
     const st = { ...cur, ...patch };
     Object.assign(fontPrev.style, { fontFamily: fontStack(st.font), fontWeight: st.bold ? '700' : '400', fontStyle: st.italic ? 'italic' : 'normal',
@@ -124,25 +125,25 @@ export function formatCellsDialog(doc: SpreadDoc, tab: 'number' | 'align' | 'fon
   const sizeIn = h('input', { class: 'ui-input', type: 'number', min: '6', max: '96', value: String(cur.size ?? 11), style: 'width:80px',
     oninput: () => { patch.size = +sizeIn.value === 11 ? undefined : +sizeIn.value || undefined; updFont(); } }) as HTMLInputElement;
   const fontPane = h('div', { class: 'fc-pane fc-grid' },
-    sel('Police :', fonts.map((f) => [f, f]), cur.font ?? 'Calibri', (v) => { patch.font = v === 'Calibri' ? undefined : v; updFont(); }),
-    h('label', { class: 'ui-field' }, 'Taille : ', sizeIn),
-    check('Gras', !!cur.bold, (v) => { patch.bold = v || undefined; updFont(); }),
-    check('Italique', !!cur.italic, (v) => { patch.italic = v || undefined; updFont(); }),
-    check('Souligné', !!cur.underline, (v) => { patch.underline = v || undefined; updFont(); }),
-    check('Barré', !!cur.strike, (v) => { patch.strike = v || undefined; updFont(); }),
-    h('label', { class: 'ui-field' }, 'Couleur : ', colorIn(cur.color ?? '#000000', (v) => { patch.color = v.toUpperCase() === '#000000' ? undefined : v.toUpperCase(); })),
+    sel($L('Police :'), fonts.map((f) => [f, f]), cur.font ?? 'Calibri', (v) => { patch.font = v === 'Calibri' ? undefined : v; updFont(); }),
+    h('label', { class: 'ui-field' }, $L('Taille : '), sizeIn),
+    check($L('Gras'), !!cur.bold, (v) => { patch.bold = v || undefined; updFont(); }),
+    check($L('Italique'), !!cur.italic, (v) => { patch.italic = v || undefined; updFont(); }),
+    check($L('Souligné'), !!cur.underline, (v) => { patch.underline = v || undefined; updFont(); }),
+    check($L('Barré'), !!cur.strike, (v) => { patch.strike = v || undefined; updFont(); }),
+    h('label', { class: 'ui-field' }, $L('Couleur : '), colorIn(cur.color ?? '#000000', (v) => { patch.color = v.toUpperCase() === '#000000' ? undefined : v.toUpperCase(); })),
     fontPrev);
   updFont();
 
   // --- Remplissage ---
   const FILLS = ['', '#FFFFFF', '#F2F2F2', '#D9D9D9', '#FFF2CC', '#FCE4D6', '#E2EFDA', '#DDEBF7', '#E4DFEC', '#FFFF00', '#92D050', '#00B0F0', '#FFC000', '#FF0000', '#0F9D7A', '#4472C4'];
   const fillPane = h('div', { class: 'fc-pane' }, h('div', { class: 'fc-swatches' }, ...FILLS.map((c) => h('button', {
-    class: `fc-swatch${(cur.fill ?? '') === c ? ' on' : ''}`, title: c || 'Aucun remplissage', style: c ? `background:${c}` : '',
+    class: `fc-swatch${(cur.fill ?? '') === c ? ' on' : ''}`, title: c || $L('Aucun remplissage'), style: c ? `background:${c}` : '',
     onclick: (e: Event) => { patch.fill = c || undefined; (e.currentTarget as HTMLElement).parentElement!.querySelectorAll('.on').forEach((x) => x.classList.remove('on')); (e.currentTarget as HTMLElement).classList.add('on'); },
   }, c ? '' : '∅'))));
 
   const panes = { number: numberPane, align: alignPane, font: fontPane, fill: fillPane };
-  const labels = { number: 'Nombre', align: 'Alignement', font: 'Police', fill: 'Remplissage' };
+  const labels = { number: $L('Nombre'), align: $L('Alignement'), font: $L('Police'), fill: $L('Remplissage') };
   const tabs = h('div', { class: 'fc-tabs', role: 'tablist' });
   const body = h('div', { class: 'fc-body' });
   const show = (t: keyof typeof panes) => {
@@ -150,21 +151,21 @@ export function formatCellsDialog(doc: SpreadDoc, tab: 'number' | 'align' | 'fon
     body.replaceChildren(panes[t]);
   };
   show(tab);
-  openDialog('Format de cellule', h('div', { class: 'fc' }, tabs, body), [
-    { label: 'Annuler' },
-    { label: 'OK', primary: true, action: () => { if (Object.keys(patch).length) doc.style(range, patch, 'Format de cellule'); } },
+  openDialog($L('Format de cellule'), h('div', { class: 'fc' }, tabs, body), [
+    { label: $L('Annuler') },
+    { label: 'OK', primary: true, action: () => { if (Object.keys(patch).length) doc.style(range, patch, $L('Format de cellule')); } },
   ]);
 }
 
 /** Rechercher et remplacer (Ctrl+F, Ctrl+H). */
 export function findDialog(doc: SpreadDoc, goTo: (sheet: number, r: number, c: number) => void, replace = false): void {
-  const what = h('input', { class: 'ui-input', 'aria-label': 'Rechercher' }) as HTMLInputElement;
-  const by = h('input', { class: 'ui-input', 'aria-label': 'Remplacer par' }) as HTMLInputElement;
+  const what = h('input', { class: 'ui-input', 'aria-label': $L('Rechercher') }) as HTMLInputElement;
+  const by = h('input', { class: 'ui-input', 'aria-label': $L('Remplacer par') }) as HTMLInputElement;
   const caseBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const wholeBox = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const allSheets = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const info = h('p', { class: 'find-info', role: 'status' });
-  const repRow = h('label', { class: 'ui-field' }, 'Remplacer par : ', by);
+  const repRow = h('label', { class: 'ui-field' }, $L('Remplacer par : '), by);
   repRow.hidden = !replace;
   const textOf = (si: number, k: number) => {
     const cell = doc.wb.sheets[si].cells.get(k)!;
@@ -188,11 +189,11 @@ export function findDialog(doc: SpreadDoc, goTo: (sheet: number, r: number, c: n
   };
   const next = () => {
     const found = list();
-    if (!found.length) { info.textContent = 'Aucun résultat.'; return null; }
+    if (!found.length) { info.textContent = $L('Aucun résultat.'); return null; }
     const here = doc.sel.r * 16384 + doc.sel.c;
     const hit = found.find((f) => (f.si === doc.active && f.k > here) || f.si > doc.active) ?? found[0];
     goTo(hit.si, Math.floor(hit.k / 16384), hit.k % 16384);
-    info.textContent = `${found.length} cellule${found.length > 1 ? 's' : ''} trouvée${found.length > 1 ? 's' : ''}.`;
+    info.textContent = $L('{0} cellule{1} trouvée{2}.', found.length, found.length > 1 ? 's' : '', found.length > 1 ? 's' : '');
     return hit;
   };
   const replaceIn = (si: number, k: number) => {
@@ -204,27 +205,27 @@ export function findDialog(doc: SpreadDoc, goTo: (sheet: number, r: number, c: n
     try { doc.input(Math.floor(k / 16384), k % 16384, nt); } catch { /* formule devenue invalide : on la laisse */ }
     doc.active = prev;
   };
-  openDialog(replace ? 'Rechercher et remplacer' : 'Rechercher', h('div', { class: 'find-dlg' },
-    h('label', { class: 'ui-field' }, 'Rechercher : ', what), repRow,
-    h('label', { class: 'ui-check' }, caseBox, 'Respecter la casse'),
-    h('label', { class: 'ui-check' }, wholeBox, 'Cellule entière'),
-    h('label', { class: 'ui-check' }, allSheets, 'Dans tout le classeur'), info), [
-    { label: 'Fermer' },
+  openDialog(replace ? $L('Rechercher et remplacer') : $L('Rechercher'), h('div', { class: 'find-dlg' },
+    h('label', { class: 'ui-field' }, $L('Rechercher : '), what), repRow,
+    h('label', { class: 'ui-check' }, caseBox, $L('Respecter la casse')),
+    h('label', { class: 'ui-check' }, wholeBox, $L('Cellule entière')),
+    h('label', { class: 'ui-check' }, allSheets, $L('Dans tout le classeur')), info), [
+    { label: $L('Fermer') },
     ...(replace ? [
-      { label: 'Tout remplacer', action: () => {
+      { label: $L('Tout remplacer'), action: () => {
         const found = list();
-        doc.change('Remplacer', () => found.forEach((f) => replaceIn(f.si, f.k)));
-        toast(found.length ? `${found.length} remplacement${found.length > 1 ? 's' : ''} effectué${found.length > 1 ? 's' : ''}.` : 'Aucun résultat.');
+        doc.change($L('Remplacer'), () => found.forEach((f) => replaceIn(f.si, f.k)));
+        toast(found.length ? $L('{0} remplacement{1} effectué{2}.', found.length, found.length > 1 ? 's' : '', found.length > 1 ? 's' : '') : $L('Aucun résultat.'));
         return false;
       } },
-      { label: 'Remplacer', action: () => {
+      { label: $L('Remplacer'), action: () => {
         const k = doc.sel.r * 16384 + doc.sel.c;
         if (doc.sheet.cells.has(k) && matches(textOf(doc.active, k))) replaceIn(doc.active, k);
         next();
         return false;
       } },
     ] : []),
-    { label: 'Suivant', primary: true, action: () => { next(); return false; } },
+    { label: $L('Suivant'), primary: true, action: () => { next(); return false; } },
   ]);
   what.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); next(); } });
   setTimeout(() => what.focus(), 0);
@@ -232,8 +233,8 @@ export function findDialog(doc: SpreadDoc, goTo: (sheet: number, r: number, c: n
 
 /** Insérer une fonction : recherche, catégories, description. */
 export function insertFunctionDialog(onPick: (en: string) => void): void {
-  const q = h('input', { class: 'ui-input', placeholder: 'Rechercher une fonction (ex. « somme », « date », « arrondi »)' }) as HTMLInputElement;
-  const catSel = h('select', { class: 'ui-input' }, ...CATEGORIES.map((c) => h('option', { value: c }, c)), h('option', { value: '*' }, 'Toutes')) as HTMLSelectElement;
+  const q = h('input', { class: 'ui-input', placeholder: $L('Rechercher une fonction (ex. « somme », « date », « arrondi »)') }) as HTMLInputElement;
+  const catSel = h('select', { class: 'ui-input' }, ...CATEGORIES.map((c) => h('option', { value: c }, c)), h('option', { value: '*' }, $L('Toutes'))) as HTMLSelectElement;
   const listEl = h('div', { class: 'fn-list', role: 'listbox' });
   const desc = h('div', { class: 'fn-desc' });
   let chosen = 'SUM';
@@ -241,21 +242,21 @@ export function insertFunctionDialog(onPick: (en: string) => void): void {
   const all = FUNCTION_NAMES.filter((n) => n !== 'TRUE' && n !== 'FALSE');
   const render = () => {
     const term = fold(q.value.trim());
-    let names = term ? all.filter((n) => fold(toFrName(n)).includes(term) || fold(FUNC_HELP[n]?.desc ?? '').includes(term) || n.toLowerCase().includes(term))
-      : catSel.value === 'Les plus utilisées' ? MOST_USED : catSel.value === '*' ? all : all.filter((n) => FUNC_HELP[n]?.cat === catSel.value);
-    names = [...new Set(names)].sort((a, b) => (term || catSel.value !== 'Les plus utilisées' ? toFrName(a).localeCompare(toFrName(b)) : 0));
+    let names = term ? all.filter((n) => fold(localName(n)).includes(term) || fold(FUNC_HELP[n]?.desc ?? '').includes(term) || n.toLowerCase().includes(term))
+      : catSel.value === $L('Les plus utilisées') ? MOST_USED : catSel.value === '*' ? all : all.filter((n) => FUNC_HELP[n]?.cat === catSel.value);
+    names = [...new Set(names)].sort((a, b) => (term || catSel.value !== $L('Les plus utilisées') ? localName(a).localeCompare(localName(b)) : 0));
     if (!names.includes(chosen)) chosen = names[0] ?? chosen;
     listEl.replaceChildren(...names.map((n) => h('button', { class: `fn-row${n === chosen ? ' on' : ''}`, role: 'option',
-      onclick: () => { chosen = n; render(); }, ondblclick: () => { close(); onPick(chosen); } }, toFrName(n))));
+      onclick: () => { chosen = n; render(); }, ondblclick: () => { close(); onPick(chosen); } }, localName(n))));
     const help = FUNC_HELP[chosen];
-    desc.replaceChildren(h('b', {}, `${toFrName(chosen)}(${help ? help.args.join(';') : '…'})`), h('p', {}, help?.desc ?? ''));
+    desc.replaceChildren(h('b', {}, `${localName(chosen)}(${help ? help.args.join(ARG_SEP) : '…'})`), h('p', {}, help?.desc ?? ''));
   };
   q.addEventListener('input', render);
   catSel.addEventListener('change', render);
   q.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); close(); onPick(chosen); } });
   render();
-  const close = openDialog('Insérer une fonction', h('div', { class: 'fn-dlg' }, q, h('label', { class: 'ui-field' }, 'Catégorie : ', catSel), listEl, desc), [
-    { label: 'Annuler' },
+  const close = openDialog($L('Insérer une fonction'), h('div', { class: 'fn-dlg' }, q, h('label', { class: 'ui-field' }, $L('Catégorie : '), catSel), listEl, desc), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => onPick(chosen) },
   ]);
   setTimeout(() => q.focus(), 0);
@@ -272,35 +273,35 @@ export function sortDialog(doc: SpreadDoc, range: Range): void {
     colSel.replaceChildren(...Array.from({ length: g.c2 - g.c1 + 1 }, (_, i) => {
       const c = g.c1 + i;
       const t = header.checked ? formatValue(doc.sheet.get(g.r1, c)?.v ?? null, doc.sheet.get(g.r1, c)?.s?.fmt).text : '';
-      return h('option', { value: String(c) }, t ? `${t} (colonne ${colName(c)})` : `Colonne ${colName(c)}`);
+      return h('option', { value: String(c) }, t ? $L('{0} (colonne {1})', t, colName(c)) : $L('Colonne {0}', colName(c)));
     }));
   };
   header.addEventListener('change', fill);
   fill();
-  const order = h('select', { class: 'ui-input' }, h('option', { value: 'asc' }, 'Du plus petit au plus grand (A → Z)'), h('option', { value: 'desc' }, 'Du plus grand au plus petit (Z → A)')) as HTMLSelectElement;
-  openDialog('Trier', h('div', { class: 'fc-grid' },
-    h('p', {}, `Plage : ${cellName(g.r1, g.c1)}:${cellName(g.r2, g.c2)}`),
-    h('label', { class: 'ui-check' }, header, 'Ma plage a des en-têtes'),
-    h('label', { class: 'ui-field' }, 'Trier par : ', colSel), h('label', { class: 'ui-field' }, 'Ordre : ', order)), [
-    { label: 'Annuler' },
-    { label: 'Trier', primary: true, action: () => doc.sort(g, +colSel.value, order.value === 'asc', header.checked) },
+  const order = h('select', { class: 'ui-input' }, h('option', { value: 'asc' }, $L('Du plus petit au plus grand (A → Z)')), h('option', { value: 'desc' }, $L('Du plus grand au plus petit (Z → A)'))) as HTMLSelectElement;
+  openDialog($L('Trier'), h('div', { class: 'fc-grid' },
+    h('p', {}, $L('Plage : {0}:{1}', cellName(g.r1, g.c1), cellName(g.r2, g.c2))),
+    h('label', { class: 'ui-check' }, header, $L('Ma plage a des en-têtes')),
+    h('label', { class: 'ui-field' }, $L('Trier par : '), colSel), h('label', { class: 'ui-field' }, $L('Ordre : '), order)), [
+    { label: $L('Annuler') },
+    { label: $L('Trier'), primary: true, action: () => doc.sort(g, +colSel.value, order.value === 'asc', header.checked) },
   ]);
 }
 
 export function shortcutsDialog(): void {
   const rows: [string, string][] = [
-    ['Entrée / Maj+Entrée', 'Valider et descendre / monter'], ['Tab / Maj+Tab', 'Valider et aller à droite / à gauche'], ['F2', 'Modifier la cellule'],
-    ['Échap', 'Annuler la saisie'], ['Alt+Entrée', 'Retour à la ligne dans la cellule'], ['Ctrl+Entrée', 'Remplir toute la sélection'],
-    ['Ctrl+flèche', 'Aller au bord des données'], ['Maj+flèche', 'Étendre la sélection'], ['Ctrl+Origine / Ctrl+Fin', 'Début / fin de la feuille'],
-    ['Ctrl+Espace / Maj+Espace', 'Sélectionner la colonne / la ligne'], ['Ctrl+A', 'Tout sélectionner'],
-    ['Ctrl+C / Ctrl+X / Ctrl+V', 'Copier / couper / coller'], ['Ctrl+Z / Ctrl+Y', 'Annuler / rétablir'], ['Suppr', 'Effacer le contenu'],
-    ['Ctrl+B / Ctrl+I / Ctrl+U', 'Gras / italique / souligné'], ['Ctrl+1', 'Format de cellule'], ['Ctrl+D / Ctrl+R', 'Recopier vers le bas / à droite'],
-    ['Ctrl+; / Ctrl+:', 'Date du jour / heure actuelle'], ['Alt+=', 'Somme automatique'], ['Ctrl+Maj+%', 'Format pourcentage'], ['Ctrl+Maj+$', 'Format monétaire'],
-    ['Ctrl++ / Ctrl+-', 'Insérer / supprimer des cellules'], ['Ctrl+Page suiv. / préc.', 'Feuille suivante / précédente'], ['Maj+F11', 'Nouvelle feuille'],
-    ['Ctrl+F / Ctrl+H', 'Rechercher / remplacer'], ['Ctrl+N / Ctrl+O / Ctrl+S', 'Nouveau / ouvrir / enregistrer'], ['F12', 'Enregistrer sous'],
-    ['Ctrl+P', 'Imprimer ou PDF'], ['Ctrl+W', 'Fermer le classeur'], ['Ctrl+`', 'Afficher les formules'], ['F4 (pendant la saisie)', 'Basculer les $ d’une référence'],
-    ['Ctrl+Maj+L', 'Activer ou retirer le filtre'], ['Alt+Bas', 'Ouvrir la liste déroulante de la cellule'], ['Suppr (graphique sélectionné)', 'Supprimer le graphique'],
+    [$L('Entrée / Maj+Entrée'), $L('Valider et descendre / monter')], [$L('Tab / Maj+Tab'), $L('Valider et aller à droite / à gauche')], ['F2', $L('Modifier la cellule')],
+    [$L('Échap'), $L('Annuler la saisie')], [$L('Alt+Entrée'), $L('Retour à la ligne dans la cellule')], [$L('Ctrl+Entrée'), $L('Remplir toute la sélection')],
+    [$L('Ctrl+flèche'), $L('Aller au bord des données')], [$L('Maj+flèche'), $L('Étendre la sélection')], [$L('Ctrl+Origine / Ctrl+Fin'), $L('Début / fin de la feuille')],
+    [$L('Ctrl+Espace / Maj+Espace'), $L('Sélectionner la colonne / la ligne')], ['Ctrl+A', $L('Tout sélectionner')],
+    ['Ctrl+C / Ctrl+X / Ctrl+V', $L('Copier / couper / coller')], ['Ctrl+Z / Ctrl+Y', $L('Annuler / rétablir')], [$L('Suppr'), $L('Effacer le contenu')],
+    ['Ctrl+B / Ctrl+I / Ctrl+U', $L('Gras / italique / souligné')], ['Ctrl+1', $L('Format de cellule')], ['Ctrl+D / Ctrl+R', $L('Recopier vers le bas / à droite')],
+    ['Ctrl+; / Ctrl+:', $L('Date du jour / heure actuelle')], ['Alt+=', $L('Somme automatique')], [$L('Ctrl+Maj+%'), $L('Format pourcentage')], [$L('Ctrl+Maj+$'), $L('Format monétaire')],
+    ['Ctrl++ / Ctrl+-', $L('Insérer / supprimer des cellules')], [$L('Ctrl+Page suiv. / préc.'), $L('Feuille suivante / précédente')], [$L('Maj+F11'), $L('Nouvelle feuille')],
+    ['Ctrl+F / Ctrl+H', $L('Rechercher / remplacer')], ['Ctrl+N / Ctrl+O / Ctrl+S', $L('Nouveau / ouvrir / enregistrer')], ['F12', $L('Enregistrer sous')],
+    ['Ctrl+P', $L('Imprimer ou PDF')], ['Ctrl+W', $L('Fermer le classeur')], ['Ctrl+`', $L('Afficher les formules')], [$L('F4 (pendant la saisie)'), $L('Basculer les $ d’une référence')],
+    [$L('Ctrl+Maj+L'), $L('Activer ou retirer le filtre')], [$L('Alt+Bas'), $L('Ouvrir la liste déroulante de la cellule')], [$L('Suppr (graphique sélectionné)'), $L('Supprimer le graphique')],
   ];
-  openDialog('Raccourcis clavier', h('div', { class: 'kbd-list' }, h('p', {}, 'Les mêmes que dans Excel. Sur iPad, ⌘ remplace Ctrl.'),
+  openDialog($L('Raccourcis clavier'), h('div', { class: 'kbd-list' }, h('p', {}, $L('Les mêmes que dans Excel. Sur iPad, ⌘ remplace Ctrl.')),
     h('table', {}, ...rows.map(([k, d]) => h('tr', {}, h('td', {}, h('kbd', {}, k)), h('td', {}, d))))));
 }

@@ -1,6 +1,7 @@
 // Filtres automatiques, listes déroulantes, mise en forme conditionnelle, validation des données et graphiques :
 // fenêtres et menus.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, lang } from '@suite/ui/i18n';
 import { h, icon, openDialog, toast, type IconNode } from '@suite/ui';
 import * as I from 'lucide';
 import {
@@ -32,22 +33,22 @@ export function openPopup(anchor: DOMRect, content: HTMLElement, cls = ''): () =
 }
 
 const OPS: { op: CondOp; label: string; two?: boolean; text?: boolean }[] = [
-  { op: 'eq', label: 'est égal à' }, { op: 'ne', label: 'est différent de' },
-  { op: 'gt', label: 'est supérieur à' }, { op: 'ge', label: 'est supérieur ou égal à' },
-  { op: 'lt', label: 'est inférieur à' }, { op: 'le', label: 'est inférieur ou égal à' },
-  { op: 'between', label: 'est compris entre', two: true }, { op: 'notBetween', label: 'n’est pas compris entre', two: true },
-  { op: 'contains', label: 'contient', text: true }, { op: 'notContains', label: 'ne contient pas', text: true },
-  { op: 'begins', label: 'commence par', text: true }, { op: 'ends', label: 'se termine par', text: true },
+  { op: 'eq', label: $L('est égal à') }, { op: 'ne', label: $L('est différent de') },
+  { op: 'gt', label: $L('est supérieur à') }, { op: 'ge', label: $L('est supérieur ou égal à') },
+  { op: 'lt', label: $L('est inférieur à') }, { op: 'le', label: $L('est inférieur ou égal à') },
+  { op: 'between', label: $L('est compris entre'), two: true }, { op: 'notBetween', label: $L('n’est pas compris entre'), two: true },
+  { op: 'contains', label: $L('contient'), text: true }, { op: 'notContains', label: $L('ne contient pas'), text: true },
+  { op: 'begins', label: $L('commence par'), text: true }, { op: 'ends', label: $L('se termine par'), text: true },
 ];
 const opSelect = (ops: typeof OPS, value?: CondOp) => h('select', { class: 'ui-input' }, ...ops.map((o) => h('option', { value: o.op, selected: o.op === value }, o.label)));
 
 // ---------- Filtre automatique ----------
 /** Active ou retire le filtre (Ctrl+Maj+L). */
 export function toggleFilter(doc: SpreadDoc, region: (r: number, c: number) => Range): void {
-  if (doc.sheet.autoFilter) { doc.setAutoFilter(null); toast('Filtre retiré.'); return; }
+  if (doc.sheet.autoFilter) { doc.setAutoFilter(null); toast($L('Filtre retiré.')); return; }
   let g = norm(doc.sel.range);
   if (g.r1 === g.r2) g = region(g.r1, g.c1);
-  if (g.r2 <= g.r1) { toast('Placez-vous dans un tableau qui a une ligne de titres.'); return; }
+  if (g.r2 <= g.r1) { toast($L('Placez-vous dans un tableau qui a une ligne de titres.')); return; }
   doc.setAutoFilter(g);
 }
 
@@ -81,23 +82,23 @@ export function filterPopup(doc: SpreadDoc, c: number, anchor: DOMRect, region: 
   const isNum = numeric > total / 2;
   const checks = sorted.map(([text]) => {
     const box = h('input', { type: 'checkbox', checked: !crit?.values || crit.values.some((v) => normSpace(v) === normSpace(text)) });
-    return { text, box, row: h('label', { class: 'ui-check' }, box, h('span', {}, text === '' ? '(Vides)' : text)) };
+    return { text, box, row: h('label', { class: 'ui-check' }, box, h('span', {}, text === '' ? $L('(Vides)') : text)) };
   });
   const all = h('input', { type: 'checkbox' });
   const syncAll = () => { const n = checks.filter((x) => x.box.checked).length; all.checked = n === checks.length; all.indeterminate = n > 0 && n < checks.length; };
   all.addEventListener('change', () => { for (const x of checks) if (!x.row.hidden) x.box.checked = all.checked; syncAll(); });
   for (const x of checks) x.box.addEventListener('change', syncAll);
   syncAll();
-  const search = h('input', { class: 'ui-input', type: 'search', placeholder: 'Rechercher', 'aria-label': 'Rechercher une valeur' });
+  const search = h('input', { class: 'ui-input', type: 'search', placeholder: $L('Rechercher'), 'aria-label': $L('Rechercher une valeur') });
   search.addEventListener('input', () => {
     const q = search.value.toLocaleLowerCase('fr');
     for (const x of checks) { x.row.hidden = !!q && !x.text.toLocaleLowerCase('fr').includes(q); if (q) x.box.checked = !x.row.hidden; }
     syncAll();
   });
   const ops = OPS.filter((o) => (isNum ? !o.text : true));
-  const op = opSelect([{ op: '' as CondOp, label: isNum ? 'Filtre numérique…' : 'Filtre textuel…' }, ...ops], crit?.op);
-  const va = h('input', { class: 'ui-input', placeholder: 'Valeur', value: crit?.a ?? '', 'aria-label': 'Valeur' });
-  const vb = h('input', { class: 'ui-input', placeholder: 'et', value: crit?.b ?? '', 'aria-label': 'Seconde valeur' });
+  const op = opSelect([{ op: '' as CondOp, label: isNum ? $L('Filtre numérique…') : $L('Filtre textuel…') }, ...ops], crit?.op);
+  const va = h('input', { class: 'ui-input', placeholder: $L('Valeur'), value: crit?.a ?? '', 'aria-label': $L('Valeur') });
+  const vb = h('input', { class: 'ui-input', placeholder: $L('et'), value: crit?.b ?? '', 'aria-label': $L('Seconde valeur') });
   const syncOp = () => { vb.hidden = !OPS.find((o) => o.op === op.value)?.two; };
   op.addEventListener('change', syncOp);
   syncOp();
@@ -109,20 +110,20 @@ export function filterPopup(doc: SpreadDoc, c: number, anchor: DOMRect, region: 
     const k: FilterCrit = {};
     if (kept.length < checks.length) k.values = kept;
     if (op.value && va.value.trim()) { k.op = op.value as CondOp; k.a = va.value.trim(); if (!vb.hidden) k.b = vb.value.trim(); }
-    if (!kept.length && !k.op) { toast('Cochez au moins une valeur.'); return; }
+    if (!kept.length && !k.op) { toast($L('Cochez au moins une valeur.')); return; }
     close();
     doc.filterColumn(c, k.values || k.op ? k : null, r2);
   };
   const body = h('div', { class: 'flt' },
-    item(I.ArrowDownAZ, isNum ? 'Trier du plus petit au plus grand' : 'Trier de A à Z', () => doc.sort(range(), c, true, true)),
-    item(I.ArrowDownZA, isNum ? 'Trier du plus grand au plus petit' : 'Trier de Z à A', () => doc.sort(range(), c, false, true)),
+    item(I.ArrowDownAZ, isNum ? $L('Trier du plus petit au plus grand') : $L('Trier de A à Z'), () => doc.sort(range(), c, true, true)),
+    item(I.ArrowDownZA, isNum ? $L('Trier du plus grand au plus petit') : $L('Trier de Z à A'), () => doc.sort(range(), c, false, true)),
     h('hr'),
-    item(I.FunnelX, `Effacer le filtre de « ${name} »`, () => doc.filterColumn(c, null), !crit),
+    item(I.FunnelX, $L('Effacer le filtre de « {0} »', name), () => doc.filterColumn(c, null), !crit),
     h('div', { class: 'flt-custom' }, op, va, vb),
     search,
-    h('div', { class: 'flt-values' }, h('label', { class: 'ui-check' }, all, h('b', {}, '(Sélectionner tout)')), ...checks.map((x) => x.row)),
+    h('div', { class: 'flt-values' }, h('label', { class: 'ui-check' }, all, h('b', {}, $L('(Sélectionner tout)'))), ...checks.map((x) => x.row)),
     h('div', { class: 'flt-actions' },
-      h('button', { class: 'ui-button', onclick: () => close() }, 'Annuler'),
+      h('button', { class: 'ui-button', onclick: () => close() }, $L('Annuler')),
       h('button', { class: 'ui-button primary', onclick: apply }, 'OK')));
   body.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') { e.preventDefault(); apply(); } });
   const close = openPopup(anchor, body);
@@ -133,7 +134,7 @@ export function listPopup(doc: SpreadDoc, r: number, c: number, anchor: DOMRect,
   const v = doc.sheet.validationAt(r, c);
   if (!v) return;
   const items = listItems(v, doc.sheet, doc.engine);
-  if (!items.length) { toast('La liste est vide.'); return; }
+  if (!items.length) { toast($L('La liste est vide.')); return; }
   const cell = doc.sheet.get(r, c);
   const current = cell ? formatValue(cell.v, cell.s?.fmt).text : '';
   const list = h('div', { class: 'list-pop', role: 'listbox' }, ...items.map((t) =>
@@ -159,49 +160,49 @@ export function validateInput(doc: SpreadDoc, r: number, c: number, text: string
   if (v.strict === false) {
     return new Promise((resolve) => {
       let answered = false;
-      openDialog('Avertissement', h('p', {}, msg, h('br'), 'Voulez-vous continuer ?'), [
-        { label: 'Non', action: () => { answered = true; resolve(false); } },
-        { label: 'Oui', primary: true, action: () => { answered = true; resolve(true); } },
+      openDialog($L('Avertissement'), h('p', {}, msg, h('br'), $L('Voulez-vous continuer ?')), [
+        { label: $L('Non'), action: () => { answered = true; resolve(false); } },
+        { label: $L('Oui'), primary: true, action: () => { answered = true; resolve(true); } },
       ], () => { if (!answered) resolve(false); });
     });
   }
   let cancelled = false;
-  openDialog('Saisie non valide', h('p', {}, msg), [
-    { label: 'Annuler', action: () => { cancelled = true; cancel(); } },
-    { label: 'Réessayer', primary: true },
+  openDialog($L('Saisie non valide'), h('p', {}, msg), [
+    { label: $L('Annuler'), action: () => { cancelled = true; cancel(); } },
+    { label: $L('Réessayer'), primary: true },
   ], () => { if (!cancelled) setTimeout(refocus); });
   return false;
 }
 
 // ---------- Validation des données ----------
 const KINDS: { kind: ValidKind; label: string }[] = [
-  { kind: 'any', label: 'Tout (aucune restriction)' }, { kind: 'list', label: 'Liste' }, { kind: 'whole', label: 'Nombre entier' },
-  { kind: 'decimal', label: 'Décimal' }, { kind: 'date', label: 'Date' }, { kind: 'length', label: 'Longueur du texte' },
+  { kind: 'any', label: $L('Tout (aucune restriction)') }, { kind: 'list', label: $L('Liste') }, { kind: 'whole', label: $L('Nombre entier') },
+  { kind: 'decimal', label: $L('Décimal') }, { kind: 'date', label: 'Date' }, { kind: 'length', label: $L('Longueur du texte') },
 ];
 export function validationDialog(doc: SpreadDoc, range: Range): void {
   const g = norm(range);
   const old = doc.sheet.validationAt(g.r1, g.c1);
   const kind = h('select', { class: 'ui-input' }, ...KINDS.map((k) => h('option', { value: k.kind, selected: k.kind === (old?.kind ?? 'list') }, k.label)));
-  const src = h('input', { class: 'ui-input', placeholder: 'Oui;Non;Peut-être   ou   =$E$2:$E$10',
-    value: old?.source ? '=' + toLocal(old.source) : old?.items?.join(';') ?? '' });
+  const src = h('input', { class: 'ui-input', placeholder: $L('Oui;Non;Peut-être   ou   =$E$2:$E$10'),
+    value: old?.source ? '=' + toLocal(old.source) : old?.items?.join(lang === 'fr' || old.items.some((x) => x.includes(',')) ? ';' : ',') ?? '' });
   const op = opSelect(OPS.filter((o) => !o.text), old?.op ?? 'between');
   const a = h('input', { class: 'ui-input', value: old?.a ?? '' });
   const b = h('input', { class: 'ui-input', value: old?.b ?? '' });
   const blank = h('input', { type: 'checkbox', checked: old?.blank !== false });
-  const style = h('select', { class: 'ui-input' }, h('option', { value: 'stop', selected: old?.strict !== false }, 'Arrêt (refuse la saisie)'), h('option', { value: 'warn', selected: old?.strict === false }, 'Avertissement (demande confirmation)'));
-  const err = h('input', { class: 'ui-input', value: old?.error ?? '', placeholder: 'Message affiché en cas d’erreur (facultatif)' });
+  const style = h('select', { class: 'ui-input' }, h('option', { value: 'stop', selected: old?.strict !== false }, $L('Arrêt (refuse la saisie)')), h('option', { value: 'warn', selected: old?.strict === false }, $L('Avertissement (demande confirmation)')));
+  const err = h('input', { class: 'ui-input', value: old?.error ?? '', placeholder: $L('Message affiché en cas d’erreur (facultatif)') });
   const rows: Record<string, HTMLElement[]> = {};
   const row = (key: string, label: string, el: HTMLElement) => { const l = h('span', {}, label); (rows[key] ??= []).push(l, el); return [l, el]; };
   const body = h('div', { class: 'dv-grid' },
-    h('span', {}, 'Plage'), h('b', {}, rangeName(g)),
-    ...row('all', 'Autoriser', kind),
+    h('span', {}, $L('Plage')), h('b', {}, rangeName(g)),
+    ...row('all', $L('Autoriser'), kind),
     ...row('list', 'Source', src),
-    ...row('num', 'Données', op),
-    ...row('num', 'Minimum / valeur', a),
+    ...row('num', $L('Données'), op),
+    ...row('num', $L('Minimum / valeur'), a),
     ...row('two', 'Maximum', b),
-    ...row('msg', 'Style d’alerte', style),
-    ...row('msg', 'Message d’erreur', err),
-    h('span'), h('label', { class: 'ui-check' }, blank, 'Accepter les cellules vides'),
+    ...row('msg', $L('Style d’alerte'), style),
+    ...row('msg', $L('Message d’erreur'), err),
+    h('span'), h('label', { class: 'ui-check' }, blank, $L('Accepter les cellules vides')),
   );
   const hint = h('p', { class: 'muted', style: 'margin:8px 0 0;font-size:12px' });
   const sync = () => {
@@ -210,9 +211,9 @@ export function validationDialog(doc: SpreadDoc, range: Range): void {
     for (const el of rows.num) el.hidden = k === 'list' || k === 'any';
     for (const el of rows.two) el.hidden = k === 'list' || k === 'any' || !OPS.find((o) => o.op === op.value)?.two;
     for (const el of rows.msg) el.hidden = k === 'any';
-    a.placeholder = k === 'date' ? 'ex. 01/01/2027' : k === 'length' ? 'nombre de caractères' : 'ex. 0';
-    b.placeholder = k === 'date' ? 'ex. 31/12/2027' : 'ex. 100';
-    hint.textContent = k === 'list' ? 'Séparez les choix par des points-virgules, ou indiquez une plage qui contient la liste (=$E$2:$E$10).' : '';
+    a.placeholder = k === 'date' ? $L('ex. 01/01/2027') : k === 'length' ? $L('nombre de caractères') : $L('ex. 0');
+    b.placeholder = k === 'date' ? $L('ex. 31/12/2027') : $L('ex. 100');
+    hint.textContent = k === 'list' ? $L('Séparez les choix par des points-virgules, ou indiquez une plage qui contient la liste (=$E$2:$E$10).') : '';
   };
   kind.addEventListener('change', sync); op.addEventListener('change', sync);
   sync();
@@ -221,12 +222,12 @@ export function validationDialog(doc: SpreadDoc, range: Range): void {
     if (!t) return undefined;
     if (t.startsWith('=')) return '=' + fromLocal(t.slice(1));
     const p = parseInput(t);
-    if (typeof p.v !== 'number') throw new Error(k === 'date' ? `« ${t} » n’est pas une date.` : `« ${t} » n’est pas un nombre.`);
+    if (typeof p.v !== 'number') throw new Error(k === 'date' ? $L('« {0} » n’est pas une date.', t) : $L('« {0} » n’est pas un nombre.', t));
     return String(p.v);
   };
-  openDialog('Validation des données', h('div', {}, body, hint), [
-    { label: 'Effacer tout', action: () => { doc.setValidation(g, null); } },
-    { label: 'Annuler' },
+  openDialog($L('Validation des données'), h('div', {}, body, hint), [
+    { label: $L('Effacer tout'), action: () => { doc.setValidation(g, null); } },
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const k = kind.value as ValidKind;
       if (k === 'any') { doc.setValidation(g, null); return; }
@@ -235,44 +236,44 @@ export function validationDialog(doc: SpreadDoc, range: Range): void {
       try {
         if (k === 'list') {
           const t = src.value.trim();
-          if (!t) { toast('Indiquez les choix de la liste.'); return false; }
+          if (!t) { toast($L('Indiquez les choix de la liste.')); return false; }
           if (t.startsWith('=')) v.source = fromLocal(t.slice(1));
-          else v.items = t.split(/;/).map((x) => x.trim()).filter(Boolean);
+          else v.items = t.split(lang === 'fr' || t.includes(';') ? ';' : ',').map((x) => x.trim()).filter(Boolean);
         } else {
           v.op = op.value as CondOp;
           v.a = toValue(a.value, k);
           if (!b.hidden) v.b = toValue(b.value, k);
-          if (v.a === undefined || (!b.hidden && v.b === undefined)) { toast('Indiquez les valeurs limites.'); return false; }
+          if (v.a === undefined || (!b.hidden && v.b === undefined)) { toast($L('Indiquez les valeurs limites.')); return false; }
         }
       } catch (e) { toast((e as Error).message); return false; }
       doc.setValidation(g, v);
-      if (k === 'list') toast('Liste créée : touchez le bouton ▾ à droite de la cellule pour choisir.');
+      if (k === 'list') toast($L('Liste créée : touchez le bouton ▾ à droite de la cellule pour choisir.'));
     } },
   ]);
 }
 
 // ---------- Mise en forme conditionnelle ----------
 export const CF_STYLES: { label: string; style: Style }[] = [
-  { label: 'Remplissage rouge clair, texte rouge foncé', style: { fill: '#FFC7CE', color: '#9C0006' } },
-  { label: 'Remplissage jaune, texte jaune foncé', style: { fill: '#FFEB9C', color: '#9C5700' } },
-  { label: 'Remplissage vert, texte vert foncé', style: { fill: '#C6EFCE', color: '#006100' } },
-  { label: 'Remplissage rouge clair', style: { fill: '#FFC7CE' } },
-  { label: 'Texte rouge', style: { color: '#C00000' } },
-  { label: 'Texte gras', style: { bold: true } },
-  { label: 'Remplissage bleu clair', style: { fill: '#DDEBF7', color: '#1F4E79' } },
+  { label: $L('Remplissage rouge clair, texte rouge foncé'), style: { fill: '#FFC7CE', color: '#9C0006' } },
+  { label: $L('Remplissage jaune, texte jaune foncé'), style: { fill: '#FFEB9C', color: '#9C5700' } },
+  { label: $L('Remplissage vert, texte vert foncé'), style: { fill: '#C6EFCE', color: '#006100' } },
+  { label: $L('Remplissage rouge clair'), style: { fill: '#FFC7CE' } },
+  { label: $L('Texte rouge'), style: { color: '#C00000' } },
+  { label: $L('Texte gras'), style: { bold: true } },
+  { label: $L('Remplissage bleu clair'), style: { fill: '#DDEBF7', color: '#1F4E79' } },
 ];
 const PERIODS = [
-  ['yesterday', 'Hier'], ['today', 'Aujourd’hui'], ['tomorrow', 'Demain'], ['last7', 'Les 7 derniers jours'],
-  ['lastWeek', 'La semaine dernière'], ['thisWeek', 'Cette semaine'], ['nextWeek', 'La semaine prochaine'],
-  ['lastMonth', 'Le mois dernier'], ['thisMonth', 'Ce mois-ci'], ['nextMonth', 'Le mois prochain'],
+  ['yesterday', $L('Hier')], ['today', $L('Aujourd’hui')], ['tomorrow', $L('Demain')], ['last7', $L('Les 7 derniers jours')],
+  ['lastWeek', $L('La semaine dernière')], ['thisWeek', $L('Cette semaine')], ['nextWeek', $L('La semaine prochaine')],
+  ['lastMonth', $L('Le mois dernier')], ['thisMonth', $L('Ce mois-ci')], ['nextMonth', $L('Le mois prochain')],
 ];
 const SCALES: { label: string; colors: string[] }[] = [
-  { label: 'Vert – jaune – rouge', colors: ['#63BE7B', '#FFEB84', '#F8696B'] },
-  { label: 'Rouge – jaune – vert', colors: ['#F8696B', '#FFEB84', '#63BE7B'] },
-  { label: 'Blanc – vert', colors: ['#FFFFFF', '#63BE7B'] },
+  { label: $L('Vert – jaune – rouge'), colors: ['#63BE7B', '#FFEB84', '#F8696B'] },
+  { label: $L('Rouge – jaune – vert'), colors: ['#F8696B', '#FFEB84', '#63BE7B'] },
+  { label: $L('Blanc – vert'), colors: ['#FFFFFF', '#63BE7B'] },
 ];
 const BARS: { label: string; color: string }[] = [
-  { label: 'Bleu', color: '#638EC6' }, { label: 'Vert', color: '#63C384' }, { label: 'Rouge', color: '#FF555A' },
+  { label: $L('Bleu'), color: '#638EC6' }, { label: $L('Vert'), color: '#63C384' }, { label: $L('Rouge'), color: '#FF555A' },
 ];
 
 /** Description d'une règle, pour le gestionnaire. */
@@ -280,20 +281,20 @@ export function describeRule(r: CondRule): string {
   const v = (x?: string) => (x?.startsWith('=') ? '=' + toLocal(x.slice(1)) : formatValue(x !== undefined && /^-?\d+(\.\d+)?$/.test(x) ? Number(x) : x ?? '').text);
   const opl = (op?: CondOp) => OPS.find((o) => o.op === op)?.label ?? '';
   switch (r.kind) {
-    case 'cell': return `Valeur ${opl(r.op)} ${v(r.a)}${r.b !== undefined ? ` et ${v(r.b)}` : ''}`;
-    case 'text': return `Texte qui ${opl(r.op)} « ${r.a ?? ''} »`;
-    case 'dup': return 'Valeurs en double';
-    case 'unique': return 'Valeurs uniques';
-    case 'top': return `${r.n ?? 10}${r.percent ? ' %' : ''} valeurs les plus élevées`;
-    case 'bottom': return `${r.n ?? 10}${r.percent ? ' %' : ''} valeurs les moins élevées`;
-    case 'aboveAvg': return 'Au-dessus de la moyenne';
-    case 'belowAvg': return 'En dessous de la moyenne';
-    case 'blank': return 'Cellules vides';
-    case 'notBlank': return 'Cellules non vides';
-    case 'date': return `Date : ${PERIODS.find((p) => p[0] === r.period)?.[1] ?? ''}`.toLowerCase().replace(/^date/, 'Date');
-    case 'formula': return `Formule : =${toLocal(r.a ?? '')}`;
-    case 'scale': return 'Échelle de couleurs';
-    case 'bar': return 'Barres de données';
+    case 'cell': return $L('Valeur {0} {1}{2}', opl(r.op), v(r.a), r.b !== undefined ? $L(' et {0}', v(r.b)) : '');
+    case 'text': return $L('Texte qui {0} « {1} »', opl(r.op), r.a ?? '');
+    case 'dup': return $L('Valeurs en double');
+    case 'unique': return $L('Valeurs uniques');
+    case 'top': return $L('{0}{1} valeurs les plus élevées', r.n ?? 10, r.percent ? ' %' : '');
+    case 'bottom': return $L('{0}{1} valeurs les moins élevées', r.n ?? 10, r.percent ? ' %' : '');
+    case 'aboveAvg': return $L('Au-dessus de la moyenne');
+    case 'belowAvg': return $L('En dessous de la moyenne');
+    case 'blank': return $L('Cellules vides');
+    case 'notBlank': return $L('Cellules non vides');
+    case 'date': return $L('Date : {0}', PERIODS.find((p) => p[0] === r.period)?.[1] ?? '').toLowerCase().replace(/^date/, 'Date');
+    case 'formula': return $L('Formule : ={0}', toLocal(r.a ?? ''));
+    case 'scale': return $L('Échelle de couleurs');
+    case 'bar': return $L('Barres de données');
   }
 }
 
@@ -302,22 +303,22 @@ export function condRuleDialog(doc: SpreadDoc, kind: CondKind, range: Range, op?
   const g = norm(range);
   const old = edit ? doc.sheet.cond[edit.index] : undefined;
   const titles: Partial<Record<CondKind, string>> = {
-    cell: 'Mettre en évidence les cellules', text: 'Texte qui contient', dup: 'Valeurs en double', top: 'Valeurs les plus élevées', bottom: 'Valeurs les moins élevées',
-    date: 'Une date se produisant', formula: 'Règle avec une formule', aboveAvg: 'Au-dessus de la moyenne', belowAvg: 'En dessous de la moyenne', blank: 'Cellules vides',
+    cell: $L('Mettre en évidence les cellules'), text: $L('Texte qui contient'), dup: $L('Valeurs en double'), top: $L('Valeurs les plus élevées'), bottom: $L('Valeurs les moins élevées'),
+    date: $L('Une date se produisant'), formula: $L('Règle avec une formule'), aboveAvg: $L('Au-dessus de la moyenne'), belowAvg: $L('En dessous de la moyenne'), blank: $L('Cellules vides'),
   };
   const fields: HTMLElement[] = [];
   const add = (label: string, el: HTMLElement) => { fields.push(h('span', {}, label), el); return el; };
   const ops = kind === 'text' ? OPS.filter((o) => o.text) : OPS.filter((o) => !o.text);
   const opSel = kind === 'cell' || kind === 'text' ? add('Condition', opSelect(ops, old?.op ?? op ?? (kind === 'text' ? 'contains' : 'gt'))) as HTMLSelectElement : null;
   const show = (x?: string) => (x === undefined ? '' : x.startsWith('=') ? '=' + toLocal(x.slice(1)) : /^-?\d+(\.\d+)?(e-?\d+)?$/.test(x) ? formatValue(Number(x)).text : x);
-  const a = kind === 'cell' || kind === 'text' ? add(kind === 'text' ? 'Texte' : 'Valeur', h('input', { class: 'ui-input', value: show(old?.a), placeholder: kind === 'cell' ? 'ex. 1000 ou =B2' : '' })) as HTMLInputElement : null;
-  const b = kind === 'cell' ? add('Et', h('input', { class: 'ui-input', value: show(old?.b) })) as HTMLInputElement : null;
-  const dupSel = kind === 'dup' ? add('Mettre en évidence', h('select', { class: 'ui-input' }, h('option', { value: 'dup' }, 'les valeurs en double'), h('option', { value: 'unique', selected: old?.kind === 'unique' }, 'les valeurs uniques'))) as HTMLSelectElement : null;
-  const n = kind === 'top' || kind === 'bottom' ? add('Nombre', h('input', { class: 'ui-input', type: 'number', min: '1', value: String(old?.n ?? 10) })) as HTMLInputElement : null;
+  const a = kind === 'cell' || kind === 'text' ? add(kind === 'text' ? $L('Texte') : $L('Valeur'), h('input', { class: 'ui-input', value: show(old?.a), placeholder: kind === 'cell' ? $L('ex. 1000 ou =B2') : '' })) as HTMLInputElement : null;
+  const b = kind === 'cell' ? add($L('Et'), h('input', { class: 'ui-input', value: show(old?.b) })) as HTMLInputElement : null;
+  const dupSel = kind === 'dup' ? add($L('Mettre en évidence'), h('select', { class: 'ui-input' }, h('option', { value: 'dup' }, $L('les valeurs en double')), h('option', { value: 'unique', selected: old?.kind === 'unique' }, $L('les valeurs uniques')))) as HTMLSelectElement : null;
+  const n = kind === 'top' || kind === 'bottom' ? add($L('Nombre'), h('input', { class: 'ui-input', type: 'number', min: '1', value: String(old?.n ?? 10) })) as HTMLInputElement : null;
   const pct = kind === 'top' || kind === 'bottom' ? h('input', { type: 'checkbox', checked: !!old?.percent }) : null;
-  if (pct) fields.push(h('span'), h('label', { class: 'ui-check' }, pct, 'En pourcentage'));
-  const period = kind === 'date' ? add('Période', h('select', { class: 'ui-input' }, ...PERIODS.map(([k, l]) => h('option', { value: k, selected: k === (old?.period ?? 'today') }, l)))) as HTMLSelectElement : null;
-  const formula = kind === 'formula' ? add('Formule', h('input', { class: 'ui-input', value: old?.a ? '=' + toLocal(old.a) : '=', placeholder: `ex. =$C${g.r1 + 1}>1000` })) as HTMLInputElement : null;
+  if (pct) fields.push(h('span'), h('label', { class: 'ui-check' }, pct, $L('En pourcentage')));
+  const period = kind === 'date' ? add($L('Période'), h('select', { class: 'ui-input' }, ...PERIODS.map(([k, l]) => h('option', { value: k, selected: k === (old?.period ?? 'today') }, l)))) as HTMLSelectElement : null;
+  const formula = kind === 'formula' ? add($L('Formule'), h('input', { class: 'ui-input', value: old?.a ? '=' + toLocal(old.a) : '=', placeholder: $L('ex. =$C{0}>1000', g.r1 + 1) })) as HTMLInputElement : null;
   const presetIdx = old?.style ? CF_STYLES.findIndex((p) => JSON.stringify(p.style) === JSON.stringify(old.style)) : 0;
   const styleSel = add('Format', h('select', { class: 'ui-input' }, ...CF_STYLES.map((p, i) => h('option', { value: String(i), selected: i === Math.max(0, presetIdx) }, p.label)))) as HTMLSelectElement;
   const preview = h('div', { class: 'cf-preview' }, 'AaBbCc 123');
@@ -328,8 +329,8 @@ export function condRuleDialog(doc: SpreadDoc, kind: CondKind, range: Range, op?
   };
   styleSel.addEventListener('change', syncPreview); opSel?.addEventListener('change', syncPreview);
   const help = kind === 'formula' ? h('p', { style: 'font-size:12px;margin:8px 0 0' },
-    `La formule est écrite pour la première cellule (${rangeName({ ...g, r2: g.r1, c2: g.c1 })}) et adaptée aux autres. Elle doit renvoyer VRAI pour les cellules à mettre en forme.`) : null;
-  const body = h('div', {}, h('div', { class: 'cf-grid' }, h('span', {}, 'Plage'), h('b', {}, rangeName(g)), ...fields), h('div', { style: 'margin-top:10px' }, preview), help ?? '');
+    $L('La formule est écrite pour la première cellule ({0}) et adaptée aux autres. Elle doit renvoyer VRAI pour les cellules à mettre en forme.', rangeName({ ...g, r2: g.r1, c2: g.c1 }))) : null;
+  const body = h('div', {}, h('div', { class: 'cf-grid' }, h('span', {}, $L('Plage')), h('b', {}, rangeName(g)), ...fields), h('div', { style: 'margin-top:10px' }, preview), help ?? '');
   setTimeout(syncPreview);
   const val = (t: string) => {
     t = t.trim();
@@ -337,19 +338,19 @@ export function condRuleDialog(doc: SpreadDoc, kind: CondKind, range: Range, op?
     const p = parseInput(t);
     return typeof p.v === 'number' ? String(p.v) : t;
   };
-  openDialog(titles[kind] ?? 'Mise en forme conditionnelle', body, [
-    { label: 'Annuler' },
+  openDialog(titles[kind] ?? $L('Mise en forme conditionnelle'), body, [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       const rule: CondRule = { range: g, kind, style: { ...CF_STYLES[Number(styleSel.value)].style } };
       try {
         if (opSel) rule.op = opSel.value as CondOp;
-        if (a) { if (!a.value.trim()) { toast('Indiquez une valeur.'); return false; } rule.a = kind === 'text' ? a.value.trim() : val(a.value); }
-        if (b && !b.hidden) { if (!b.value.trim()) { toast('Indiquez la seconde valeur.'); return false; } rule.b = val(b.value); }
+        if (a) { if (!a.value.trim()) { toast($L('Indiquez une valeur.')); return false; } rule.a = kind === 'text' ? a.value.trim() : val(a.value); }
+        if (b && !b.hidden) { if (!b.value.trim()) { toast($L('Indiquez la seconde valeur.')); return false; } rule.b = val(b.value); }
         if (dupSel) rule.kind = dupSel.value as CondKind;
         if (n) { rule.n = Math.max(1, Math.round(Number(n.value) || 10)); rule.percent = pct!.checked; }
         if (period) rule.period = period.value;
-        if (formula) { const f = formula.value.trim().replace(/^=/, ''); if (!f) { toast('Écrivez une formule.'); return false; } rule.a = fromLocal(f); }
-      } catch (e) { toast(`Formule incorrecte : ${(e as Error).message}`); return false; }
+        if (formula) { const f = formula.value.trim().replace(/^=/, ''); if (!f) { toast($L('Écrivez une formule.')); return false; } rule.a = fromLocal(f); }
+      } catch (e) { toast($L('Formule incorrecte : {0}', (e as Error).message)); return false; }
       if (edit) { const list = [...doc.sheet.cond]; list[edit.index] = { ...rule, range: old!.range }; doc.setCond(list); }
       else doc.addCond(rule);
     } },
@@ -361,23 +362,23 @@ export function condRuleDialog(doc: SpreadDoc, kind: CondKind, range: Range, op?
 export function condMenuItems(getDoc: () => SpreadDoc, sel: () => Range, manage: () => void): { label: string; action: () => void }[] {
   const quick = (rule: Omit<CondRule, 'range'>) => () => getDoc().addCond({ ...rule, range: sel() } as CondRule);
   return [
-    { label: 'Supérieur à…', action: () => condRuleDialog(getDoc(), 'cell', sel(), 'gt') },
-    { label: 'Inférieur à…', action: () => condRuleDialog(getDoc(), 'cell', sel(), 'lt') },
-    { label: 'Entre…', action: () => condRuleDialog(getDoc(), 'cell', sel(), 'between') },
-    { label: 'Égal à…', action: () => condRuleDialog(getDoc(), 'cell', sel(), 'eq') },
-    { label: 'Texte qui contient…', action: () => condRuleDialog(getDoc(), 'text', sel(), 'contains') },
-    { label: 'Une date se produisant…', action: () => condRuleDialog(getDoc(), 'date', sel()) },
-    { label: 'Valeurs en double…', action: () => condRuleDialog(getDoc(), 'dup', sel()) },
-    { label: '10 valeurs les plus élevées…', action: () => condRuleDialog(getDoc(), 'top', sel()) },
-    { label: '10 valeurs les moins élevées…', action: () => condRuleDialog(getDoc(), 'bottom', sel()) },
-    { label: 'Au-dessus de la moyenne', action: () => condRuleDialog(getDoc(), 'aboveAvg', sel()) },
-    { label: 'En dessous de la moyenne', action: () => condRuleDialog(getDoc(), 'belowAvg', sel()) },
-    ...BARS.map((x) => ({ label: `Barres de données : ${x.label.toLowerCase()}`, action: quick({ kind: 'bar', colors: [x.color] }) })),
-    ...SCALES.map((x) => ({ label: `Échelle de couleurs : ${x.label.toLowerCase()}`, action: quick({ kind: 'scale', colors: x.colors }) })),
-    { label: 'Nouvelle règle avec une formule…', action: () => condRuleDialog(getDoc(), 'formula', sel()) },
-    { label: 'Effacer les règles de la sélection', action: () => getDoc().clearCond(sel()) },
-    { label: 'Effacer les règles de toute la feuille', action: () => getDoc().clearCond() },
-    { label: 'Gérer les règles…', action: manage },
+    { label: $L('Supérieur à…'), action: () => condRuleDialog(getDoc(), 'cell', sel(), 'gt') },
+    { label: $L('Inférieur à…'), action: () => condRuleDialog(getDoc(), 'cell', sel(), 'lt') },
+    { label: $L('Entre…'), action: () => condRuleDialog(getDoc(), 'cell', sel(), 'between') },
+    { label: $L('Égal à…'), action: () => condRuleDialog(getDoc(), 'cell', sel(), 'eq') },
+    { label: $L('Texte qui contient…'), action: () => condRuleDialog(getDoc(), 'text', sel(), 'contains') },
+    { label: $L('Une date se produisant…'), action: () => condRuleDialog(getDoc(), 'date', sel()) },
+    { label: $L('Valeurs en double…'), action: () => condRuleDialog(getDoc(), 'dup', sel()) },
+    { label: $L('10 valeurs les plus élevées…'), action: () => condRuleDialog(getDoc(), 'top', sel()) },
+    { label: $L('10 valeurs les moins élevées…'), action: () => condRuleDialog(getDoc(), 'bottom', sel()) },
+    { label: $L('Au-dessus de la moyenne'), action: () => condRuleDialog(getDoc(), 'aboveAvg', sel()) },
+    { label: $L('En dessous de la moyenne'), action: () => condRuleDialog(getDoc(), 'belowAvg', sel()) },
+    ...BARS.map((x) => ({ label: $L('Barres de données : {0}', x.label.toLowerCase()), action: quick({ kind: 'bar', colors: [x.color] }) })),
+    ...SCALES.map((x) => ({ label: $L('Échelle de couleurs : {0}', x.label.toLowerCase()), action: quick({ kind: 'scale', colors: x.colors }) })),
+    { label: $L('Nouvelle règle avec une formule…'), action: () => condRuleDialog(getDoc(), 'formula', sel()) },
+    { label: $L('Effacer les règles de la sélection'), action: () => getDoc().clearCond(sel()) },
+    { label: $L('Effacer les règles de toute la feuille'), action: () => getDoc().clearCond() },
+    { label: $L('Gérer les règles…'), action: manage },
   ];
 }
 
@@ -400,20 +401,20 @@ export function condManager(doc: SpreadDoc): void {
   const btn = (ic: IconNode, label: string, fn: () => void, disabled = false) => h('button', { type: 'button', title: label, 'aria-label': label, disabled, onclick: fn }, icon(ic, 16));
   const render = () => {
     list.replaceChildren(...(rules.length ? rules.map((r, i) => {
-      const rangeIn = h('input', { class: 'ui-input', value: rangeName(r.range), 'aria-label': 'S’applique à' });
-      rangeIn.addEventListener('change', () => { const g = parseRange(rangeIn.value); if (g) r.range = g; else { toast('Plage non valide (ex. B2:B20).'); rangeIn.value = rangeName(r.range); } });
+      const rangeIn = h('input', { class: 'ui-input', value: rangeName(r.range), 'aria-label': $L('S’applique à') });
+      rangeIn.addEventListener('change', () => { const g = parseRange(rangeIn.value); if (g) r.range = g; else { toast($L('Plage non valide (ex. B2:B20).')); rangeIn.value = rangeName(r.range); } });
       return h('div', { class: `cf-row${i === selected ? ' on' : ''}`, onclick: () => { selected = i; for (const el of list.children) el.classList.toggle('on', el === list.children[i]); } },
         swatch(r), h('span', {}, describeRule(r)), rangeIn,
         h('div', { class: 'cf-row-btns' },
-          btn(I.ArrowUp, 'Monter (plus prioritaire)', () => { if (i > 0) { [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]]; selected = i - 1; render(); } }, i === 0),
-          btn(I.ArrowDown, 'Descendre', () => { if (i < rules.length - 1) { [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]]; selected = i + 1; render(); } }, i === rules.length - 1),
-          btn(I.Pencil, 'Modifier', () => { if (r.kind === 'scale' || r.kind === 'bar') { toast('Pour changer les couleurs, supprimez la règle et choisissez-en une autre.'); return; } close(); doc.setCond(rules); condRuleDialog(doc, r.kind === 'unique' ? 'dup' : r.kind, r.range, r.op, { index: i }); }, r.kind === 'scale' || r.kind === 'bar'),
-          btn(I.Trash2, 'Supprimer', () => { rules.splice(i, 1); selected = Math.max(0, Math.min(selected, rules.length - 1)); render(); })));
-    }) : [h('p', {}, 'Aucune règle sur cette feuille. Sélectionnez des cellules puis choisissez une règle dans le menu « Mise en forme conditionnelle ».')]));
+          btn(I.ArrowUp, $L('Monter (plus prioritaire)'), () => { if (i > 0) { [rules[i - 1], rules[i]] = [rules[i], rules[i - 1]]; selected = i - 1; render(); } }, i === 0),
+          btn(I.ArrowDown, $L('Descendre'), () => { if (i < rules.length - 1) { [rules[i + 1], rules[i]] = [rules[i], rules[i + 1]]; selected = i + 1; render(); } }, i === rules.length - 1),
+          btn(I.Pencil, $L('Modifier'), () => { if (r.kind === 'scale' || r.kind === 'bar') { toast($L('Pour changer les couleurs, supprimez la règle et choisissez-en une autre.')); return; } close(); doc.setCond(rules); condRuleDialog(doc, r.kind === 'unique' ? 'dup' : r.kind, r.range, r.op, { index: i }); }, r.kind === 'scale' || r.kind === 'bar'),
+          btn(I.Trash2, $L('Supprimer'), () => { rules.splice(i, 1); selected = Math.max(0, Math.min(selected, rules.length - 1)); render(); })));
+    }) : [h('p', {}, $L('Aucune règle sur cette feuille. Sélectionnez des cellules puis choisissez une règle dans le menu « Mise en forme conditionnelle ».'))]));
   };
   render();
-  const close = openDialog('Gérer les règles de mise en forme', h('div', {}, h('p', { style: 'margin:0 0 8px;font-size:12px' }, 'La règle du haut est prioritaire.'), list), [
-    { label: 'Annuler' },
+  const close = openDialog($L('Gérer les règles de mise en forme'), h('div', {}, h('p', { style: 'margin:0 0 8px;font-size:12px' }, $L('La règle du haut est prioritaire.')), list), [
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => { doc.setCond(rules); } },
   ]);
 }
@@ -440,17 +441,17 @@ export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Ra
     // Titre proposé : le texte au-dessus du tableau, ou le titre de la seule série.
     const above = g.r1 > 0 ? s.get(g.r1 - 1, g.c1) : undefined;
     const d0 = chartData(ch, s, doc.engine);
-    ch.title = typeof above?.v === 'string' ? above.v : d0 && d0.series.length === 1 && d0.series[0].name !== 'Série 1' ? d0.series[0].name : '';
+    ch.title = typeof above?.v === 'string' ? above.v : d0 && d0.series.length === 1 && d0.series[0].name !== $L('Série 1') ? d0.series[0].name : '';
   }
   const preview = h('div', { class: 'ch-preview' });
-  const kinds = h('div', { class: 'ch-kinds', role: 'radiogroup', 'aria-label': 'Type de graphique' });
+  const kinds = h('div', { class: 'ch-kinds', role: 'radiogroup', 'aria-label': $L('Type de graphique') });
   const title = h('input', { class: 'ui-input', value: ch.title ?? '' });
   const data = h('input', { class: 'ui-input', value: toLocal(ch.data) });
-  const byRows = h('select', { class: 'ui-input' }, h('option', { value: 'c', selected: !ch.byRows }, 'en colonnes'), h('option', { value: 'r', selected: !!ch.byRows }, 'en lignes'));
-  const legend = h('select', { class: 'ui-input' }, ...[['auto', 'Automatique'], ['right', 'À droite'], ['bottom', 'En bas'], ['top', 'En haut'], ['none', 'Aucune']].map(([v, l]) => h('option', { value: v, selected: (ch.legend ?? 'auto') === v }, l)));
+  const byRows = h('select', { class: 'ui-input' }, h('option', { value: 'c', selected: !ch.byRows }, $L('en colonnes')), h('option', { value: 'r', selected: !!ch.byRows }, $L('en lignes')));
+  const legend = h('select', { class: 'ui-input' }, ...[['auto', $L('Automatique')], ['right', $L('À droite')], ['bottom', $L('En bas')], ['top', $L('En haut')], ['none', $L('Aucune')]].map(([v, l]) => h('option', { value: v, selected: (ch.legend ?? 'auto') === v }, l)));
   const labels = h('input', { type: 'checkbox', checked: ch.labels ?? (ch.kind === 'pie' || ch.kind === 'doughnut') });
   const stacked = h('input', { type: 'checkbox', checked: !!ch.stacked });
-  const stackRow = h('label', { class: 'ui-check' }, stacked, 'Empilé');
+  const stackRow = h('label', { class: 'ui-check' }, stacked, $L('Empilé'));
   const update = () => {
     ch.title = title.value.trim() || undefined;
     ch.byRows = byRows.value === 'r';
@@ -465,16 +466,16 @@ export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Ra
   kinds.append(...CHART_KINDS.map((k) => h('button', { type: 'button', class: 'ch-kind', role: 'radio', 'data-kind': k.kind, onclick: () => { ch.kind = k.kind; if (k.kind === 'pie' || k.kind === 'doughnut') labels.checked = true; update(); } }, icon(KIND_ICON[k.kind], 22), k.label)));
   for (const el of [title, data, byRows, legend, labels, stacked]) el.addEventListener(el.tagName === 'INPUT' && (el as HTMLInputElement).type !== 'checkbox' ? 'input' : 'change', update);
   const form = h('div', { class: 'cf-grid' },
-    h('span', {}, 'Titre'), title, h('span', {}, 'Données'), data, h('span', {}, 'Séries'), byRows, h('span', {}, 'Légende'), legend,
-    h('span'), h('label', { class: 'ui-check' }, labels, 'Afficher les valeurs'), h('span'), stackRow);
+    h('span', {}, $L('Titre')), title, h('span', {}, $L('Données')), data, h('span', {}, $L('Séries')), byRows, h('span', {}, $L('Légende')), legend,
+    h('span'), h('label', { class: 'ui-check' }, labels, $L('Afficher les valeurs')), h('span'), stackRow);
   const body = h('div', { class: 'ch-dlg' }, h('div', {}, kinds, form), preview);
   update();
-  openDialog(existing ? 'Modifier le graphique' : 'Insérer un graphique', body, [
-    ...(existing ? [{ label: 'Supprimer', action: () => { doc.removeChart(existing.id); } }] : []),
-    { label: 'Annuler' },
+  openDialog(existing ? $L('Modifier le graphique') : $L('Insérer un graphique'), body, [
+    ...(existing ? [{ label: $L('Supprimer'), action: () => { doc.removeChart(existing.id); } }] : []),
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => {
       update();
-      if (!doc.engine.areaOf(ch.data, s)) { toast('Plage de données non valide (ex. A1:C8 ou Feuil1!A1:C8).'); return false; }
+      if (!doc.engine.areaOf(ch.data, s)) { toast($L('Plage de données non valide (ex. A1:C8 ou Feuil1!A1:C8).')); return false; }
       if (existing) doc.updateChart(ch.id, ch); else doc.addChart(ch);
     } },
   ]);
@@ -523,7 +524,7 @@ export async function insertImage(doc: SpreadDoc, file?: Blob | null, name?: str
       x: sheetX(s, doc.sel.c), y: sheetY(s, doc.sel.r), w: Math.round(p.w * k), h: Math.round(p.h * k) });
   } catch (e) {
     console.error(e);
-    toast('Cette image n’a pas pu être lue.');
+    toast($L('Cette image n’a pas pu être lue.'));
   }
 }
 
@@ -532,12 +533,12 @@ export function noteDialog(doc: SpreadDoc, r: number, c: number, done?: () => vo
   const m = doc.sheet.mergeAt(r, c);
   if (m) { r = m.r1; c = m.c1; }
   const old = doc.sheet.get(r, c)?.n;
-  const area = h('textarea', { class: 'ui-input note-area', rows: '5', 'aria-label': 'Commentaire' }) as HTMLTextAreaElement;
+  const area = h('textarea', { class: 'ui-input note-area', rows: '5', 'aria-label': $L('Commentaire') }) as HTMLTextAreaElement;
   area.value = old ?? '';
   area.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doc.setNote(r, c, area.value); close(); } });
-  const close = openDialog(`${old ? 'Modifier le commentaire' : 'Nouveau commentaire'} (${colName(c)}${r + 1})`, h('div', {}, area), [
-    ...(old ? [{ label: 'Supprimer', action: () => doc.setNote(r, c, null) }] : []),
-    { label: 'Annuler' },
+  const close = openDialog(`${old ? $L('Modifier le commentaire') : $L('Nouveau commentaire')} (${colName(c)}${r + 1})`, h('div', {}, area), [
+    ...(old ? [{ label: $L('Supprimer'), action: () => doc.setNote(r, c, null) }] : []),
+    { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => doc.setNote(r, c, area.value) },
   ], done);
   area.focus();

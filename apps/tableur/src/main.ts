@@ -1,18 +1,18 @@
 // Tableur : application principale (ruban, barre de formule, grille, onglets de feuilles et de classeurs, fichiers).
 // SPDX-License-Identifier: MPL-2.0
+import { $L, $LX, currency, dec, lang } from '@suite/ui/i18n';
 import '@suite/ui';
 import './fonts';
 import './tableur.css';
 import { rove, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
-  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode,
-} from '@suite/ui';
+  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode, langButtons } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
 import { Sheet, Workbook, norm, colName, cellName, parseCellName, rangeName, type Range, type Style, type Cell } from './model';
 import { SpreadDoc, type Selection } from './doc';
 import { Grid, fontStack } from './grid';
-import { formatValue, editValue, generalNumber, todaySerial, nowSerial, isDateFormat } from './numfmt';
-import { toFrName, quoteSheet } from './formula';
+import { ACCOUNTING, DATE_CODE, LONG_DATE_CODE, MONEY, formatValue, editValue, generalNumber, todaySerial, nowSerial, isDateFormat } from './numfmt';
+import { localName, quoteSheet } from './formula';
 import { readXlsx, writeXlsx, type ReadResult } from './xlsx';
 import { readOds, writeOds } from './ods';
 import { readCsv, writeCsv } from './csv';
@@ -31,13 +31,12 @@ import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, format
 
 type SaveFormat = 'xlsx' | 'ods' | 'csv';
 const TYPES: Record<SaveFormat, FileType> = {
-  xlsx: { description: 'Classeur Excel', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', extensions: ['.xlsx'] },
-  ods: { description: 'Classeur OpenDocument', mime: 'application/vnd.oasis.opendocument.spreadsheet', extensions: ['.ods'] },
-  csv: { description: 'CSV (séparateur point-virgule)', mime: 'text/csv', extensions: ['.csv'] },
+  xlsx: { description: $L('Classeur Excel'), mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', extensions: ['.xlsx'] },
+  ods: { description: $L('Classeur OpenDocument'), mime: 'application/vnd.oasis.opendocument.spreadsheet', extensions: ['.ods'] },
+  csv: { description: $L('CSV (séparateur point-virgule)'), mime: 'text/csv', extensions: ['.csv'] },
 };
-const OPENABLE: FileType[] = [{ description: 'Classeurs', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+const OPENABLE: FileType[] = [{ description: $L('Classeurs'), mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   extensions: ['.xlsx', '.xlsm', '.ods', '.csv', '.tsv', '.txt'] }];
-const EURO = '#,##0.00 "€"';
 const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
 
 // ---------- Documents ouverts ----------
@@ -59,17 +58,17 @@ const shell = new Shell({
 });
 
 // ---------- Barre de formule ----------
-const nameBox = h('input', { class: 'name-box', 'aria-label': 'Zone Nom : cellule active, ou adresse à atteindre', spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
-const formulaInput = h('textarea', { class: 'fbar-input', rows: '1', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Barre de formule' }) as HTMLTextAreaElement;
-const fbarCancel = h('button', { class: 'fbar-btn', title: 'Annuler (Échap)', 'aria-label': 'Annuler la saisie', onmousedown: (e: Event) => e.preventDefault(), onclick: () => grid.cancelEdit() }, icon(I.X, 16));
-const fbarOk = h('button', { class: 'fbar-btn', title: 'Entrer (Entrée)', 'aria-label': 'Valider la saisie', onmousedown: (e: Event) => e.preventDefault(), onclick: () => grid.commitEdit() }, icon(I.Check, 16));
-const fbarFx = h('button', { class: 'fbar-btn fx', title: 'Insérer une fonction', 'aria-label': 'Insérer une fonction', onmousedown: (e: Event) => e.preventDefault(), onclick: () => insertFunction() }, h('i', {}, 'fx'));
-const fbarExpand = h('button', { class: 'fbar-btn', title: 'Agrandir la barre de formule', 'aria-label': 'Agrandir la barre de formule',
+const nameBox = h('input', { class: 'name-box', 'aria-label': $L('Zone Nom : cellule active, ou adresse à atteindre'), spellcheck: 'false', autocomplete: 'off' }) as HTMLInputElement;
+const formulaInput = h('textarea', { class: 'fbar-input', rows: '1', spellcheck: 'false', autocapitalize: 'off', autocomplete: 'off', 'aria-label': $L('Barre de formule') }) as HTMLTextAreaElement;
+const fbarCancel = h('button', { class: 'fbar-btn', title: $L('Annuler (Échap)'), 'aria-label': $L('Annuler la saisie'), onmousedown: (e: Event) => e.preventDefault(), onclick: () => grid.cancelEdit() }, icon(I.X, 16));
+const fbarOk = h('button', { class: 'fbar-btn', title: $L('Entrer (Entrée)'), 'aria-label': $L('Valider la saisie'), onmousedown: (e: Event) => e.preventDefault(), onclick: () => grid.commitEdit() }, icon(I.Check, 16));
+const fbarFx = h('button', { class: 'fbar-btn fx', title: $L('Insérer une fonction'), 'aria-label': $L('Insérer une fonction'), onmousedown: (e: Event) => e.preventDefault(), onclick: () => insertFunction() }, h('i', {}, 'fx'));
+const fbarExpand = h('button', { class: 'fbar-btn', title: $L('Agrandir la barre de formule'), 'aria-label': $L('Agrandir la barre de formule'),
   onclick: () => { fbar.classList.toggle('tall'); } }, icon(I.ChevronDown, 16));
 const fbar = h('div', { class: 'fbar' }, nameBox, h('div', { class: 'fbar-btns' }, fbarCancel, fbarOk, fbarFx), formulaInput, fbarExpand);
 
 // Premier classeur, vierge (remplacé par un brouillon ou un fichier ouvert au démarrage).
-cur = makeDoc(new Workbook(), `Classeur${counter++}`);
+cur = makeDoc(new Workbook(), $L('Classeur{0}', counter++));
 docs.push(cur);
 
 const grid = new Grid({
@@ -86,9 +85,9 @@ const grid = new Grid({
 }, formulaInput);
 
 // ---------- Onglets des feuilles ----------
-const sheetList = h('div', { class: 'sheet-tabs', role: 'tablist', 'aria-label': 'Feuilles du classeur' });
+const sheetList = h('div', { class: 'sheet-tabs', role: 'tablist', 'aria-label': $L('Feuilles du classeur') });
 const sheetBar = h('div', { class: 'sheet-bar' },
-  h('button', { class: 'sheet-add', title: 'Nouvelle feuille (Maj+F11)', 'aria-label': 'Nouvelle feuille', onclick: () => addSheet() }, icon(I.Plus, 16)),
+  h('button', { class: 'sheet-add', title: $L('Nouvelle feuille (Maj+F11)'), 'aria-label': $L('Nouvelle feuille'), onclick: () => addSheet() }, icon(I.Plus, 16)),
   sheetList);
 function renderSheets(): void {
   const d = cur.doc;
@@ -113,12 +112,12 @@ rove(sheetList, { selector: '.sheet-tab' });
 function sheetMenu(anchor: HTMLElement, i: number): void {
   const d = cur.doc;
   openMenu(anchor, [
-    { label: 'Insérer une feuille', action: () => addSheet(i + 1) },
-    { label: 'Renommer', action: () => renameSheet(i) },
-    { label: 'Dupliquer', action: () => { saveView(); d.duplicateSheet(i); afterSheetChange(); } },
-    ...(i > 0 ? [{ label: 'Déplacer vers la gauche', action: () => { saveView(); d.moveSheet(i, i - 1); afterSheetChange(); } }] : []),
-    ...(i < d.wb.sheets.length - 1 ? [{ label: 'Déplacer vers la droite', action: () => { saveView(); d.moveSheet(i, i + 1); afterSheetChange(); } }] : []),
-    ...(d.wb.sheets.length > 1 ? [{ label: 'Supprimer', action: () => deleteSheet(i) }] : []),
+    { label: $L('Insérer une feuille'), action: () => addSheet(i + 1) },
+    { label: $L('Renommer'), action: () => renameSheet(i) },
+    { label: $L('Dupliquer'), action: () => { saveView(); d.duplicateSheet(i); afterSheetChange(); } },
+    ...(i > 0 ? [{ label: $L('Déplacer vers la gauche'), action: () => { saveView(); d.moveSheet(i, i - 1); afterSheetChange(); } }] : []),
+    ...(i < d.wb.sheets.length - 1 ? [{ label: $L('Déplacer vers la droite'), action: () => { saveView(); d.moveSheet(i, i + 1); afterSheetChange(); } }] : []),
+    ...(d.wb.sheets.length > 1 ? [{ label: $L('Supprimer'), action: () => deleteSheet(i) }] : []),
   ]);
 }
 function saveView(): void {
@@ -148,29 +147,29 @@ function setSheet(i: number): void {
 function afterSheetChange(): void { restoreView(); updateUI(); }
 function addSheet(at?: number): void { if (grid.edit && !grid.commitEdit()) return; saveView(); cur.doc.addSheet(at); afterSheetChange(); }
 async function renameSheet(i: number): Promise<void> {
-  const name = await askText('Renommer la feuille', 'Nom de la feuille :', cur.doc.wb.sheets[i].name);
+  const name = await askText($L('Renommer la feuille'), $L('Nom de la feuille :'), cur.doc.wb.sheets[i].name);
   if (name === null) return;
   const err = cur.doc.renameSheet(i, name);
-  if (err) openDialog('Renommer la feuille', h('p', {}, err));
+  if (err) openDialog($L('Renommer la feuille'), h('p', {}, err));
 }
 function deleteSheet(i: number): void {
   const s = cur.doc.wb.sheets[i];
   const go = () => { saveView(); cur.doc.deleteSheet(i); afterSheetChange(); };
   if (!s.cells.size) { go(); return; }
-  openDialog('Supprimer la feuille', h('p', {}, `La feuille « ${s.name} » et son contenu seront supprimés. Vous pourrez revenir en arrière avec Annuler (Ctrl+Z).`), [
-    { label: 'Annuler' }, { label: 'Supprimer', primary: true, action: go },
+  openDialog($L('Supprimer la feuille'), h('p', {}, $L('La feuille « {0} » et son contenu seront supprimés. Vous pourrez revenir en arrière avec Annuler (Ctrl+Z).', s.name)), [
+    { label: $L('Annuler') }, { label: $L('Supprimer'), primary: true, action: go },
   ]);
 }
 
 // ---------- Barre d'état ----------
-const modeEl = h('span', { class: 'st-mode' }, 'Prêt');
+const modeEl = h('span', { class: 'st-mode' }, $L('Prêt'));
 const statsEl = h('span', { class: 'st-stats' });
 const zoomLabel = h('button', { class: 'st-zoom', title: 'Zoom', onclick: () => zoomMenu(zoomLabel) }, '100 %');
 shell.statusLeft.append(modeEl);
 shell.statusRight.append(statsEl,
-  h('button', { class: 'st-btn', title: 'Zoom arrière', 'aria-label': 'Zoom arrière', onclick: () => setZoom(grid.zoom - 0.1) }, icon(I.Minus, 14)),
+  h('button', { class: 'st-btn', title: $L('Zoom arrière'), 'aria-label': $L('Zoom arrière'), onclick: () => setZoom(grid.zoom - 0.1) }, icon(I.Minus, 14)),
   zoomLabel,
-  h('button', { class: 'st-btn', title: 'Zoom avant', 'aria-label': 'Zoom avant', onclick: () => setZoom(grid.zoom + 0.1) }, icon(I.Plus, 14)));
+  h('button', { class: 'st-btn', title: $L('Zoom avant'), 'aria-label': $L('Zoom avant'), onclick: () => setZoom(grid.zoom + 0.1) }, icon(I.Plus, 14)));
 function zoomMenu(anchor: HTMLElement): void {
   openMenu(anchor, [50, 75, 100, 125, 150, 200].map((z) => ({ label: `${z} %`, action: () => setZoom(z / 100), isActive: () => Math.round(grid.zoom * 100) === z })));
 }
@@ -194,7 +193,7 @@ function selectionStats(): string {
   } else for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) { const cell = s.get(r, c); if (cell) visit(cell); }
   if (!count) return '';
   const show = (v: number) => (fmt && !fmt.includes('%') ? formatValue(v, fmt).text : generalNumber(parseFloat(v.toPrecision(12))));
-  return n ? `Moyenne : ${show(sum / n)}   Nb : ${count}   Somme : ${show(sum)}` : `Nb : ${count}`;
+  return n ? $L('Moyenne : {0}   Nb : {1}   Somme : {2}', show(sum / n), count, show(sum)) : $L('Nb : {0}', count);
 }
 
 // ---------- Mise à jour de l'interface ----------
@@ -203,7 +202,7 @@ function updateUI(): void {
   nameBox.value = document.activeElement === nameBox ? nameBox.value : grid.selectionName();
   if (!grid.edit) formulaInput.value = grid.cellEditText(d.sel.r, d.sel.c);
   fbar.classList.toggle('editing', !!grid.edit);
-  modeEl.textContent = grid.edit ? (grid.edit.mode === 'enter' ? 'Entrer' : 'Modifier') : 'Prêt';
+  modeEl.textContent = grid.edit ? (grid.edit.mode === 'enter' ? $L('Entrer') : $L('Modifier')) : $L('Prêt');
   statsEl.textContent = selectionStats();
   // La grille est dessinée : la cellule active est dite par une annonce.
   if (!grid.edit && document.activeElement === grid.el) announce(describeSelection(d));
@@ -249,13 +248,13 @@ function show(rec: DocRec, active = 0): void {
   restoreView();
   updateUI();
 }
-function newDoc(wb = new Workbook(), name = `Classeur${counter++}`): void { if (grid.edit && !grid.commitEdit()) return; show(makeDoc(wb, name)); }
+function newDoc(wb = new Workbook(), name = $L('Classeur{0}', counter++)): void { if (grid.edit && !grid.commitEdit()) return; show(makeDoc(wb, name)); }
 async function confirmDiscard(d: DocRec): Promise<boolean> {
   if (!d.dirty) return true;
-  return new Promise((resolve) => openDialog('Tableur', h('p', {}, `Voulez-vous enregistrer les modifications apportées à « ${d.name} » ?`), [
-    { label: 'Annuler', action: () => resolve(false) },
-    { label: 'Ne pas enregistrer', action: () => resolve(true) },
-    { label: 'Enregistrer', primary: true, action: () => { save().then(resolve); } },
+  return new Promise((resolve) => openDialog('Tableur', h('p', {}, $L('Voulez-vous enregistrer les modifications apportées à « {0} » ?', d.name)), [
+    { label: $L('Annuler'), action: () => resolve(false) },
+    { label: $L('Ne pas enregistrer'), action: () => resolve(true) },
+    { label: $L('Enregistrer'), primary: true, action: () => { save().then(resolve); } },
   ]));
 }
 async function closeDoc(d: DocRec = cur): Promise<void> {
@@ -264,7 +263,7 @@ async function closeDoc(d: DocRec = cur): Promise<void> {
   const i = docs.indexOf(d);
   docs.splice(i, 1);
   if (docs.length) { cur = undefined as unknown as DocRec; activate(docs[Math.min(i, docs.length - 1)]); }
-  else { cur = undefined as unknown as DocRec; show(makeDoc(new Workbook(), `Classeur${counter++}`)); }
+  else { cur = undefined as unknown as DocRec; show(makeDoc(new Workbook(), $L('Classeur{0}', counter++))); }
   scheduleDraft();
 }
 const docTabs = new DocTabs({
@@ -288,7 +287,7 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
     let r: ReadResult;
     let format: SaveFormat = 'xlsx';
     if (ext === 'xls') {
-      openDialog('Format non pris en charge', h('p', {}, `« ${name} » est un ancien classeur Excel (.xls, avant 2007). Ouvrez-le dans Excel ou LibreOffice et enregistrez-le en .xlsx ou .ods.`));
+      openDialog($L('Format non pris en charge'), h('p', {}, $L('« {0} » est un ancien classeur Excel (.xls, avant 2007). Ouvrez-le dans Excel ou LibreOffice et enregistrez-le en .xlsx ou .ods.', name)));
       return;
     }
     if (ext === 'ods') { r = await readOds(data); format = 'ods'; }
@@ -297,11 +296,11 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
     const rec = makeDoc(r.wb, baseName(name), format, format === 'csv' ? undefined : handle, libId);
     if (format === 'csv') rec.handle = handle;
     show(rec, r.active);
-    const w = r.warnings.filter((x) => !x.startsWith('séparateur'));
-    if (w.length) toast(`Classeur ouvert : ${w.join(' · ')}.`, 6000);
+    const w = r.warnings.filter((x) => !x.startsWith($L('séparateur')));
+    if (w.length) toast($L('Classeur ouvert : {0}.', w.join(' · ')), 6000);
   } catch (e) {
     console.error(e);
-    openDialog('Impossible d’ouvrir le fichier', h('p', {}, `« ${name} » n’a pas pu être lu. Il est peut-être endommagé ou protégé par un mot de passe.`));
+    openDialog($L('Impossible d’ouvrir le fichier'), h('p', {}, $L('« {0} » n’a pas pu être lu. Il est peut-être endommagé ou protégé par un mot de passe.', name)));
   }
 }
 
@@ -313,10 +312,10 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
     if (format === 'xlsx') blob = await writeXlsx(d.doc.wb, d.doc.active);
     else if (format === 'ods') blob = await writeOds(d.doc.wb);
     else {
-      blob = writeCsv(d.doc.sheet);
-      if (d.doc.wb.sheets.length > 1) toast('Le format CSV ne garde que la feuille active, sans mise en forme ni formules.', 5000);
+      blob = writeCsv(d.doc.sheet, lang === 'fr' ? ';' : ',');
+      if (d.doc.wb.sheets.length > 1) toast($L('Le format CSV ne garde que la feuille active, sans mise en forme ni formules.'), 5000);
     }
-  } catch (e) { console.error(e); toast('L’enregistrement a échoué.'); return false; }
+  } catch (e) { console.error(e); toast($L('L’enregistrement a échoué.')); return false; }
   // iPad, iPhone, Android : le classeur est gardé dans l'application ; « Enregistrer sous » en envoie une copie vers Fichiers.
   if (!canSaveInPlace()) {
     const update = !saveAs && format === d.format && d.libId;
@@ -327,12 +326,12 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
       scheduleDraft();
       docTabs.render();
     } catch (e) { console.error(e); }
-    if (update) { toast(`Enregistré sur cet appareil : ${d.name}.${format}`); return true; }
+    if (update) { toast($L('Enregistré sur cet appareil : {0}.{1}', d.name, format)); return true; }
   }
   const handle = !saveAs && format === d.format ? d.handle : undefined;
   const res = await saveFile(`${d.name}.${format}`, blob, TYPES[format], handle);
   if (!res) {
-    if (d.libId && !d.dirty) toast('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.', 5000);
+    if (d.libId && !d.dirty) toast($L('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.'), 5000);
     return !!(d.libId && !d.dirty);
   }
   d.handle = res.handle;
@@ -347,19 +346,19 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
 
 // ---------- Impression et PDF ----------
 function printDialog(): void {
-  const what = h('select', { class: 'ui-input' }, h('option', { value: 'sheet' }, 'Feuille active'), h('option', { value: 'all' }, 'Tout le classeur'), h('option', { value: 'sel' }, 'Sélection')) as HTMLSelectElement;
-  const orient = h('select', { class: 'ui-input' }, h('option', { value: 'portrait' }, 'Portrait'), h('option', { value: 'landscape' }, 'Paysage')) as HTMLSelectElement;
+  const what = h('select', { class: 'ui-input' }, h('option', { value: 'sheet' }, $L('Feuille active')), h('option', { value: 'all' }, $L('Tout le classeur')), h('option', { value: 'sel' }, $L('Sélection'))) as HTMLSelectElement;
+  const orient = h('select', { class: 'ui-input' }, h('option', { value: 'portrait' }, 'Portrait'), h('option', { value: 'landscape' }, $L('Paysage'))) as HTMLSelectElement;
   const fit = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
   const lines = h('input', { type: 'checkbox' }) as HTMLInputElement;
   const u = cur.doc.sheet.used();
   if (u.cols > 8) orient.value = 'landscape';
-  openDialog('Imprimer', h('div', { class: 'fc-grid' },
-    h('label', { class: 'ui-field' }, 'Imprimer : ', what), h('label', { class: 'ui-field' }, 'Orientation : ', orient),
-    h('label', { class: 'ui-check' }, fit, 'Ajuster à la largeur de la page'),
-    h('label', { class: 'ui-check' }, lines, 'Imprimer le quadrillage'),
-    h('p', { class: 'muted' }, 'Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.')), [
-    { label: 'Annuler' },
-    { label: 'Imprimer', primary: true, action: () => { print(what.value as 'sheet', orient.value as 'portrait', fit.checked, lines.checked); } },
+  openDialog($L('Imprimer'), h('div', { class: 'fc-grid' },
+    h('label', { class: 'ui-field' }, $L('Imprimer : '), what), h('label', { class: 'ui-field' }, $L('Orientation : '), orient),
+    h('label', { class: 'ui-check' }, fit, $L('Ajuster à la largeur de la page')),
+    h('label', { class: 'ui-check' }, lines, $L('Imprimer le quadrillage')),
+    h('p', { class: 'muted' }, $L('Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.'))), [
+    { label: $L('Annuler') },
+    { label: $L('Imprimer'), primary: true, action: () => { print(what.value as 'sheet', orient.value as 'portrait', fit.checked, lines.checked); } },
   ]);
 }
 function print(what: 'sheet' | 'all' | 'sel' = 'sheet', orient: 'portrait' | 'landscape' = 'portrait', fit = true, lines = false): void {
@@ -389,7 +388,7 @@ function print(what: 'sheet' | 'all' | 'sel' = 'sheet', orient: 'portrait' | 'la
     if (fit && w > pageW) (wrap.style as CSSStyleDeclaration & { zoom: string }).zoom = String(Math.max(0.3, pageW / w));
     root.append(wrap);
   }
-  if (!root.children.length) { toast('Rien à imprimer : la feuille est vide.'); return; }
+  if (!root.children.length) { toast($L('Rien à imprimer : la feuille est vide.')); return; }
   const pageStyle = h('style', {}, `@page { size: A4 ${orient}; margin: 10mm; }`);
   document.body.append(root, pageStyle);
   document.documentElement.classList.add('printing');
@@ -481,7 +480,7 @@ function pasteClip(mode: 'all' | 'values' | 'formats' = 'all'): void {
     // Couper-coller : les références ne bougent pas.
     cells.push({ ...p, dr, dc, srcR: c.cut ? start.r + dr : p.srcR, srcC: c.cut ? start.c + dc : p.srcC });
   }
-  d.change(c.cut ? 'Déplacer' : 'Coller', () => {
+  d.change(c.cut ? $L('Déplacer') : $L('Coller'), () => {
     if (c.cut) {
       const prev = d.active;
       const si = d.wb.sheets.indexOf(c.sheet);
@@ -498,7 +497,7 @@ function pasteText(text: string): void {
   const d = cur.doc;
   const rows = parseTsv(text.replace(/\r\n?/g, '\n').replace(/\n$/, ''));
   const at = { r: d.sel.r, c: d.sel.c };
-  d.change('Coller', () => {
+  d.change($L('Coller'), () => {
     rows.forEach((line, i) => line.forEach((v, j) => { try { d.input(at.r + i, at.c + j, v); } catch { d.input(at.r + i, at.c + j, "'" + v); } }));
     d.sel = { ...at, range: { r1: at.r, c1: at.c, r2: at.r + rows.length - 1, c2: at.c + Math.max(...rows.map((r) => r.length)) - 1 } };
   });
@@ -535,13 +534,13 @@ document.addEventListener('paste', (e) => {
 async function ribbonCopy(cut = false): Promise<void> {
   const t = copySelection(cut);
   try { await navigator.clipboard.writeText(t); } catch { /* le presse-papiers interne suffit */ }
-  toast(cut ? 'Coupé : choisissez où coller.' : 'Copié.', 1500);
+  toast(cut ? $L('Coupé : choisissez où coller.') : $L('Copié.'), 1500);
 }
 async function ribbonPaste(mode: 'all' | 'values' | 'formats' = 'all'): Promise<void> {
-  if (mode !== 'all') { if (clip) pasteClip(mode); else toast('Copiez d’abord des cellules dans le Tableur.'); return; }
+  if (mode !== 'all') { if (clip) pasteClip(mode); else toast($L('Copiez d’abord des cellules dans le Tableur.')); return; }
   let t = '';
   try { t = await navigator.clipboard.readText(); } catch { /* autorisation refusée */ }
-  if (clip && (t === clip.text || !t)) pasteClip(); else if (t) pasteText(t); else toast('Le presse-papiers est vide.');
+  if (clip && (t === clip.text || !t)) pasteClip(); else if (t) pasteText(t); else toast($L('Le presse-papiers est vide.'));
   grid.el.focus({ preventScroll: true });
 }
 
@@ -553,7 +552,7 @@ grid.el.addEventListener('pointerup', () => {
   painter = null;
   grid.el.classList.remove('painting');
   const g = norm(cur.doc.sel.range);
-  cur.doc.change('Reproduire la mise en forme', () => {
+  cur.doc.change($L('Reproduire la mise en forme'), () => {
     for (let r = g.r1; r <= Math.min(g.r2, g.r1 + 5000); r++) for (let c = g.c1; c <= Math.min(g.c2, g.c1 + 500); c++) {
       const cell = cur.doc.sheet.get(r, c);
       cur.doc.write(cur.doc.sheet, r, c, { v: cell?.v ?? null, f: cell?.f, s: Object.keys(st).length ? { ...st } : undefined });
@@ -567,10 +566,10 @@ function undo(): void { if (grid.edit) { grid.cancelEdit(); return; } cur.doc.un
 function redo(): void { if (grid.edit) return; cur.doc.redo(); grid.refresh(); updateUI(); }
 function insertFunction(): void {
   insertFunctionDialog((en) => {
-    const fr = toFrName(en);
+    const fr = localName(en);
     const g = norm(cur.doc.sel.range);
     // Une plage de nombres juste au-dessus est proposée comme argument (comme Excel).
-    const arg = FUNC_HELP[en]?.args[0]?.startsWith('nombre') ? guessRange(cur.doc.sel.r, cur.doc.sel.c) : '';
+    const arg = FUNC_HELP[en]?.args[0]?.match(/^n(ombre|umber)/) ? guessRange(cur.doc.sel.r, cur.doc.sel.c) : '';
     if (grid.edit && grid.formulaInput.value.startsWith('=')) {
       const t = grid.editor.value;
       grid.editor.value = t + fr + '(';
@@ -592,7 +591,7 @@ function guessRange(r: number, c: number): string {
 }
 function autoSum(fn: 'SUM' | 'AVERAGE' | 'COUNT' | 'MAX' | 'MIN' = 'SUM'): void {
   if (grid.edit && !grid.commitEdit()) return;
-  const d = cur.doc, g = norm(d.sel.range), fr = toFrName(fn);
+  const d = cur.doc, g = norm(d.sel.range), fr = localName(fn);
   if (g.r1 === g.r2 && g.c1 === g.c2) {
     const arg = guessRange(g.r1, g.c1);
     grid.startEdit(`=${fr}(${arg})`, 'edit');
@@ -601,7 +600,7 @@ function autoSum(fn: 'SUM' | 'AVERAGE' | 'COUNT' | 'MAX' | 'MIN' = 'SUM'): void 
     return;
   }
   // Plusieurs cellules : un total sous chaque colonne (ou à droite d'une seule ligne).
-  d.change('Somme automatique', () => {
+  d.change($L('Somme automatique'), () => {
     if (g.r1 === g.r2) d.input(g.r1, g.c2 + 1, `=${fr}(${rangeName(g)})`);
     else for (let c = g.c1; c <= g.c2; c++) d.input(g.r2 + 1, c, `=${fr}(${rangeName({ r1: g.r1, c1: c, r2: g.r2, c2: c })})`);
   });
@@ -647,7 +646,7 @@ function stepDecimals(delta: number): void {
     const n = Math.max(0, (d ? d.length - 1 : 0) + delta);
     return n ? '0.' + '0'.repeat(n) : '0';
   })).join(';');
-  setStyle({ fmt: next }, delta > 0 ? 'Ajouter une décimale' : 'Réduire les décimales');
+  setStyle({ fmt: next }, delta > 0 ? $L('Ajouter une décimale') : $L('Réduire les décimales'));
 }
 async function askSize(axis: 'row' | 'col'): Promise<void> {
   const g = norm(cur.doc.sel.range);
@@ -655,7 +654,7 @@ async function askSize(axis: 'row' | 'col'): Promise<void> {
   const lines: number[] = [];
   if (axis === 'col') for (let c = g.c1; c <= Math.min(g.c2, g.c1 + 500); c++) lines.push(c); else for (let r = g.r1; r <= Math.min(g.r2, g.r1 + 5000); r++) lines.push(r);
   const curV = axis === 'col' ? ((s.colWidth(g.c1) - 5) / 7) : s.rowHeight(g.r1) * 0.75;
-  const v = await askText(axis === 'col' ? 'Largeur de colonne' : 'Hauteur de ligne', axis === 'col' ? 'Largeur (en caractères, comme Excel) :' : 'Hauteur (en points) :', curV.toFixed(2).replace('.', ','));
+  const v = await askText(axis === 'col' ? $L('Largeur de colonne') : $L('Hauteur de ligne'), axis === 'col' ? $L('Largeur (en caractères, comme Excel) :') : $L('Hauteur (en points) :'), dec(curV.toFixed(2)));
   if (v === null) return;
   const n = parseFloat(v.replace(',', '.'));
   if (!Number.isFinite(n) || n < 0) return;
@@ -691,9 +690,9 @@ function freezeAt(kind: 'cell' | 'row' | 'col' | 'none'): void {
 function formatAsTable(): void {
   const d = cur.doc;
   const g = clampToUsed(norm(d.sel.range));
-  if (g.r1 === g.r2) { toast('Sélectionnez d’abord le tableau, avec sa ligne de titres.'); return; }
+  if (g.r1 === g.r2) { toast($L('Sélectionnez d’abord le tableau, avec sa ligne de titres.')); return; }
   const line = { style: 'thin' as const, color: '#9BC2B5' };
-  d.change('Mettre sous forme de tableau', () => {
+  d.change($L('Mettre sous forme de tableau'), () => {
     for (let r = g.r1; r <= g.r2; r++) for (let c = g.c1; c <= g.c2; c++) {
       const cell = d.sheet.get(r, c);
       const base: Style = { ...(cell?.s ?? {}), bt: line, bb: line, bl: line, br: line };
@@ -706,10 +705,10 @@ function formatAsTable(): void {
 }
 function removeDuplicates(): void {
   const g = clampToUsed(norm(cur.doc.sel.range));
-  if (g.r1 === g.r2) { toast('Sélectionnez d’abord les lignes à vérifier.'); return; }
+  if (g.r1 === g.r2) { toast($L('Sélectionnez d’abord les lignes à vérifier.')); return; }
   const header = typeof cur.doc.sheet.get(g.r1, g.c1)?.v === 'string' && !!cur.doc.sheet.get(g.r1, g.c1)?.s?.bold;
   const n = cur.doc.removeDuplicates(g, header);
-  toast(n ? `${n} ligne${n > 1 ? 's' : ''} en double supprimée${n > 1 ? 's' : ''}.` : 'Aucune ligne en double.');
+  toast(n ? $L('{0} ligne{1} en double supprimée{2}.', n, n > 1 ? 's' : '', n > 1 ? 's' : '') : $L('Aucune ligne en double.'));
 }
 function quickSort(asc: boolean): void {
   const d = cur.doc;
@@ -742,13 +741,13 @@ function find(replace = false): void { if (grid.edit && !grid.commitEdit()) retu
 function toggleFormulas(): void { showFormulas = !showFormulas; grid.schedule(); ribbon.update(); }
 function insertNow(kind: 'date' | 'time'): void {
   if (grid.edit) {
-    const t = kind === 'date' ? formatValue(todaySerial(), 'dd/mm/yyyy').text : formatValue(nowSerial() % 1, 'hh:mm').text;
+    const t = kind === 'date' ? formatValue(todaySerial(), DATE_CODE).text : formatValue(nowSerial() % 1, 'hh:mm').text;
     grid.editor.setRangeText(t, grid.editor.selectionStart, grid.editor.selectionEnd, 'end');
     grid.editor.dispatchEvent(new Event('input'));
     return;
   }
   const d = cur.doc;
-  d.input(d.sel.r, d.sel.c, kind === 'date' ? formatValue(todaySerial(), 'dd/mm/yyyy').text : formatValue(nowSerial() % 1, 'hh:mm').text);
+  d.input(d.sel.r, d.sel.c, kind === 'date' ? formatValue(todaySerial(), DATE_CODE).text : formatValue(nowSerial() % 1, 'hh:mm').text);
 }
 /** Nouveau tableau croisé, ou modification de celui qui contient la cellule active. */
 function openPivot(): void {
@@ -760,7 +759,7 @@ function refreshPivots(): void {
   if (grid.edit && !grid.commitEdit()) return;
   const n = cur.doc.refreshPivots();
   grid.layoutAxes(); grid.refresh(); updateUI();
-  toast(n ? `${n} tableau${n > 1 ? 'x' : ''} croisé${n > 1 ? 's' : ''} actualisé${n > 1 ? 's' : ''}.` : 'Aucun tableau croisé dans ce classeur.');
+  toast(n ? $L('{0} tableau{1} croisé{2} actualisé{3}.', n, n > 1 ? 'x' : '', n > 1 ? 's' : '', n > 1 ? 's' : '') : $L('Aucun tableau croisé dans ce classeur.'));
 }
 /** Ouvre le commentaire de la cellule active (ou d'une cellule donnée). */
 function editNote(r = cur.doc.sel.r, c = cur.doc.sel.c): void {
@@ -771,7 +770,7 @@ function editNote(r = cur.doc.sel.r, c = cur.doc.sel.c): void {
 function jumpNote(dir: 1 | -1): void {
   const d = cur.doc;
   const keys = [...d.sheet.cells].filter(([, c]) => c.n !== undefined).map(([k]) => k).sort((a, b) => a - b);
-  if (!keys.length) { toast('Aucun commentaire dans cette feuille.'); return; }
+  if (!keys.length) { toast($L('Aucun commentaire dans cette feuille.')); return; }
   const here = Sheet.key(d.sel.r, d.sel.c);
   const k = dir > 0 ? keys.find((x) => x > here) ?? keys[0] : [...keys].reverse().find((x) => x < here) ?? keys[keys.length - 1];
   grid.select(Math.floor(k / 16384), k % 16384);
@@ -792,39 +791,39 @@ function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row' | 'chart
     const pic = cur.doc.sheet.images.find((c) => c.id === id);
     if (pic) openMenu(anchor, pictureTools.menu());
     if (ch) openMenu(anchor, [
-      { label: 'Modifier le graphique…', action: () => chartDialog(cur.doc, currentRegion, ch) },
-      { label: 'Supprimer le graphique', action: () => { grid.selectChart(null); cur.doc.removeChart(ch.id); } },
+      { label: $L('Modifier le graphique…'), action: () => chartDialog(cur.doc, currentRegion, ch) },
+      { label: $L('Supprimer le graphique'), action: () => { grid.selectChart(null); cur.doc.removeChart(ch.id); } },
     ]);
     setTimeout(() => anchor.remove(), 0);
     return;
   }
-  const lines = area === 'col' ? 'colonnes' : 'lignes';
+  const lines = area === 'col' ? $L('colonnes') : $L('lignes');
   openMenu(anchor, [
-    { label: 'Couper', action: () => void ribbonCopy(true) },
-    { label: 'Copier', action: () => void ribbonCopy(false) },
-    { label: 'Coller', action: () => void ribbonPaste() },
-    ...(clip ? [{ label: 'Coller les valeurs', action: () => pasteClip('values') }, { label: 'Coller la mise en forme', action: () => pasteClip('formats') }] : []),
+    { label: $L('Couper'), action: () => void ribbonCopy(true) },
+    { label: $L('Copier'), action: () => void ribbonCopy(false) },
+    { label: $L('Coller'), action: () => void ribbonPaste() },
+    ...(clip ? [{ label: $L('Coller les valeurs'), action: () => pasteClip('values') }, { label: $L('Coller la mise en forme'), action: () => pasteClip('formats') }] : []),
     ...(area === 'cell' ? [
-      { label: 'Insérer des lignes', action: () => insertLines('row') }, { label: 'Insérer des colonnes', action: () => insertLines('col') },
-      { label: 'Supprimer les lignes', action: () => deleteLines('row') }, { label: 'Supprimer les colonnes', action: () => deleteLines('col') },
+      { label: $L('Insérer des lignes'), action: () => insertLines('row') }, { label: $L('Insérer des colonnes'), action: () => insertLines('col') },
+      { label: $L('Supprimer les lignes'), action: () => deleteLines('row') }, { label: $L('Supprimer les colonnes'), action: () => deleteLines('col') },
     ] : [
-      { label: `Insérer des ${lines}`, action: () => insertLines(area) }, { label: `Supprimer les ${lines}`, action: () => deleteLines(area) },
-      { label: area === 'col' ? 'Largeur de colonne…' : 'Hauteur de ligne…', action: () => void askSize(area) },
-      { label: 'Masquer', action: () => hideLines(area, true) }, { label: 'Afficher', action: () => hideLines(area, false) },
+      { label: $L('Insérer des {0}', lines), action: () => insertLines(area) }, { label: $L('Supprimer les {0}', lines), action: () => deleteLines(area) },
+      { label: area === 'col' ? $L('Largeur de colonne…') : $L('Hauteur de ligne…'), action: () => void askSize(area) },
+      { label: $L('Masquer'), action: () => hideLines(area, true) }, { label: $L('Afficher'), action: () => hideLines(area, false) },
     ]),
     ...(area === 'cell' && cur.doc.pivotAt(cur.doc.sel.r, cur.doc.sel.c) ? [
-      { label: 'Modifier le tableau croisé…', action: () => openPivot() },
-      { label: 'Actualiser', action: refreshPivots },
+      { label: $L('Modifier le tableau croisé…'), action: () => openPivot() },
+      { label: $L('Actualiser'), action: refreshPivots },
     ] : []),
-    { label: 'Effacer le contenu', action: () => cur.doc.clear(cur.doc.sel.range) },
+    { label: $L('Effacer le contenu'), action: () => cur.doc.clear(cur.doc.sel.range) },
     ...(area === 'cell' ? [cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c)?.n !== undefined
-      ? { label: 'Modifier le commentaire…', action: () => editNote() } : { label: 'Nouveau commentaire…', action: () => editNote() }] : []),
-    ...(area === 'cell' && cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c)?.n !== undefined ? [{ label: 'Supprimer le commentaire', action: () => cur.doc.clearNotes(cur.doc.sel.range) }] : []),
-    { label: 'Trier de A à Z', action: () => quickSort(true) },
-    { label: cur.doc.sheet.autoFilter ? 'Retirer le filtre' : 'Filtrer', action: () => toggleFilter(cur.doc, currentRegion) },
+      ? { label: $L('Modifier le commentaire…'), action: () => editNote() } : { label: $L('Nouveau commentaire…'), action: () => editNote() }] : []),
+    ...(area === 'cell' && cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c)?.n !== undefined ? [{ label: $L('Supprimer le commentaire'), action: () => cur.doc.clearNotes(cur.doc.sel.range) }] : []),
+    { label: $L('Trier de A à Z'), action: () => quickSort(true) },
+    { label: cur.doc.sheet.autoFilter ? $L('Retirer le filtre') : $L('Filtrer'), action: () => toggleFilter(cur.doc, currentRegion) },
     ...(area === 'cell' && cur.doc.sheet.validationAt(cur.doc.sel.r, cur.doc.sel.c)?.kind === 'list'
-      ? [{ label: 'Choisir dans la liste…', action: () => { const b = grid.el.querySelector<HTMLElement>('.grid-dd'); if (b && !b.hidden) b.click(); } }] : []),
-    { label: 'Format de cellule…', action: () => formatCellsDialog(cur.doc) },
+      ? [{ label: $L('Choisir dans la liste…'), action: () => { const b = grid.el.querySelector<HTMLElement>('.grid-dd'); if (b && !b.hidden) b.click(); } }] : []),
+    { label: $L('Format de cellule…'), action: () => formatCellsDialog(cur.doc) },
   ]);
   setTimeout(() => anchor.remove(), 0);
 }
@@ -833,221 +832,221 @@ function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row' | 'chart
 const FONTS = ['Calibri', 'Arial', 'Cambria', 'Times New Roman', 'Courier New', 'Verdana'];
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36, 48, 72];
 const NUMBER_FORMATS: [string, string][] = [
-  ['General', 'Standard'], ['#,##0.00', 'Nombre'], [EURO, 'Monétaire'], ['#,##0.00 "€";-#,##0.00 "€";"- €"', 'Comptabilité'],
-  ['dd/mm/yyyy', 'Date courte'], ['dddd d mmmm yyyy', 'Date longue'], ['hh:mm:ss', 'Heure'], ['0.00%', 'Pourcentage'],
-  ['# ?/?', 'Fraction'], ['0.00E+00', 'Scientifique'], ['@', 'Texte'],
+  ['General', $LX('Standard', 'General')], ['#,##0.00', $L('Nombre')], [MONEY, $L('Monétaire')], [ACCOUNTING, $L('Comptabilité')],
+  [DATE_CODE, $L('Date courte')], [LONG_DATE_CODE, $L('Date longue')], ['hh:mm:ss', $L('Heure')], ['0.00%', $L('Pourcentage')],
+  ['# ?/?', 'Fraction'], ['0.00E+00', $L('Scientifique')], ['@', $L('Texte')],
 ];
 const enabled = () => !grid.edit;
 const funcMenu = (cat: string): { label: string; action: () => void }[] =>
-  Object.entries(FUNC_HELP).filter(([, f]) => f.cat === cat).map(([en]) => ({ label: toFrName(en), action: () => pickFunction(en) }))
+  Object.entries(FUNC_HELP).filter(([, f]) => f.cat === cat).map(([en]) => ({ label: localName(en), action: () => pickFunction(en) }))
     .sort((a, b) => a.label.localeCompare(b.label));
 function pickFunction(en: string): void {
-  const fr = toFrName(en);
+  const fr = localName(en);
   if (grid.edit) { grid.editor.setRangeText(fr + '(', grid.editor.selectionStart, grid.editor.selectionEnd, 'end'); grid.editor.dispatchEvent(new Event('input')); return; }
-  const arg = FUNC_HELP[en]?.args[0]?.startsWith('nombre') ? guessRange(cur.doc.sel.r, cur.doc.sel.c) : '';
+  const arg = FUNC_HELP[en]?.args[0]?.match(/^n(ombre|umber)/) ? guessRange(cur.doc.sel.r, cur.doc.sel.c) : '';
   grid.startEdit(`=${fr}(${arg}`, 'edit');
   grid.editor.dispatchEvent(new Event('input'));
 }
 
 const tabs: RibbonTab[] = [
-  { id: 'home', label: 'Accueil', groups: [
-    { label: 'Presse-papiers', controls: [
-      { type: 'button', label: 'Coller', icon: I.ClipboardPaste, size: 'large', shortcut: 'Ctrl+V', action: () => void ribbonPaste() },
-      { type: 'button', label: 'Couper', icon: I.Scissors, shortcut: 'Ctrl+X', action: () => void ribbonCopy(true) },
-      { type: 'button', label: 'Copier', icon: I.Copy, shortcut: 'Ctrl+C', action: () => void ribbonCopy(false) },
-      { type: 'menu', label: 'Collage spécial', icon: I.ClipboardList, size: 'small', items: [
-        { label: 'Coller les valeurs', action: () => void ribbonPaste('values') }, { label: 'Coller la mise en forme', action: () => void ribbonPaste('formats') }] },
-      { type: 'button', label: 'Reproduire la mise en forme', icon: I.Paintbrush, isActive: () => !!painter,
+  { id: 'home', label: $L('Accueil'), groups: [
+    { label: $L('Presse-papiers'), controls: [
+      { type: 'button', label: $L('Coller'), icon: I.ClipboardPaste, size: 'large', shortcut: 'Ctrl+V', action: () => void ribbonPaste() },
+      { type: 'button', label: $L('Couper'), icon: I.Scissors, shortcut: 'Ctrl+X', action: () => void ribbonCopy(true) },
+      { type: 'button', label: $L('Copier'), icon: I.Copy, shortcut: 'Ctrl+C', action: () => void ribbonCopy(false) },
+      { type: 'menu', label: $L('Collage spécial'), icon: I.ClipboardList, size: 'small', items: [
+        { label: $L('Coller les valeurs'), action: () => void ribbonPaste('values') }, { label: $L('Coller la mise en forme'), action: () => void ribbonPaste('formats') }] },
+      { type: 'button', label: $L('Reproduire la mise en forme'), icon: I.Paintbrush, isActive: () => !!painter,
         action: () => { painter = painter ? null : { ...activeStyle() }; grid.el.classList.toggle('painting', !!painter); ribbon.update(); grid.el.focus(); } },
     ] },
-    { label: 'Police', controls: [
-      { type: 'select', label: 'Police', width: 130, options: FONTS.map((f) => ({ value: f, label: f })), getValue: () => activeStyle().font ?? 'Calibri',
+    { label: $L('Police'), controls: [
+      { type: 'select', label: $L('Police'), width: 130, options: FONTS.map((f) => ({ value: f, label: f })), getValue: () => activeStyle().font ?? 'Calibri',
         onChange: (v) => setStyle({ font: v === 'Calibri' ? undefined : v }) },
-      { type: 'select', label: 'Taille', width: 60, options: SIZES.map((s) => ({ value: String(s), label: String(s) })), getValue: () => String(activeStyle().size ?? 11),
+      { type: 'select', label: $L('Taille'), width: 60, options: SIZES.map((s) => ({ value: String(s), label: String(s) })), getValue: () => String(activeStyle().size ?? 11),
         onChange: (v) => setStyle({ size: +v === 11 ? undefined : +v }) },
       { type: 'break' },
-      { type: 'button', label: 'Gras', icon: I.Bold, shortcut: 'Ctrl+B', isActive: () => !!activeStyle().bold, action: () => toggle('bold') },
-      { type: 'button', label: 'Italique', icon: I.Italic, shortcut: 'Ctrl+I', isActive: () => !!activeStyle().italic, action: () => toggle('italic') },
-      { type: 'button', label: 'Souligné', icon: I.Underline, shortcut: 'Ctrl+U', isActive: () => !!activeStyle().underline, action: () => toggle('underline') },
-      { type: 'button', label: 'Barré', icon: I.Strikethrough, isActive: () => !!activeStyle().strike, action: () => toggle('strike') },
-      { type: 'menu', label: 'Bordures', icon: I.Grid2x2, size: 'small', items: [
-        { label: 'Bordure inférieure', action: () => cur.doc.borders(cur.doc.sel.range, 'bottom') },
-        { label: 'Bordure supérieure', action: () => cur.doc.borders(cur.doc.sel.range, 'top') },
-        { label: 'Bordure gauche', action: () => cur.doc.borders(cur.doc.sel.range, 'left') },
-        { label: 'Bordure droite', action: () => cur.doc.borders(cur.doc.sel.range, 'right') },
-        { label: 'Toutes les bordures', action: () => cur.doc.borders(clampToUsed(norm(cur.doc.sel.range)), 'all') },
-        { label: 'Bordures extérieures', action: () => cur.doc.borders(cur.doc.sel.range, 'outer') },
-        { label: 'Bordure épaisse en encadré', action: () => cur.doc.borders(cur.doc.sel.range, 'thickOuter') },
-        { label: 'Aucune bordure', action: () => cur.doc.borders(cur.doc.sel.range, 'none') },
+      { type: 'button', label: $L('Gras'), icon: I.Bold, shortcut: 'Ctrl+B', isActive: () => !!activeStyle().bold, action: () => toggle('bold') },
+      { type: 'button', label: $L('Italique'), icon: I.Italic, shortcut: 'Ctrl+I', isActive: () => !!activeStyle().italic, action: () => toggle('italic') },
+      { type: 'button', label: $L('Souligné'), icon: I.Underline, shortcut: 'Ctrl+U', isActive: () => !!activeStyle().underline, action: () => toggle('underline') },
+      { type: 'button', label: $L('Barré'), icon: I.Strikethrough, isActive: () => !!activeStyle().strike, action: () => toggle('strike') },
+      { type: 'menu', label: $L('Bordures'), icon: I.Grid2x2, size: 'small', items: [
+        { label: $L('Bordure inférieure'), action: () => cur.doc.borders(cur.doc.sel.range, 'bottom') },
+        { label: $L('Bordure supérieure'), action: () => cur.doc.borders(cur.doc.sel.range, 'top') },
+        { label: $L('Bordure gauche'), action: () => cur.doc.borders(cur.doc.sel.range, 'left') },
+        { label: $L('Bordure droite'), action: () => cur.doc.borders(cur.doc.sel.range, 'right') },
+        { label: $L('Toutes les bordures'), action: () => cur.doc.borders(clampToUsed(norm(cur.doc.sel.range)), 'all') },
+        { label: $L('Bordures extérieures'), action: () => cur.doc.borders(cur.doc.sel.range, 'outer') },
+        { label: $L('Bordure épaisse en encadré'), action: () => cur.doc.borders(cur.doc.sel.range, 'thickOuter') },
+        { label: $L('Aucune bordure'), action: () => cur.doc.borders(cur.doc.sel.range, 'none') },
       ] },
-      { type: 'color', label: 'Couleur de remplissage', icon: I.PaintBucket, getValue: () => activeStyle().fill ?? '#FFFF00',
+      { type: 'color', label: $L('Couleur de remplissage'), icon: I.PaintBucket, getValue: () => activeStyle().fill ?? '#FFFF00',
         onChange: (v) => setStyle({ fill: v && v !== 'transparent' ? v.toUpperCase() : undefined }) },
-      { type: 'color', label: 'Couleur de police', icon: I.Baseline, getValue: () => activeStyle().color ?? '#C00000',
+      { type: 'color', label: $L('Couleur de police'), icon: I.Baseline, getValue: () => activeStyle().color ?? '#C00000',
         onChange: (v) => setStyle({ color: v && v.toUpperCase() !== '#000000' ? v.toUpperCase() : undefined }) },
     ] },
-    { label: 'Alignement', controls: [
-      { type: 'button', label: 'Aligner en haut', icon: I.AlignVerticalJustifyStart, isActive: () => activeStyle().v === 'top', action: () => setStyle({ v: 'top' }) },
-      { type: 'button', label: 'Centrer verticalement', icon: I.AlignVerticalJustifyCenter, isActive: () => activeStyle().v === 'middle', action: () => setStyle({ v: 'middle' }) },
-      { type: 'button', label: 'Aligner en bas', icon: I.AlignVerticalJustifyEnd, isActive: () => !activeStyle().v || activeStyle().v === 'bottom', action: () => setStyle({ v: undefined }) },
-      { type: 'button', label: 'Renvoyer à la ligne automatiquement', icon: I.WrapText, isActive: () => !!activeStyle().wrap, action: () => toggle('wrap') },
+    { label: $L('Alignement'), controls: [
+      { type: 'button', label: $L('Aligner en haut'), icon: I.AlignVerticalJustifyStart, isActive: () => activeStyle().v === 'top', action: () => setStyle({ v: 'top' }) },
+      { type: 'button', label: $L('Centrer verticalement'), icon: I.AlignVerticalJustifyCenter, isActive: () => activeStyle().v === 'middle', action: () => setStyle({ v: 'middle' }) },
+      { type: 'button', label: $L('Aligner en bas'), icon: I.AlignVerticalJustifyEnd, isActive: () => !activeStyle().v || activeStyle().v === 'bottom', action: () => setStyle({ v: undefined }) },
+      { type: 'button', label: $L('Renvoyer à la ligne automatiquement'), icon: I.WrapText, isActive: () => !!activeStyle().wrap, action: () => toggle('wrap') },
       { type: 'break' },
-      { type: 'button', label: 'Aligner à gauche', icon: I.AlignLeft, isActive: () => activeStyle().h === 'left', action: () => setStyle((s) => ({ h: s.h === 'left' ? undefined : 'left' })) },
-      { type: 'button', label: 'Centrer', icon: I.AlignCenter, isActive: () => activeStyle().h === 'center', action: () => setStyle((s) => ({ h: s.h === 'center' ? undefined : 'center' })) },
-      { type: 'button', label: 'Aligner à droite', icon: I.AlignRight, isActive: () => activeStyle().h === 'right', action: () => setStyle((s) => ({ h: s.h === 'right' ? undefined : 'right' })) },
-      { type: 'button', label: 'Diminuer le retrait', icon: I.IndentDecrease, action: () => setStyle((s) => ({ indent: Math.max(0, (s.indent ?? 0) - 1) || undefined })) },
-      { type: 'button', label: 'Augmenter le retrait', icon: I.IndentIncrease, action: () => setStyle((s) => ({ indent: Math.min(15, (s.indent ?? 0) + 1) })) },
-      { type: 'menu', label: 'Fusionner', icon: I.TableCellsMerge, size: 'small', items: [
-        { label: 'Fusionner et centrer', action: () => cur.doc.merge(cur.doc.sel.range, true) },
-        { label: 'Fusionner', action: () => cur.doc.merge(cur.doc.sel.range, false) },
-        { label: 'Annuler la fusion', action: () => cur.doc.unmerge(cur.doc.sel.range) },
+      { type: 'button', label: $L('Aligner à gauche'), icon: I.AlignLeft, isActive: () => activeStyle().h === 'left', action: () => setStyle((s) => ({ h: s.h === 'left' ? undefined : 'left' })) },
+      { type: 'button', label: $L('Centrer'), icon: I.AlignCenter, isActive: () => activeStyle().h === 'center', action: () => setStyle((s) => ({ h: s.h === 'center' ? undefined : 'center' })) },
+      { type: 'button', label: $L('Aligner à droite'), icon: I.AlignRight, isActive: () => activeStyle().h === 'right', action: () => setStyle((s) => ({ h: s.h === 'right' ? undefined : 'right' })) },
+      { type: 'button', label: $L('Diminuer le retrait'), icon: I.IndentDecrease, action: () => setStyle((s) => ({ indent: Math.max(0, (s.indent ?? 0) - 1) || undefined })) },
+      { type: 'button', label: $L('Augmenter le retrait'), icon: I.IndentIncrease, action: () => setStyle((s) => ({ indent: Math.min(15, (s.indent ?? 0) + 1) })) },
+      { type: 'menu', label: $L('Fusionner'), icon: I.TableCellsMerge, size: 'small', items: [
+        { label: $L('Fusionner et centrer'), action: () => cur.doc.merge(cur.doc.sel.range, true) },
+        { label: $L('Fusionner'), action: () => cur.doc.merge(cur.doc.sel.range, false) },
+        { label: $L('Annuler la fusion'), action: () => cur.doc.unmerge(cur.doc.sel.range) },
       ] },
     ] },
-    { label: 'Nombre', controls: [
-      { type: 'select', label: 'Format de nombre', width: 120, options: [...NUMBER_FORMATS.map(([v, l]) => ({ value: v, label: l })), { value: '*', label: 'Autres formats…' }],
+    { label: $L('Nombre'), controls: [
+      { type: 'select', label: $L('Format de nombre'), width: 120, options: [...NUMBER_FORMATS.map(([v, l]) => ({ value: v, label: l })), { value: '*', label: $L('Autres formats…') }],
         getValue: () => { const f = activeStyle().fmt ?? 'General'; return NUMBER_FORMATS.some(([v]) => v === f) ? f : '*'; },
-        onChange: (v) => { if (v === '*') formatCellsDialog(cur.doc); else setStyle({ fmt: v === 'General' ? undefined : v }, 'Format de nombre'); } },
+        onChange: (v) => { if (v === '*') formatCellsDialog(cur.doc); else setStyle({ fmt: v === 'General' ? undefined : v }, $L('Format de nombre')); } },
       { type: 'break' },
-      { type: 'button', label: 'Format monétaire (€)', icon: I.Euro, shortcut: 'Ctrl+Maj+$', action: () => setStyle({ fmt: EURO }, 'Format monétaire') },
-      { type: 'button', label: 'Pourcentage', icon: I.Percent, shortcut: 'Ctrl+Maj+%', action: () => setStyle({ fmt: '0%' }, 'Pourcentage') },
-      { type: 'button', label: 'Séparateur de milliers', icon: I.Hash, action: () => setStyle({ fmt: '#,##0.00' }, 'Séparateur de milliers') },
-      { type: 'button', label: 'Ajouter une décimale', icon: I.ArrowRightToLine, action: () => stepDecimals(1) },
-      { type: 'button', label: 'Réduire les décimales', icon: I.ArrowLeftToLine, action: () => stepDecimals(-1) },
+      { type: 'button', label: $L('Format monétaire ({0})', currency), icon: { '€': I.Euro, $: I.DollarSign, '£': I.PoundSterling }[currency] ?? I.Euro, shortcut: $L('Ctrl+Maj+$'), action: () => setStyle({ fmt: MONEY }, $L('Format monétaire')) },
+      { type: 'button', label: $L('Pourcentage'), icon: I.Percent, shortcut: $L('Ctrl+Maj+%'), action: () => setStyle({ fmt: '0%' }, $L('Pourcentage')) },
+      { type: 'button', label: $L('Séparateur de milliers'), icon: I.Hash, action: () => setStyle({ fmt: '#,##0.00' }, $L('Séparateur de milliers')) },
+      { type: 'button', label: $L('Ajouter une décimale'), icon: I.ArrowRightToLine, action: () => stepDecimals(1) },
+      { type: 'button', label: $L('Réduire les décimales'), icon: I.ArrowLeftToLine, action: () => stepDecimals(-1) },
     ] },
     { label: 'Styles', controls: [
-      { type: 'menu', label: 'Mise en forme conditionnelle', icon: I.Highlighter, size: 'large', items: condMenuItems(() => cur.doc, () => norm(cur.doc.sel.range), () => condManager(cur.doc)) },
-      { type: 'button', label: 'Mettre sous forme de tableau', icon: I.Table, size: 'large', action: formatAsTable },
+      { type: 'menu', label: $L('Mise en forme conditionnelle'), icon: I.Highlighter, size: 'large', items: condMenuItems(() => cur.doc, () => norm(cur.doc.sel.range), () => condManager(cur.doc)) },
+      { type: 'button', label: $L('Mettre sous forme de tableau'), icon: I.Table, size: 'large', action: formatAsTable },
     ] },
-    { label: 'Cellules', controls: [
-      { type: 'menu', label: 'Insérer', icon: I.Rows3, items: [
-        { label: 'Insérer des lignes', action: () => insertLines('row') }, { label: 'Insérer des colonnes', action: () => insertLines('col') },
-        { label: 'Insérer une feuille', action: () => addSheet(cur.doc.active + 1) }] },
-      { type: 'menu', label: 'Supprimer', icon: I.Trash2, items: [
-        { label: 'Supprimer les lignes', action: () => deleteLines('row') }, { label: 'Supprimer les colonnes', action: () => deleteLines('col') },
-        { label: 'Supprimer la feuille', action: () => deleteSheet(cur.doc.active) }] },
+    { label: $L('Cellules'), controls: [
+      { type: 'menu', label: $L('Insérer'), icon: I.Rows3, items: [
+        { label: $L('Insérer des lignes'), action: () => insertLines('row') }, { label: $L('Insérer des colonnes'), action: () => insertLines('col') },
+        { label: $L('Insérer une feuille'), action: () => addSheet(cur.doc.active + 1) }] },
+      { type: 'menu', label: $L('Supprimer'), icon: I.Trash2, items: [
+        { label: $L('Supprimer les lignes'), action: () => deleteLines('row') }, { label: $L('Supprimer les colonnes'), action: () => deleteLines('col') },
+        { label: $L('Supprimer la feuille'), action: () => deleteSheet(cur.doc.active) }] },
       { type: 'menu', label: 'Format', icon: I.Columns3, items: [
-        { label: 'Hauteur de ligne…', action: () => void askSize('row') }, { label: 'Ajuster la hauteur de ligne', action: () => autofitSel('row') },
-        { label: 'Largeur de colonne…', action: () => void askSize('col') }, { label: 'Ajuster la largeur de colonne', action: () => autofitSel('col') },
-        { label: 'Masquer les lignes', action: () => hideLines('row', true) }, { label: 'Masquer les colonnes', action: () => hideLines('col', true) },
-        { label: 'Afficher les lignes', action: () => hideLines('row', false) }, { label: 'Afficher les colonnes', action: () => hideLines('col', false) },
-        { label: 'Renommer la feuille', action: () => void renameSheet(cur.doc.active) },
-        { label: 'Format de cellule…', action: () => formatCellsDialog(cur.doc) }] },
+        { label: $L('Hauteur de ligne…'), action: () => void askSize('row') }, { label: $L('Ajuster la hauteur de ligne'), action: () => autofitSel('row') },
+        { label: $L('Largeur de colonne…'), action: () => void askSize('col') }, { label: $L('Ajuster la largeur de colonne'), action: () => autofitSel('col') },
+        { label: $L('Masquer les lignes'), action: () => hideLines('row', true) }, { label: $L('Masquer les colonnes'), action: () => hideLines('col', true) },
+        { label: $L('Afficher les lignes'), action: () => hideLines('row', false) }, { label: $L('Afficher les colonnes'), action: () => hideLines('col', false) },
+        { label: $L('Renommer la feuille'), action: () => void renameSheet(cur.doc.active) },
+        { label: $L('Format de cellule…'), action: () => formatCellsDialog(cur.doc) }] },
     ] },
-    { label: 'Édition', controls: [
-      { type: 'menu', label: 'Somme', icon: I.Sigma, items: [
-        { label: 'Somme', action: () => autoSum('SUM') }, { label: 'Moyenne', action: () => autoSum('AVERAGE') }, { label: 'Nb', action: () => autoSum('COUNT') },
-        { label: 'Max', action: () => autoSum('MAX') }, { label: 'Min', action: () => autoSum('MIN') }, { label: 'Autres fonctions…', action: insertFunction }] },
-      { type: 'menu', label: 'Recopier', icon: I.ArrowDownToLine, items: [
-        { label: 'Vers le bas (Ctrl+D)', action: () => fillDir('down') }, { label: 'Vers la droite (Ctrl+R)', action: () => fillDir('right') }] },
-      { type: 'menu', label: 'Effacer', icon: I.Eraser, items: [
-        { label: 'Effacer tout', action: () => cur.doc.clear(cur.doc.sel.range, 'all') }, { label: 'Effacer les formats', action: () => cur.doc.clear(cur.doc.sel.range, 'formats') },
-        { label: 'Effacer le contenu', action: () => cur.doc.clear(cur.doc.sel.range, 'contents') }] },
-      { type: 'menu', label: 'Trier', icon: I.ArrowDownAZ, items: [
-        { label: 'Trier de A à Z', action: () => quickSort(true) }, { label: 'Trier de Z à A', action: () => quickSort(false) },
-        { label: 'Tri personnalisé…', action: () => { const g = norm(cur.doc.sel.range); sortDialog(cur.doc, g.r1 === g.r2 && g.c1 === g.c2 ? currentRegion(g.r1, g.c1) : clampToUsed(g)); } }] },
-      { type: 'menu', label: 'Rechercher', icon: I.Search, items: [
-        { label: 'Rechercher… (Ctrl+F)', action: () => find(false) }, { label: 'Remplacer… (Ctrl+H)', action: () => find(true) },
-        { label: 'Atteindre…', action: () => { nameBox.focus(); nameBox.select(); } }] },
+    { label: $L('Édition'), controls: [
+      { type: 'menu', label: $L('Somme'), icon: I.Sigma, items: [
+        { label: $L('Somme'), action: () => autoSum('SUM') }, { label: $L('Moyenne'), action: () => autoSum('AVERAGE') }, { label: $L('Nb'), action: () => autoSum('COUNT') },
+        { label: 'Max', action: () => autoSum('MAX') }, { label: 'Min', action: () => autoSum('MIN') }, { label: $L('Autres fonctions…'), action: insertFunction }] },
+      { type: 'menu', label: $L('Recopier'), icon: I.ArrowDownToLine, items: [
+        { label: $L('Vers le bas (Ctrl+D)'), action: () => fillDir('down') }, { label: $L('Vers la droite (Ctrl+R)'), action: () => fillDir('right') }] },
+      { type: 'menu', label: $L('Effacer'), icon: I.Eraser, items: [
+        { label: $L('Effacer tout'), action: () => cur.doc.clear(cur.doc.sel.range, 'all') }, { label: $L('Effacer les formats'), action: () => cur.doc.clear(cur.doc.sel.range, 'formats') },
+        { label: $L('Effacer le contenu'), action: () => cur.doc.clear(cur.doc.sel.range, 'contents') }] },
+      { type: 'menu', label: $L('Trier'), icon: I.ArrowDownAZ, items: [
+        { label: $L('Trier de A à Z'), action: () => quickSort(true) }, { label: $L('Trier de Z à A'), action: () => quickSort(false) },
+        { label: $L('Tri personnalisé…'), action: () => { const g = norm(cur.doc.sel.range); sortDialog(cur.doc, g.r1 === g.r2 && g.c1 === g.c2 ? currentRegion(g.r1, g.c1) : clampToUsed(g)); } }] },
+      { type: 'menu', label: $L('Rechercher'), icon: I.Search, items: [
+        { label: $L('Rechercher… (Ctrl+F)'), action: () => find(false) }, { label: $L('Remplacer… (Ctrl+H)'), action: () => find(true) },
+        { label: $L('Atteindre…'), action: () => { nameBox.focus(); nameBox.select(); } }] },
     ] },
   ] },
-  { id: 'insert', label: 'Insertion', groups: [
-    { label: 'Tableaux', controls: [
-      { type: 'button', label: 'Tableau croisé dynamique', icon: I.TableProperties, size: 'large', action: () => openPivot() },
-      { type: 'button', label: 'Mettre sous forme de tableau', icon: I.Table, size: 'large', action: formatAsTable },
+  { id: 'insert', label: $L('Insertion'), groups: [
+    { label: $L('Tableaux'), controls: [
+      { type: 'button', label: $L('Tableau croisé dynamique'), icon: I.TableProperties, size: 'large', action: () => openPivot() },
+      { type: 'button', label: $L('Mettre sous forme de tableau'), icon: I.Table, size: 'large', action: formatAsTable },
     ] },
     { label: 'Illustrations', controls: [
       { type: 'button', label: 'Image', icon: I.ImagePlus, size: 'large', action: () => { if (!grid.edit || grid.commitEdit()) void insertImage(cur.doc); } },
     ] },
-    { label: 'Graphiques', controls: [
-      { type: 'button', label: 'Graphiques recommandés', icon: I.ChartColumnBig, size: 'large', action: () => insertChart('col') },
-      { type: 'menu', label: 'Histogramme', icon: I.ChartColumn, items: [
-        { label: 'Histogramme groupé', action: () => insertChart('col') }, { label: 'Barres groupées', action: () => insertChart('bar') }] },
-      { type: 'menu', label: 'Courbes', icon: I.ChartLine, items: [
-        { label: 'Courbes', action: () => insertChart('line') }, { label: 'Aires', action: () => insertChart('area') }, { label: 'Nuage de points', action: () => insertChart('scatter') }] },
-      { type: 'menu', label: 'Secteurs', icon: I.ChartPie, items: [
-        { label: 'Secteurs', action: () => insertChart('pie') }, { label: 'Anneau', action: () => insertChart('doughnut') }] },
+    { label: $L('Graphiques'), controls: [
+      { type: 'button', label: $L('Graphiques recommandés'), icon: I.ChartColumnBig, size: 'large', action: () => insertChart('col') },
+      { type: 'menu', label: $L('Histogramme'), icon: I.ChartColumn, items: [
+        { label: $L('Histogramme groupé'), action: () => insertChart('col') }, { label: $L('Barres groupées'), action: () => insertChart('bar') }] },
+      { type: 'menu', label: $L('Courbes'), icon: I.ChartLine, items: [
+        { label: $L('Courbes'), action: () => insertChart('line') }, { label: $L('Aires'), action: () => insertChart('area') }, { label: $L('Nuage de points'), action: () => insertChart('scatter') }] },
+      { type: 'menu', label: $L('Secteurs'), icon: I.ChartPie, items: [
+        { label: $L('Secteurs'), action: () => insertChart('pie') }, { label: $L('Anneau'), action: () => insertChart('doughnut') }] },
     ] },
-    { label: 'Fonctions', controls: [
-      { type: 'button', label: 'Insérer une fonction', icon: I.SquareFunction, size: 'large', action: insertFunction },
-      { type: 'button', label: 'Somme automatique', icon: I.Sigma, size: 'large', shortcut: 'Alt+=', action: () => autoSum('SUM') },
+    { label: $L('Fonctions'), controls: [
+      { type: 'button', label: $L('Insérer une fonction'), icon: I.SquareFunction, size: 'large', action: insertFunction },
+      { type: 'button', label: $L('Somme automatique'), icon: I.Sigma, size: 'large', shortcut: 'Alt+=', action: () => autoSum('SUM') },
     ] },
-    { label: 'Commentaires', controls: [
-      { type: 'button', label: 'Commentaire', icon: I.MessageSquarePlus, size: 'large', shortcut: 'Maj+F2', action: () => editNote() },
+    { label: $L('Commentaires'), controls: [
+      { type: 'button', label: $L('Commentaire'), icon: I.MessageSquarePlus, size: 'large', shortcut: $L('Maj+F2'), action: () => editNote() },
     ] },
-    { label: 'Date et heure', controls: [
-      { type: 'button', label: 'Date du jour', icon: I.CalendarDays, shortcut: 'Ctrl+;', action: () => insertNow('date') },
-      { type: 'button', label: 'Heure actuelle', icon: I.Clock, shortcut: 'Ctrl+:', action: () => insertNow('time') },
+    { label: $L('Date et heure'), controls: [
+      { type: 'button', label: $L('Date du jour'), icon: I.CalendarDays, shortcut: 'Ctrl+;', action: () => insertNow('date') },
+      { type: 'button', label: $L('Heure actuelle'), icon: I.Clock, shortcut: 'Ctrl+:', action: () => insertNow('time') },
     ] },
-    { label: 'Feuilles', controls: [
-      { type: 'button', label: 'Nouvelle feuille', icon: I.FilePlus, size: 'large', shortcut: 'Maj+F11', action: () => addSheet(cur.doc.active + 1) },
+    { label: $L('Feuilles'), controls: [
+      { type: 'button', label: $L('Nouvelle feuille'), icon: I.FilePlus, size: 'large', shortcut: $L('Maj+F11'), action: () => addSheet(cur.doc.active + 1) },
     ] },
   ] },
-  { id: 'formulas', label: 'Formules', groups: [
-    { label: 'Bibliothèque de fonctions', controls: [
-      { type: 'button', label: 'Insérer une fonction', icon: I.SquareFunction, size: 'large', action: insertFunction },
-      { type: 'menu', label: 'Somme automatique', icon: I.Sigma, size: 'large', items: [
-        { label: 'Somme', action: () => autoSum('SUM') }, { label: 'Moyenne', action: () => autoSum('AVERAGE') }, { label: 'Nb', action: () => autoSum('COUNT') },
+  { id: 'formulas', label: $L('Formules'), groups: [
+    { label: $L('Bibliothèque de fonctions'), controls: [
+      { type: 'button', label: $L('Insérer une fonction'), icon: I.SquareFunction, size: 'large', action: insertFunction },
+      { type: 'menu', label: $L('Somme automatique'), icon: I.Sigma, size: 'large', items: [
+        { label: $L('Somme'), action: () => autoSum('SUM') }, { label: $L('Moyenne'), action: () => autoSum('AVERAGE') }, { label: $L('Nb'), action: () => autoSum('COUNT') },
         { label: 'Max', action: () => autoSum('MAX') }, { label: 'Min', action: () => autoSum('MIN') }] },
-      { type: 'menu', label: 'Finances', icon: I.Landmark, size: 'large', items: funcMenu('Finances') },
-      { type: 'menu', label: 'Logique', icon: I.GitBranch, size: 'large', items: funcMenu('Logique') },
-      { type: 'menu', label: 'Texte', icon: I.Type, size: 'large', items: funcMenu('Texte') },
-      { type: 'menu', label: 'Date et heure', icon: I.CalendarClock, size: 'large', items: funcMenu('Date et heure') },
-      { type: 'menu', label: 'Recherche', icon: I.TextSearch, size: 'large', items: funcMenu('Recherche') },
-      { type: 'menu', label: 'Maths', icon: I.Calculator, size: 'large', items: [...funcMenu('Mathématiques'), ...funcMenu('Statistiques')] },
+      { type: 'menu', label: $L('Finances'), icon: I.Landmark, size: 'large', items: funcMenu($L('Finances')) },
+      { type: 'menu', label: $L('Logique'), icon: I.GitBranch, size: 'large', items: funcMenu($L('Logique')) },
+      { type: 'menu', label: $L('Texte'), icon: I.Type, size: 'large', items: funcMenu($L('Texte')) },
+      { type: 'menu', label: $L('Date et heure'), icon: I.CalendarClock, size: 'large', items: funcMenu($L('Date et heure')) },
+      { type: 'menu', label: $L('Recherche'), icon: I.TextSearch, size: 'large', items: funcMenu($L('Recherche')) },
+      { type: 'menu', label: 'Maths', icon: I.Calculator, size: 'large', items: [...funcMenu($L('Mathématiques')), ...funcMenu($L('Statistiques'))] },
     ] },
-    { label: 'Vérification', controls: [
-      { type: 'button', label: 'Afficher les formules', icon: I.Code, size: 'large', shortcut: 'Ctrl+`', isActive: () => showFormulas, action: toggleFormulas },
-      { type: 'button', label: 'Calculer maintenant', icon: I.RefreshCw, size: 'large', shortcut: 'F9', action: () => { cur.doc.engine.recalc(); grid.schedule(); updateUI(); } },
-    ] },
-  ] },
-  { id: 'data', label: 'Données', groups: [
-    { label: 'Trier', controls: [
-      { type: 'button', label: 'Trier de A à Z', icon: I.ArrowDownAZ, size: 'large', action: () => quickSort(true) },
-      { type: 'button', label: 'Trier de Z à A', icon: I.ArrowDownZA, size: 'large', action: () => quickSort(false) },
-      { type: 'button', label: 'Trier…', icon: I.ListFilter, size: 'large', action: () => { const g = norm(cur.doc.sel.range); sortDialog(cur.doc, g.r1 === g.r2 && g.c1 === g.c2 ? currentRegion(g.r1, g.c1) : clampToUsed(g)); } },
-    ] },
-    { label: 'Filtrer', controls: [
-      { type: 'button', label: 'Filtrer', icon: I.Funnel, size: 'large', shortcut: 'Ctrl+Maj+L', isActive: () => !!cur.doc.sheet.autoFilter, action: () => toggleFilter(cur.doc, currentRegion) },
-      { type: 'button', label: 'Effacer', icon: I.FunnelX, action: () => cur.doc.clearFilters() },
-      { type: 'button', label: 'Réappliquer', icon: I.RefreshCw, action: () => cur.doc.reapplyFilter() },
-    ] },
-    { label: 'Tableaux croisés', controls: [
-      { type: 'button', label: 'Tableau croisé dynamique', icon: I.TableProperties, size: 'large', action: () => openPivot() },
-      { type: 'button', label: 'Actualiser tout', icon: I.RefreshCw, size: 'large', action: refreshPivots },
-    ] },
-    { label: 'Outils de données', controls: [
-      { type: 'button', label: 'Validation des données', icon: I.ListChecks, size: 'large', action: () => validationDialog(cur.doc, cur.doc.sel.range) },
-      { type: 'button', label: 'Supprimer les doublons', icon: I.CopyMinus, size: 'large', action: removeDuplicates },
-      { type: 'button', label: 'Importer un CSV', icon: I.FileInput, size: 'large', action: () => void open() },
+    { label: $L('Vérification'), controls: [
+      { type: 'button', label: $L('Afficher les formules'), icon: I.Code, size: 'large', shortcut: 'Ctrl+`', isActive: () => showFormulas, action: toggleFormulas },
+      { type: 'button', label: $L('Calculer maintenant'), icon: I.RefreshCw, size: 'large', shortcut: 'F9', action: () => { cur.doc.engine.recalc(); grid.schedule(); updateUI(); } },
     ] },
   ] },
-  { id: 'review', label: 'Révision', groups: [
-    { label: 'Commentaires', controls: [
-      { type: 'button', label: 'Nouveau commentaire', icon: I.MessageSquarePlus, size: 'large', shortcut: 'Maj+F2', action: () => editNote() },
-      { type: 'button', label: 'Supprimer', icon: I.MessageSquareX, size: 'large', action: () => cur.doc.clearNotes(cur.doc.sel.range) },
-      { type: 'button', label: 'Précédent', icon: I.ChevronLeft, action: () => jumpNote(-1) },
-      { type: 'button', label: 'Suivant', icon: I.ChevronRight, action: () => jumpNote(1) },
+  { id: 'data', label: $L('Données'), groups: [
+    { label: $L('Trier'), controls: [
+      { type: 'button', label: $L('Trier de A à Z'), icon: I.ArrowDownAZ, size: 'large', action: () => quickSort(true) },
+      { type: 'button', label: $L('Trier de Z à A'), icon: I.ArrowDownZA, size: 'large', action: () => quickSort(false) },
+      { type: 'button', label: $L('Trier…'), icon: I.ListFilter, size: 'large', action: () => { const g = norm(cur.doc.sel.range); sortDialog(cur.doc, g.r1 === g.r2 && g.c1 === g.c2 ? currentRegion(g.r1, g.c1) : clampToUsed(g)); } },
     ] },
-    { label: 'Vérification', controls: [
-      { type: 'button', label: 'Rechercher', icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => find(false) },
-      { type: 'button', label: 'Vérifier l’accessibilité', icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkWorkbook(cur.doc, grid, setSheet)) },
+    { label: $L('Filtrer'), controls: [
+      { type: 'button', label: $L('Filtrer'), icon: I.Funnel, size: 'large', shortcut: $L('Ctrl+Maj+L'), isActive: () => !!cur.doc.sheet.autoFilter, action: () => toggleFilter(cur.doc, currentRegion) },
+      { type: 'button', label: $L('Effacer'), icon: I.FunnelX, action: () => cur.doc.clearFilters() },
+      { type: 'button', label: $L('Réappliquer'), icon: I.RefreshCw, action: () => cur.doc.reapplyFilter() },
+    ] },
+    { label: $L('Tableaux croisés'), controls: [
+      { type: 'button', label: $L('Tableau croisé dynamique'), icon: I.TableProperties, size: 'large', action: () => openPivot() },
+      { type: 'button', label: $L('Actualiser tout'), icon: I.RefreshCw, size: 'large', action: refreshPivots },
+    ] },
+    { label: $L('Outils de données'), controls: [
+      { type: 'button', label: $L('Validation des données'), icon: I.ListChecks, size: 'large', action: () => validationDialog(cur.doc, cur.doc.sel.range) },
+      { type: 'button', label: $L('Supprimer les doublons'), icon: I.CopyMinus, size: 'large', action: removeDuplicates },
+      { type: 'button', label: $L('Importer un CSV'), icon: I.FileInput, size: 'large', action: () => void open() },
     ] },
   ] },
-  { id: 'view', label: 'Affichage', groups: [
-    { label: 'Fenêtre', controls: [
-      { type: 'menu', label: 'Figer les volets', icon: I.PanelTopDashed, size: 'large', items: [
-        { label: 'Figer les volets (au-dessus et à gauche de la cellule)', action: () => freezeAt('cell') },
-        { label: 'Figer la ligne supérieure', action: () => freezeAt('row') },
-        { label: 'Figer la première colonne', action: () => freezeAt('col') },
-        { label: 'Libérer les volets', action: () => freezeAt('none') }] },
+  { id: 'review', label: $L('Révision'), groups: [
+    { label: $L('Commentaires'), controls: [
+      { type: 'button', label: $L('Nouveau commentaire'), icon: I.MessageSquarePlus, size: 'large', shortcut: $L('Maj+F2'), action: () => editNote() },
+      { type: 'button', label: $L('Supprimer'), icon: I.MessageSquareX, size: 'large', action: () => cur.doc.clearNotes(cur.doc.sel.range) },
+      { type: 'button', label: $L('Précédent'), icon: I.ChevronLeft, action: () => jumpNote(-1) },
+      { type: 'button', label: $L('Suivant'), icon: I.ChevronRight, action: () => jumpNote(1) },
     ] },
-    { label: 'Afficher', controls: [
-      { type: 'button', label: 'Quadrillage', icon: I.Grid3x3, size: 'large', isActive: () => cur.doc.sheet.gridlines, action: () => cur.doc.setGridlines(!cur.doc.sheet.gridlines) },
-      { type: 'button', label: 'Formules', icon: I.Code, size: 'large', isActive: () => showFormulas, action: toggleFormulas },
-      { type: 'button', label: 'Réduire le ruban', icon: I.ChevronsUp, size: 'large', shortcut: 'Ctrl+F1', action: toggleRibbon },
+    { label: $L('Vérification'), controls: [
+      { type: 'button', label: $L('Rechercher'), icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => find(false) },
+      { type: 'button', label: $L('Vérifier l’accessibilité'), icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkWorkbook(cur.doc, grid, setSheet)) },
+    ] },
+  ] },
+  { id: 'view', label: $L('Affichage'), groups: [
+    { label: $L('Fenêtre'), controls: [
+      { type: 'menu', label: $L('Figer les volets'), icon: I.PanelTopDashed, size: 'large', items: [
+        { label: $L('Figer les volets (au-dessus et à gauche de la cellule)'), action: () => freezeAt('cell') },
+        { label: $L('Figer la ligne supérieure'), action: () => freezeAt('row') },
+        { label: $L('Figer la première colonne'), action: () => freezeAt('col') },
+        { label: $L('Libérer les volets'), action: () => freezeAt('none') }] },
+    ] },
+    { label: $L('Afficher'), controls: [
+      { type: 'button', label: $L('Quadrillage'), icon: I.Grid3x3, size: 'large', isActive: () => cur.doc.sheet.gridlines, action: () => cur.doc.setGridlines(!cur.doc.sheet.gridlines) },
+      { type: 'button', label: $L('Formules'), icon: I.Code, size: 'large', isActive: () => showFormulas, action: toggleFormulas },
+      { type: 'button', label: $L('Réduire le ruban'), icon: I.ChevronsUp, size: 'large', shortcut: 'Ctrl+F1', action: toggleRibbon },
     ] },
     { label: 'Zoom', controls: [
-      { type: 'button', label: 'Zoom avant', icon: I.ZoomIn, size: 'large', action: () => setZoom(grid.zoom + 0.1) },
-      { type: 'button', label: 'Zoom arrière', icon: I.ZoomOut, size: 'large', action: () => setZoom(grid.zoom - 0.1) },
+      { type: 'button', label: $L('Zoom avant'), icon: I.ZoomIn, size: 'large', action: () => setZoom(grid.zoom + 0.1) },
+      { type: 'button', label: $L('Zoom arrière'), icon: I.ZoomOut, size: 'large', action: () => setZoom(grid.zoom - 0.1) },
       { type: 'button', label: '100 %', icon: I.Scan, size: 'large', action: () => setZoom(1) },
     ] },
   ] },
@@ -1087,7 +1086,7 @@ nameBox.addEventListener('keydown', (e) => {
   }
   const si = cur.doc.wb.sheets.findIndex((s) => s.name.toLowerCase() === t.toLowerCase());
   if (si >= 0) { setSheet(si); grid.el.focus(); return; }
-  toast('Référence non valide. Exemples : B12, A1:D20, Feuil2!C3.');
+  toast($L('Référence non valide. Exemples : B12, A1:D20, Feuil2!C3.'));
 });
 nameBox.addEventListener('blur', () => { nameBox.value = grid.selectionName(); });
 
@@ -1138,7 +1137,7 @@ document.addEventListener('keydown', (e) => {
     case '+': case '=': return run(insertSmart);
     case '-': case '6': if (k === '-' || e.shiftKey) return run(deleteSmart); break;
     case '%': return run(() => setStyle({ fmt: '0%' }));
-    case '$': case '4': if (e.shiftKey) return run(() => setStyle({ fmt: EURO })); break;
+    case '$': case '4': if (e.shiftKey) return run(() => setStyle({ fmt: MONEY })); break;
   }
   if (e.shiftKey && e.code === 'Digit5') return run(() => setStyle({ fmt: '0%' }));
 });
@@ -1159,24 +1158,24 @@ function openPanel(close: () => void): HTMLElement {
   const list = h('div', { class: 'bs-list lib-list' });
   const wrap = h('div', { class: 'bs-open' },
     h('div', { class: 'bs-list' }, h('button', { onclick: () => { close(); void open(); } }, icon(I.FolderOpen, 22),
-      h('div', {}, 'Parcourir…', h('small', {}, isIOS() ? 'App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés' : 'Excel (.xlsx), OpenDocument (.ods), CSV')))),
+      h('div', {}, $L('Parcourir…'), h('small', {}, isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : 'Excel (.xlsx), OpenDocument (.ods), CSV')))),
     list);
   const fill = async () => {
     const entries = await listLibrary();
-    list.replaceChildren(h('h3', { class: 'bs-h' }, 'Sur cet appareil'),
+    list.replaceChildren(h('h3', { class: 'bs-h' }, $L('Sur cet appareil')),
       ...(entries.length ? entries.map((en) => h('div', { class: 'lib-row' },
         h('button', { class: 'lib-open', onclick: async () => {
           const data = await readLibrary(en.id);
           close();
-          if (data) await openData(en.name, data, undefined, en.id); else toast('Ce classeur n’est plus disponible.');
+          if (data) await openData(en.name, data, undefined, en.id); else toast($L('Ce classeur n’est plus disponible.'));
         } }, icon(I.Sheet, 22), h('div', {}, en.name, h('small', {}, `${formatDate(en.date)} · ${formatSize(en.size)}`))),
-        h('button', { class: 'lib-del', title: `Retirer « ${en.name} » de cet appareil`, 'aria-label': `Retirer ${en.name}`,
-          onclick: () => openDialog('Retirer de cet appareil', h('p', {}, `« ${en.name} » sera retiré de la liste et effacé de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.`), [
-            { label: 'Annuler' }, { label: 'Retirer', primary: true, action: () => { removeLibrary(en.id).then(fill); } },
+        h('button', { class: 'lib-del', title: $L('Retirer « {0} » de cet appareil', en.name), 'aria-label': $L('Retirer {0}', en.name),
+          onclick: () => openDialog($L('Retirer de cet appareil'), h('p', {}, $L('« {0} » sera retiré de la liste et effacé de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.', en.name)), [
+            { label: $L('Annuler') }, { label: $L('Retirer'), primary: true, action: () => { removeLibrary(en.id).then(fill); } },
           ]) }, icon(I.Trash2, 18))))
         : [h('p', { class: 'bs-empty' }, canSaveInPlace()
-          ? 'Sur cet ordinateur, vos classeurs sont enregistrés directement dans vos dossiers.'
-          : 'Les classeurs que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.')]));
+          ? $L('Sur cet ordinateur, vos classeurs sont enregistrés directement dans vos dossiers.')
+          : $L('Les classeurs que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.'))]));
   };
   void fill();
   return wrap;
@@ -1186,31 +1185,32 @@ function backstage(): void {
   const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>
     h('button', { onclick: () => { close(); fn(); } }, icon(ic, 22), h('div', {}, label, h('small', {}, desc)));
   const items: BackstageItem[] = [
-    { label: 'Nouveau', icon: I.FilePlus, panel: () => h('div', { class: 'bs-list' }, ...TEMPLATES.map((t) =>
-      formatBtn(t.name, t.desc, I.Sheet, () => newDoc(t.make(), t.name === 'Classeur vide' ? `Classeur${counter++}` : t.name)))) },
-    { label: 'Ouvrir', icon: I.FolderOpen, panel: openPanel },
-    { label: 'Enregistrer', icon: I.Save, action: () => void save() },
-    { label: 'Enregistrer sous', icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('Classeur Excel (.xlsx)', 'Recommandé : Excel, LibreOffice, Google Sheets, Numbers…', I.FileDown, () => void save(true, 'xlsx')),
-      formatBtn('Classeur OpenDocument (.ods)', 'Format libre : LibreOffice, Collabora, OnlyOffice…', I.FileDown, () => void save(true, 'ods')),
-      formatBtn('CSV, séparateur point-virgule (.csv)', 'Feuille active seulement, valeurs sans mise en forme', I.FileText, () => void save(true, 'csv'))) },
-    { label: 'Exporter', icon: I.FileOutput, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('PDF', 'Choisissez « Enregistrer au format PDF » comme imprimante', I.FileType, printDialog)) },
-    { label: 'Imprimer', icon: I.Printer, action: printDialog },
-    { label: 'Fermer', icon: I.X, action: () => void closeDoc() },
-    { label: 'Quitter Tableur', icon: I.Power, action: quit },
+    { label: $L('Nouveau'), icon: I.FilePlus, panel: () => h('div', { class: 'bs-list' }, ...TEMPLATES.map((t) =>
+      formatBtn(t.name, t.desc, I.Sheet, () => newDoc(t.make(), t.name === $L('Classeur vide') ? $L('Classeur{0}', counter++) : t.name)))) },
+    { label: $L('Ouvrir'), icon: I.FolderOpen, panel: openPanel },
+    { label: $L('Enregistrer'), icon: I.Save, action: () => void save() },
+    { label: $L('Enregistrer sous'), icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
+      formatBtn($L('Classeur Excel (.xlsx)'), $L('Recommandé : Excel, LibreOffice, Google Sheets, Numbers…'), I.FileDown, () => void save(true, 'xlsx')),
+      formatBtn($L('Classeur OpenDocument (.ods)'), $L('Format libre : LibreOffice, Collabora, OnlyOffice…'), I.FileDown, () => void save(true, 'ods')),
+      formatBtn($L('CSV, séparateur point-virgule (.csv)'), $L('Feuille active seulement, valeurs sans mise en forme'), I.FileText, () => void save(true, 'csv'))) },
+    { label: $L('Exporter'), icon: I.FileOutput, panel: () => h('div', { class: 'bs-list' },
+      formatBtn('PDF', $L('Choisissez « Enregistrer au format PDF » comme imprimante'), I.FileType, printDialog)) },
+    { label: $L('Imprimer'), icon: I.Printer, action: printDialog },
+    { label: $L('Fermer'), icon: I.X, action: () => void closeDoc() },
+    { label: $L('Quitter Tableur'), icon: I.Power, action: quit },
     { label: 'Options', icon: I.Settings, panel: () => h('div', { class: 'bs-list' },
-      ...([['auto', 'Automatique (comme le système)'], ['light', 'Clair'], ['dark', 'Sombre']] as const).map(([v, l]) =>
-        h('button', { class: getTheme() === v ? 'active' : '', onclick: () => { applyTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, `Thème : ${l}`)))) },
-    { label: 'Aide', icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
-      formatBtn('Raccourcis clavier', 'Les mêmes qu’Excel (F1) ; ⌘ à la place de Ctrl sur iPad', I.Keyboard, shortcutsDialog),
-      formatBtn('Insérer une fonction', 'Toutes les fonctions, en français, avec leur explication', I.SquareFunction, insertFunction),
-      formatBtn('Rechercher une commande', 'Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)', I.Search, () => cmdSearch.focus())) },
-    { label: 'À propos', icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, 'Tableur 0.1 — fait partie de la suite libre Texte, Tableur et Diapo.'),
-      h('p', {}, 'Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.'),
-      h('p', {}, 'Formules en français, comme dans Excel (SOMME, SI, RECHERCHEV…), avec le point-virgule comme séparateur. Les fichiers gardent les noms anglais, compris par tous les tableurs.'),
-      h('p', {}, 'Composants libres : JSZip, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.')) },
+      ...([['auto', $L('Automatique (comme le système)')], ['light', $L('Clair')], ['dark', $L('Sombre')]] as const).map(([v, l]) =>
+        h('button', { class: getTheme() === v ? 'active' : '', 'aria-pressed': String(getTheme() === v), onclick: () => { applyTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, $L('Thème : {0}', l)))),
+      ...langButtons(keepWork)) },
+    { label: $L('Aide'), icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
+      formatBtn($L('Raccourcis clavier'), $L('Les mêmes qu’Excel (F1) ; ⌘ à la place de Ctrl sur iPad'), I.Keyboard, shortcutsDialog),
+      formatBtn($L('Insérer une fonction'), $L('Toutes les fonctions, en français, avec leur explication'), I.SquareFunction, insertFunction),
+      formatBtn($L('Rechercher une commande'), $L('Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)'), I.Search, () => cmdSearch.focus())) },
+    { label: $L('À propos'), icon: I.Info, panel: () => h('div', { class: 'bs-note' },
+      h('p', {}, $L('Tableur 0.1 — fait partie de la suite libre Texte, Tableur et Diapo.')),
+      h('p', {}, $L('Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.')),
+      h('p', {}, $L('Formules en français, comme dans Excel (SOMME, SI, RECHERCHEV…), avec le point-virgule comme séparateur. Les fichiers gardent les noms anglais, compris par tous les tableurs.')),
+      h('p', {}, $L('Composants libres : JSZip, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },
   ];
   const close = openBackstage('Tableur', items);
 }
@@ -1227,11 +1227,16 @@ function quit(): void {
 const cmdSearch = createCommandSearch({
   commands: () => ribbon.commands(),
   onFindText: (q) => { find(false); setTimeout(() => { const i = document.querySelector<HTMLInputElement>('.find-dlg input'); if (i) { i.value = q; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); } }, 30); },
-  synonyms: {
+  synonyms: lang === 'fr' ? {
     somme: ['total', 'additionner'], moyenne: ['moyen'], fusionner: ['regrouper', 'cellules'], bordures: ['cadre', 'trait'],
     'figer les volets': ['bloquer', 'fixer', 'entete', 'titres'], trier: ['ordre', 'classer', 'alphabetique'], doublons: ['double', 'unique'],
     pourcentage: ['%'], monetaire: ['euro', 'devise', 'argent'], quadrillage: ['grille', 'lignes'], 'renvoyer a la ligne': ['retour', 'texte long'],
     'largeur de colonne': ['taille'], 'hauteur de ligne': ['taille'], 'insérer une fonction': ['formule', 'calcul'], tableau: ['mise en forme'],
+  } : {
+    sum: ['total', 'add'], average: ['mean'], merge: ['combine', 'join', 'cells'], borders: ['frame', 'line'],
+    freeze: ['lock', 'fix', 'header', 'titles'], sort: ['order', 'alphabetical'], duplicate: ['double', 'unique'],
+    percent: ['%'], currency: ['euro', 'dollar', 'pound', 'money'], gridlines: ['grid', 'lines'], wrap: ['return', 'long text'],
+    'column width': ['size'], 'row height': ['size'], function: ['formula', 'calculation'], table: ['format'],
   },
 });
 shell.searchSlot.append(cmdSearch.el);
@@ -1239,14 +1244,16 @@ shell.searchSlot.append(cmdSearch.el);
 // ---------- Plateformes ----------
 setGestureFallback((name, run) => new Promise((resolve) => {
   let done = false;
-  openDialog('Classeur prêt', h('p', {}, `« ${name} » est prêt. Touchez le bouton, puis choisissez « Enregistrer dans Fichiers ».`), [
-    { label: 'Annuler' },
-    { label: 'Enregistrer dans Fichiers', primary: true, action: () => { done = true; run().then(() => resolve(true), () => resolve(false)); } },
+  openDialog($L('Classeur prêt'), h('p', {}, $L('« {0} » est prêt. Touchez le bouton, puis choisissez « Enregistrer dans Fichiers ».', name)), [
+    { label: $L('Annuler') },
+    { label: $L('Enregistrer dans Fichiers'), primary: true, action: () => { done = true; run().then(() => resolve(true), () => resolve(false)); } },
   ], () => { if (!done) resolve(false); });
 }));
 persistStorage();
 offerInstall('Tableur');
-offerUpdates('Tableur', async () => { await writeDraft(); leaving = true; });
+/** Avant un rechargement : le travail en cours est gardé et retrouvé ensuite. */
+async function keepWork(): Promise<void> { await writeDraft(); leaving = true; }
+offerUpdates('Tableur', keepWork);
 (window as unknown as { launchQueue?: { setConsumer(fn: (p: { files: FileSystemFileHandle[] }) => void): void } }).launchQueue?.setConsumer(async (p) => {
   for (const fh of p.files) { const file = await fh.getFile(); await openData(file.name, await file.arrayBuffer(), fh); }
 });
@@ -1256,10 +1263,10 @@ async function receiveAndroidFile(): Promise<void> {
   if (!raw) return;
   const f = JSON.parse(raw) as { name?: string; mime?: string; data?: string; error?: string };
   if (f.error || !f.data) {
-    openDialog('Impossible d’ouvrir le fichier', h('p', {}, 'Le classeur reçu n’a pas pu être lu. Enregistrez-le d’abord dans Fichiers, puis ouvrez-le depuis Fichier › Ouvrir.'));
+    openDialog($L('Impossible d’ouvrir le fichier'), h('p', {}, $L('Le classeur reçu n’a pas pu être lu. Enregistrez-le d’abord dans Fichiers, puis ouvrez-le depuis Fichier › Ouvrir.')));
     return;
   }
-  let name = f.name || 'Classeur';
+  let name = f.name || $L('Classeur');
   const ext = ({ 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx', 'application/vnd.oasis.opendocument.spreadsheet': 'ods', 'text/csv': 'csv', 'text/comma-separated-values': 'csv' } as Record<string, string>)[f.mime ?? ''];
   if (ext && !/\.(xlsx|ods|csv)$/i.test(name)) name += `.${ext}`;
   const bin = atob(f.data);
@@ -1281,12 +1288,12 @@ window.addEventListener('app-viewport', () => requestAnimationFrame(() => { grid
       rec.dirty = true;
       show(rec, d.active);
     }
-    toast(drafts.length > 1 ? `${drafts.length} classeurs non enregistrés ont été récupérés.` : 'Votre dernier classeur non enregistré a été récupéré.', 4000);
+    toast(drafts.length > 1 ? $L('{0} classeurs non enregistrés ont été récupérés.', drafts.length) : $L('Votre dernier classeur non enregistré a été récupéré.'), 4000);
   } else { shell.setTitle(cur.name); restoreView(); updateUI(); }
   grid.el.focus({ preventScroll: true });
   if (innerWidth < 600) setZoom(0.9);
   await receiveAndroidFile();
-  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast(`« ${name} » n’a pas pu être lu.`));
+  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast($L('« {0} » n’a pas pu être lu.', name)));
 })();
 
 // Pour les tests automatisés et le débogage.

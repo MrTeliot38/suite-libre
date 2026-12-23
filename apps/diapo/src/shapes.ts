@@ -1,22 +1,23 @@
 // Géométrie des formes (tracés SVG), avec les mêmes noms que PowerPoint (prstGeom) pour l'échange de fichiers.
 // SPDX-License-Identifier: MPL-2.0
+import { $L, $LX } from '@suite/ui/i18n';
 import type { ShapeKind } from './model';
 
 export const SHAPE_GROUPS: { label: string; items: { kind: ShapeKind; label: string }[] }[] = [
-  { label: 'Lignes', items: [{ kind: 'line', label: 'Ligne' }, { kind: 'arrow', label: 'Flèche' }, { kind: 'doubleArrow', label: 'Double flèche' }] },
-  { label: 'Rectangles', items: [{ kind: 'rect', label: 'Rectangle' }, { kind: 'roundRect', label: 'Rectangle à coins arrondis' }] },
-  { label: 'Formes de base', items: [
-    { kind: 'ellipse', label: 'Ellipse' }, { kind: 'triangle', label: 'Triangle' }, { kind: 'rtTriangle', label: 'Triangle rectangle' },
-    { kind: 'diamond', label: 'Losange' }, { kind: 'parallelogram', label: 'Parallélogramme' }, { kind: 'trapezoid', label: 'Trapèze' },
-    { kind: 'pentagon', label: 'Pentagone' }, { kind: 'hexagon', label: 'Hexagone' }, { kind: 'octagon', label: 'Octogone' },
-    { kind: 'plus', label: 'Croix' }, { kind: 'heart', label: 'Cœur' }, { kind: 'cloud', label: 'Nuage' }, { kind: 'star5', label: 'Étoile à 5 branches' }] },
-  { label: 'Flèches pleines', items: [
-    { kind: 'rightArrow', label: 'Flèche droite' }, { kind: 'leftArrow', label: 'Flèche gauche' }, { kind: 'upArrow', label: 'Flèche haut' },
-    { kind: 'downArrow', label: 'Flèche bas' }, { kind: 'leftRightArrow', label: 'Flèche gauche-droite' }, { kind: 'chevron', label: 'Chevron' },
-    { kind: 'homePlate', label: 'Pentagone (étape)' }] },
-  { label: 'Bulles', items: [{ kind: 'wedgeRectCallout', label: 'Bulle rectangulaire' }, { kind: 'wedgeEllipseCallout', label: 'Bulle ovale' }] },
+  { label: $LX('Lignes', 'Lines'), items: [{ kind: 'line', label: $L('Ligne') }, { kind: 'arrow', label: $L('Flèche') }, { kind: 'doubleArrow', label: $L('Double flèche') }] },
+  { label: 'Rectangles', items: [{ kind: 'rect', label: 'Rectangle' }, { kind: 'roundRect', label: $L('Rectangle à coins arrondis') }] },
+  { label: $L('Formes de base'), items: [
+    { kind: 'ellipse', label: 'Ellipse' }, { kind: 'triangle', label: 'Triangle' }, { kind: 'rtTriangle', label: $L('Triangle rectangle') },
+    { kind: 'diamond', label: $L('Losange') }, { kind: 'parallelogram', label: $L('Parallélogramme') }, { kind: 'trapezoid', label: $L('Trapèze') },
+    { kind: 'pentagon', label: $L('Pentagone') }, { kind: 'hexagon', label: $L('Hexagone') }, { kind: 'octagon', label: $L('Octogone') },
+    { kind: 'plus', label: $L('Croix') }, { kind: 'heart', label: $L('Cœur') }, { kind: 'cloud', label: $L('Nuage') }, { kind: 'star5', label: $L('Étoile à 5 branches') }] },
+  { label: $L('Flèches pleines'), items: [
+    { kind: 'rightArrow', label: $L('Flèche droite') }, { kind: 'leftArrow', label: $L('Flèche gauche') }, { kind: 'upArrow', label: $L('Flèche haut') },
+    { kind: 'downArrow', label: $L('Flèche bas') }, { kind: 'leftRightArrow', label: $L('Flèche gauche-droite') }, { kind: 'chevron', label: 'Chevron' },
+    { kind: 'homePlate', label: $L('Pentagone (étape)') }] },
+  { label: $L('Bulles'), items: [{ kind: 'wedgeRectCallout', label: $L('Bulle rectangulaire') }, { kind: 'wedgeEllipseCallout', label: $L('Bulle ovale') }] },
 ];
-export const shapeLabel = (k: ShapeKind) => SHAPE_GROUPS.flatMap((g) => g.items).find((i) => i.kind === k)?.label ?? 'Forme';
+export const shapeLabel = (k: ShapeKind) => SHAPE_GROUPS.flatMap((g) => g.items).find((i) => i.kind === k)?.label ?? $L('Forme');
 export const isLine = (k: ShapeKind) => k === 'line' || k === 'arrow' || k === 'doubleArrow';
 
 const poly = (pts: [number, number][]) => `M${pts.map(([x, y]) => `${r(x)},${r(y)}`).join('L')}Z`;
