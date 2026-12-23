@@ -7,12 +7,12 @@ import {
   Shell, Ribbon, h, icon, openBackstage, openDialog, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
   offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode, type MenuControl,
 } from '@suite/ui';
-import { openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
+import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
 import type { ChainedCommands } from '@tiptap/core';
 import { Deck, cloneSlide } from './doc';
 import { FONTS, FONT_SIZES, LAYOUTS, THEMES, applyLayout, themeOf } from './design';
-import { SIZES, isTextual, plainText, uid, type Anim, type Background, type El, type LayoutKey, type PicEl, type Presentation, type ShapeEl, type ShapeKind, type SlideSize, type TableEl, type TextEl, type Transition } from './model';
+import { SIZES, isTextual, plainText, uid, type Anim, type Background, type El, type LayoutKey, type MediaEl, type PicEl, type Presentation, type ShapeEl, type ShapeKind, type SlideSize, type TableEl, type TextEl, type Transition } from './model';
 import { SlideEditor } from './editor';
 import { SlidePanel } from './panel';
 import { Slideshow, animateIn } from './show';
@@ -20,6 +20,7 @@ import { SHAPE_GROUPS, isLine, shapeLabel, shapePath } from './shapes';
 import { htmlState, transformHtml } from './text';
 import { TEMPLATES } from './templates';
 import { loadPicture, pickImage } from './media';
+import { audioIcon, avExt, avMime, getAv, isAvFile, loadDraftAv, pickAv, probeAv, putAv, saveDraftAv, timeText } from './av';
 import { createPictureTools } from './picture-tools';
 import { buildPrint, slidesToImages, type PrintMode } from './export';
 import { readPptx, writePptx } from './pptx';
@@ -41,7 +42,7 @@ const docs: DocRec[] = [];
 let cur: DocRec;
 const dirty = (d: DocRec) => d.deck.version !== d.saved;
 /** Pont vers l'application Android (MainActivity.kt) ; absent ailleurs. */
-const android = (window as unknown as { DiapoAndroid?: { quit?(): void; takeFile?(): string; print?(title: string): void } }).DiapoAndroid;
+const android = (window as unknown as { DiapoAndroid?: { quit?(): void; takeFile?(): string; print?(title: string, landscape: boolean): void; show?(on: boolean): void } }).DiapoAndroid;
 
 const shell = new Shell({
   appName: 'Diapo', badge: 'D', accent: APP_COLORS.diapo,
@@ -299,6 +300,88 @@ async function insertPicture(file?: Blob | null): Promise<void> {
     cur.deck.emit();
   } catch (err) { console.error(err); toast('Cette image n’a pas pu être lue.'); }
 }
+// ---------- Vidéos et sons ----------
+const mb = (n: number) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',')} Mo`;
+/** Prépare un fichier ; prévient si l'appareil ne sait pas le lire. */
+async function loadAv(f: File): Promise<Pick<MediaEl, 'kind' | 'media' | 'poster' | 'dur' | 'name'> & { w: number; h: number } | null> {
+  const mime = avMime(f.name, f.type);
+  const kind = mime.startsWith('audio') ? 'audio' as const : 'video' as const;
+  const media = putAv(f, mime);
+  try {
+    const p = await probeAv(getAv(media)!.url, kind);
+    if (f.size > 100 * 1048576) toast(`Ce fichier pèse ${mb(f.size)} : la présentation sera lourde à enregistrer et à envoyer.`, 6000);
+    return { kind, media, poster: p.poster ?? audioIcon(), dur: p.dur, name: f.name.replace(/\.[^.]+$/, ''), w: p.w, h: p.h };
+  } catch (err) {
+    console.error(err);
+    openDialog('Format non pris en charge', h('p', {}, `« ${f.name} » ne peut pas être lu sur cet appareil. Convertissez-le en ${kind === 'video' ? 'MP4 (vidéo H.264, son AAC)' : 'MP3 ou M4A'}, le format lu partout.`));
+    return null;
+  }
+}
+async function insertAv(kind: 'video' | 'audio', file?: File | null): Promise<void> {
+  const f = file ?? await pickAv(kind);
+  if (!f) return;
+  const a = await loadAv(f);
+  if (!a) return;
+  const { w: W, h: H } = SIZES[cur.deck.pres.size];
+  const k = a.kind === 'video' ? Math.min(1, (W * 0.7) / a.w, (H * 0.7) / a.h) : 1;
+  const w = a.kind === 'video' ? Math.round(a.w * k) : 96, hh = a.kind === 'video' ? Math.round(a.h * k) : 96;
+  const e: MediaEl = { id: uid(), type: 'media', kind: a.kind, media: a.media, poster: a.poster, dur: a.dur, name: a.name, ...center(w, hh), w, h: hh };
+  editor.stopEdit();
+  cur.deck.addElement(e, a.kind === 'video' ? 'Insérer une vidéo' : 'Insérer un son');
+}
+const avSel = (): MediaEl | undefined => { const s = sel(); return s.length === 1 && s[0].type === 'media' ? s[0] : undefined; };
+function setAv(patch: Partial<MediaEl>, label: string): void { const e = avSel(); if (e) cur.deck.update(e.id, patch, label); }
+/** Lecteur dans une boîte de dialogue : écouter, découper, choisir l'image d'aperçu. */
+function avDialog(mode: 'play' | 'trim' | 'poster', e = avSel()): void {
+  if (!e) return;
+  const f = getAv(e.media);
+  if (!f) { toast('Le fichier de cet objet n’est plus disponible.'); return; }
+  const m = h(e.kind, { controls: true, src: f.url, class: 'av-preview', playsinline: true }) as HTMLMediaElement;
+  m.volume = e.volume ?? 1;
+  const start = e.from ?? 0;
+  m.addEventListener('loadedmetadata', () => { m.currentTime = start; });
+  const stop = () => { m.pause(); m.removeAttribute('src'); m.load(); };
+  if (mode === 'play') { openDialog(e.name ?? 'Lecture', h('div', {}, m), [{ label: 'Fermer' }], stop); void m.play().catch(() => {}); return; }
+  if (mode === 'poster') {
+    openDialog('Image d’aperçu', h('div', {}, m, h('p', { class: 'muted' }, 'Arrêtez la vidéo sur l’image à montrer avant la lecture.')), [
+      { label: 'Annuler' },
+      { label: 'Utiliser cette image', primary: true, action: () => {
+        void probeAv(f.url, 'video', m.currentTime).then((p) => { if (p.poster) cur.deck.update(e.id, { poster: p.poster } as Partial<El>, 'Image d’aperçu'); }).catch(() => toast('Cette image n’a pas pu être capturée.'));
+      } },
+    ], stop);
+    return;
+  }
+  const dur = e.dur ?? 0;
+  const num = (v: number) => h('input', { type: 'number', class: 'ui-input', min: '0', max: String(dur), step: '0.1', value: String(Math.round(v * 10) / 10) }) as HTMLInputElement;
+  const from = num(start), to = num(e.to ?? dur);
+  const here = (i: HTMLInputElement) => h('button', { class: 'ui-btn', onclick: () => { i.value = String(Math.round(m.currentTime * 10) / 10); } }, 'Position actuelle');
+  openDialog(e.kind === 'video' ? 'Découper la vidéo' : 'Découper le son', h('div', { class: 'fc-grid' }, m,
+    h('label', { class: 'ui-field' }, 'Début (secondes) : ', from), here(from), h('label', { class: 'ui-field' }, 'Fin (secondes) : ', to), here(to),
+    h('p', { class: 'muted' }, `Durée du fichier : ${timeText(dur)}. Le fichier n’est pas modifié : seul le passage choisi est lu.`)), [
+    { label: 'Annuler' },
+    { label: 'OK', primary: true, action: () => {
+      const a = Math.max(0, Number(from.value) || 0), b = Math.min(dur, Number(to.value) || dur);
+      if (b - a < 0.2) { toast('La fin doit être après le début.'); return false; }
+      cur.deck.update(e.id, { from: a > 0.05 ? a : undefined, to: b < dur - 0.06 ? b : undefined } as Partial<El>, 'Découper');
+    } },
+  ], stop);
+}
+async function replaceAv(): Promise<void> {
+  const e = avSel();
+  const f = e && await pickAv(e.kind);
+  const a = f && await loadAv(f);
+  if (!e || !a) return;
+  if (a.kind !== e.kind) { toast(e.kind === 'video' ? 'Choisissez une vidéo.' : 'Choisissez un son.'); return; }
+  cur.deck.update(e.id, { media: a.media, poster: a.poster, dur: a.dur, name: a.name, from: undefined, to: undefined,
+    ...(a.kind === 'video' ? { h: Math.round(e.w * (a.h / a.w)) } : {}) } as Partial<El>, 'Remplacer le fichier');
+}
+function saveAv(): void {
+  const e = avSel(), f = e && getAv(e.media);
+  if (!e || !f) return;
+  const ext = avExt(f.mime);
+  void saveFile(`${e.name ?? 'media'}.${ext}`, f.blob, { description: e.kind === 'video' ? 'Vidéo' : 'Son', mime: f.mime, extensions: [`.${ext}`] });
+}
+
 function insertTable(): void {
   const rows = h('input', { type: 'number', class: 'ui-input', min: '1', max: '30', value: '4' }) as HTMLInputElement;
   const cols = h('input', { type: 'number', class: 'ui-input', min: '1', max: '12', value: '3' }) as HTMLInputElement;
@@ -393,7 +476,7 @@ function sizeDialog(): void {
   const w = h('input', { class: 'ui-input', value: String(cm(e.w)).replace('.', ',') }) as HTMLInputElement;
   const hh = h('input', { class: 'ui-input', value: String(cm(e.h)).replace('.', ',') }) as HTMLInputElement;
   const rot = num(e.rot ?? 0);
-  const keep = h('input', { type: 'checkbox', checked: e.type === 'image' }) as HTMLInputElement;
+  const keep = h('input', { type: 'checkbox', checked: e.type === 'image' || e.type === 'media' }) as HTMLInputElement;
   const ratio = e.w / Math.max(1, e.h);
   w.addEventListener('input', () => { if (keep.checked) hh.value = String(cm(fromCm(w.value) / ratio)).replace('.', ','); });
   hh.addEventListener('input', () => { if (keep.checked) w.value = String(cm(fromCm(hh.value) * ratio)).replace('.', ','); });
@@ -480,9 +563,27 @@ document.addEventListener('paste', (e) => {
   const file = [...dt.files].find((f) => f.type.startsWith('image/'));
   e.preventDefault();
   if (file) { void insertPicture(file); return; }
+  const av = [...dt.files].find(isAvFile);
+  if (av) { void insertAv('video', av); return; }
   const text = dt.getData('text/plain');
   if (clip && text === clip.stamp) { pasteEls(); return; }
   if (text.trim()) pasteText(text);
+});
+// Image, vidéo, son ou présentation glissés depuis l'explorateur de fichiers.
+document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  const list = [...(e.dataTransfer?.files ?? [])];
+  if (!list.length) return;
+  e.preventDefault();
+  if (showing || document.querySelector('.ui-overlay, .backstage')) return;
+  void (async () => {
+    for (const f of list) {
+      if (/\.(pptx|ppsx|odp)$/i.test(f.name)) await openData(f.name, await f.arrayBuffer());
+      else if (f.type.startsWith('image/')) await insertPicture(f);
+      else if (isAvFile(f)) await insertAv('video', f);
+      else toast(`« ${f.name} » : ce type de fichier ne peut pas être inséré.`);
+    }
+  })();
 });
 const isField = (n: Element | null) => !!n && (n instanceof HTMLInputElement || n instanceof HTMLTextAreaElement || n instanceof HTMLSelectElement || (n as HTMLElement).isContentEditable);
 
@@ -505,8 +606,9 @@ function setSize(s: SlideSize): void {
     pp.size = s;
     // Les objets sont mis à l'échelle en largeur et recentrés, comme « Ajuster » dans PowerPoint.
     for (const sl of pp.slides) for (const e of [...sl.elements, ...(sl.under ?? [])]) {
-      const nw = e.type === 'image' ? e.w * Math.min(1, k) : e.w * k;
-      const nh = e.type === 'image' ? e.h * Math.min(1, k) : e.h;
+      const ratio = e.type === 'image' || e.type === 'media';
+      const nw = ratio ? e.w * Math.min(1, k) : e.w * k;
+      const nh = ratio ? e.h * Math.min(1, k) : e.h;
       e.x = Math.round(e.x * k + (e.w * k - nw) / 2); e.w = Math.round(nw); e.h = Math.round(nh);
     }
   }, true);
@@ -653,8 +755,29 @@ function startShow(from = 0, presenter = false): void {
   editor.stopEdit();
   cur.deck.flush();
   if (cur.deck.pres.slides.every((s) => s.hidden)) { toast('Toutes les diapositives sont masquées.'); return; }
-  showing = new Slideshow(structuredClone(cur.deck.pres), from, { presenter, onExit: (i) => { showing = null; cur.deck.go(i); editor.setZoom('fit'); } });
+  showing = new Slideshow(structuredClone(cur.deck.pres), from, { presenter, onExit: (i) => {
+    showing = null;
+    void keepAwake();
+    android?.show?.(false);
+    if (android && history.state === 'diaporama') history.back();
+    cur.deck.go(i);
+    editor.setZoom('fit');
+  } });
+  void keepAwake();
+  // Android : barres du système masquées ; le bouton Retour termine le diaporama au lieu de quitter l'application.
+  android?.show?.(true);
+  if (android) history.pushState('diaporama', '');
 }
+window.addEventListener('popstate', () => showing?.exit());
+/** L'écran ne se met pas en veille pendant un diaporama. */
+let awake: WakeLockSentinel | null = null;
+async function keepAwake(): Promise<void> {
+  try {
+    if (showing && !document.hidden && (!awake || awake.released)) awake = await navigator.wakeLock?.request('screen') ?? null;
+    if (!showing && awake) { const a = awake; awake = null; await a.release(); }
+  } catch { /* refusé (batterie faible) ou non pris en charge */ }
+}
+document.addEventListener('visibilitychange', () => void keepAwake());
 function toggleHidden(): void {
   const idx = cur.deck.targets();
   const hide = !cur.deck.slide.hidden;
@@ -756,6 +879,7 @@ function elementMenu(x: number, y: number): void {
     { label: 'Dupliquer', action: duplicateSel },
     ...(isTextual(e) && els.length === 1 && !(e.type === 'shape' && isLine(e.shape)) ? [{ label: 'Modifier le texte', action: () => editor.startEdit(e.id, 'end') }] : []),
     ...(e.type === 'table' ? [{ label: 'Modifier le tableau…', action: () => editTable(e) }] : []),
+    ...(avSel() ? [{ label: 'Lire', action: () => avDialog('play') }, { label: 'Découper…', action: () => avDialog('trim') }] : []),
     ...(pic ? pictureTools.menu() : [{ label: 'Supprimer', action: () => cur.deck.removeSel() }]),
     { label: 'Premier plan', action: () => cur.deck.order('front') },
     { label: 'Arrière-plan', action: () => cur.deck.order('back') },
@@ -903,6 +1027,10 @@ const tabs: RibbonTab[] = [
     ] },
     { label: 'Tableaux', controls: [{ type: 'button', label: 'Tableau', icon: I.Table, size: 'large', action: insertTable }] },
     { label: 'Images', controls: [{ type: 'button', label: 'Images', icon: I.Image, size: 'large', action: () => void insertPicture() }] },
+    { label: 'Multimédia', controls: [
+      { type: 'button', label: 'Vidéo', icon: I.Film, size: 'large', action: () => void insertAv('video') },
+      { type: 'button', label: 'Audio', icon: I.Volume2, size: 'large', action: () => void insertAv('audio') },
+    ] },
     { label: 'Illustrations', controls: [{ type: 'button', label: 'Formes', icon: I.Shapes, size: 'large', action: () => shapePicker('Formes', insertShape) }] },
     { label: 'Texte', controls: [
       { type: 'button', label: 'Zone de texte', icon: I.TextCursorInput, size: 'large', action: insertTextBox },
@@ -1026,6 +1154,27 @@ const pictureTools = createPictureTools({
   replaceAll: (patches, label) => cur.deck.change(label, (p) => { for (const s of p.slides) for (const e of s.elements) { const x = patches.get(e.id); if (x) Object.assign(e, x); } }),
 });
 tabs.push(pictureTools.tab);
+tabs.push({ id: 'media', label: 'Lecture', contextual: () => !!avSel(), groups: [
+  { label: 'Aperçu', controls: [{ type: 'button', label: 'Lire', icon: I.Play, size: 'large', action: () => avDialog('play') }] },
+  { label: 'Modification', collapse: 2, controls: [
+    { type: 'button', label: 'Découper', icon: I.Scissors, size: 'large', action: () => avDialog('trim') },
+    { type: 'button', label: 'Image d’aperçu', icon: I.Image, size: 'large', isEnabled: () => avSel()?.kind === 'video', action: () => avDialog('poster') },
+  ] },
+  { label: 'Options de lecture', collapse: 1, controls: [
+    { type: 'select', label: 'Démarrage', width: 170, options: [{ value: 'click', label: 'Au clic sur l’objet' }, { value: 'auto', label: 'Automatiquement' }],
+      getValue: () => (avSel()?.auto ? 'auto' : 'click'), onChange: (v) => setAv({ auto: v === 'auto' || undefined }, 'Démarrage') },
+    { type: 'select', label: 'Volume', width: 100, options: [['1', 'Fort'], ['0.6', 'Moyen'], ['0.3', 'Faible'], ['0', 'Muet']].map(([value, label]) => ({ value, label })),
+      getValue: () => { const v = avSel()?.volume ?? 1; return v > 0.8 ? '1' : v > 0.45 ? '0.6' : v > 0.05 ? '0.3' : '0'; }, onChange: (v) => setAv({ volume: v === '1' ? undefined : Number(v) }, 'Volume') },
+    { type: 'button', label: 'Lire en boucle', icon: I.Repeat, showLabel: true, isActive: () => !!avSel()?.loop, action: () => setAv({ loop: !avSel()?.loop || undefined }, 'Lire en boucle') },
+    { type: 'button', label: 'Sur toutes les diapositives', icon: I.Layers, showLabel: true, isEnabled: () => avSel()?.kind === 'audio', isActive: () => !!avSel()?.across, action: () => setAv({ across: !avSel()?.across || undefined, ...(avSel()?.across ? {} : { auto: true }) }, 'Sur toutes les diapositives') },
+    { type: 'button', label: 'Masquer l’icône', icon: I.EyeOff, showLabel: true, isEnabled: () => avSel()?.kind === 'audio', isActive: () => !!avSel()?.hideIcon, action: () => setAv({ hideIcon: !avSel()?.hideIcon || undefined }, 'Masquer l’icône') },
+  ] },
+  { label: 'Fichier', collapse: 2, controls: [
+    { type: 'button', label: 'Remplacer', icon: I.RefreshCw, showLabel: true, action: () => void replaceAv() },
+    { type: 'button', label: 'Enregistrer le fichier', icon: I.FileDown, showLabel: true, action: saveAv },
+    { type: 'button', label: 'Taille et position', icon: I.Scaling, showLabel: true, action: sizeDialog },
+  ] },
+] });
 const ribbon = new Ribbon({ tabs, onFile: () => backstage() });
 shell.ribbonSlot.append(ribbon.el);
 
@@ -1128,10 +1277,10 @@ function printDialog(pdf = false): void {
   ]);
 }
 function runPrint(mode: PrintMode, hidden: boolean): void {
-  const done = buildPrint(cur.deck.pres, mode, hidden);
+  const done = buildPrint(cur.deck.pres, mode, hidden, !!android?.print);
   if (android?.print) {
     (window as unknown as { __diapoPrintDone?: () => void }).__diapoPrintDone = done;
-    setTimeout(() => android.print!(cur.name), 300);
+    setTimeout(() => android.print!(cur.name, mode === 'slides'), 300);
     return;
   }
   window.addEventListener('afterprint', done, { once: true });
@@ -1222,6 +1371,7 @@ document.addEventListener('keydown', (e) => {
   if ((e.key === 'Enter' || e.key === 'F2') && d.sel.length === 1) {
     const x = d.selected[0];
     if (x.type === 'table') return run(() => editTable(x));
+    if (x.type === 'media') return run(() => avDialog('play'));
     return run(() => editor.startEdit(x.id, 'all'));
   }
   // Une lettre tapée sur un objet sélectionné remplace son texte, comme dans PowerPoint.
@@ -1241,6 +1391,7 @@ function scheduleDraft(): void { clearTimeout(draftTimer); draftTimer = window.s
 function writeDraft(): Promise<void> {
   clearTimeout(draftTimer);
   const list = docs.filter(dirty).map((d) => ({ name: d.name, format: d.format, cur: d.deck.cur, pres: d.deck.pres }));
+  void saveDraftAv(list.map((d) => d.pres)).catch((e) => console.error(e));
   return list.length ? store.set('diapo.drafts', list) : store.remove('diapo.drafts');
 }
 window.addEventListener('beforeunload', (e) => { if (!leaving && docs.some(dirty)) e.preventDefault(); });
@@ -1300,7 +1451,7 @@ function backstage(): void {
       formatBtn('Raccourcis clavier', 'Les mêmes que PowerPoint ; ⌘ à la place de Ctrl sur iPad', I.Keyboard, shortcutsDialog),
       formatBtn('Rechercher une commande', 'Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)', I.Search, () => cmdSearch.focus())) },
     { label: 'À propos', icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, 'Diapo 0.1 — fait partie de la suite libre Texte, Tableur et Diapo.'),
+      h('p', {}, 'Diapo 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.'),
       h('p', {}, 'Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.'),
       h('p', {}, 'Ouvre et enregistre les présentations PowerPoint (.pptx) et OpenDocument (.odp). Exporte en PDF et en images.'),
       h('p', {}, 'Composants libres : TipTap, JSZip, html-to-image, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.')) },
@@ -1333,7 +1484,7 @@ const cmdSearch = createCommandSearch({
   onFindText: (q) => { findDialog(false); setTimeout(() => { const i = document.querySelector<HTMLInputElement>('.find-dlg input'); if (i) { i.value = q; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })); } }, 30); },
   synonyms: {
     'nouvelle diapositive': ['page', 'ajouter', 'slide'], 'à partir du début': ['présenter', 'lancer', 'projeter', 'plein écran'],
-    images: ['photo', 'illustration'], formes: ['rectangle', 'cercle', 'flèche', 'dessin'], 'zone de texte': ['texte', 'écrire'],
+    images: ['photo', 'illustration'], vidéo: ['film', 'mp4'], audio: ['son', 'musique', 'mp3'], formes: ['rectangle', 'cercle', 'flèche', 'dessin'], 'zone de texte': ['texte', 'écrire'],
     transitions: ['passage', 'effet'], animation: ['apparition', 'effet'], thèmes: ['modèle', 'couleurs', 'style'],
     'format de l’arrière-plan': ['fond', 'couleur de fond'], 'mode présentateur': ['notes', 'chronomètre'],
   },
@@ -1378,6 +1529,7 @@ Object.assign(window as object, { __diapoIncoming: () => void receiveAndroidFile
   type Draft = { name: string; format: SaveFormat; cur: number; pres: Presentation };
   const drafts = (await store.get<Draft[]>('diapo.drafts')) ?? [];
   if (drafts.length) {
+    await loadDraftAv(drafts.map((d) => d.pres)).catch((e) => console.error(e));
     const first = cur;
     for (const d of drafts) {
       const deck = new Deck(d.pres);
@@ -1392,6 +1544,7 @@ Object.assign(window as object, { __diapoIncoming: () => void receiveAndroidFile
     toast(drafts.length > 1 ? `${drafts.length} présentations non enregistrées ont été récupérées.` : 'Votre dernière présentation non enregistrée a été récupérée.', 4000);
   } else activate(cur);
   await receiveAndroidFile();
+  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast(`« ${name} » n’a pas pu être lu.`));
 })();
 
 // Pour les tests automatisés et le débogage.

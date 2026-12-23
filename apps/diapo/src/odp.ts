@@ -6,7 +6,7 @@ import JSZip from 'jszip';
 import { bakePicture, hasFx, type PicFx } from '@suite/ui';
 import { LAYOUTS, THEMES, layoutFrames, themeOf, type Theme } from './design';
 import {
-  SIZES, emptyHtml, uid, type Anim, type Background, type CustomTheme, type El, type LayoutKey, type Line, type PicEl, type Placeholder,
+  SIZES, emptyHtml, uid, type Anim, type Background, type CustomTheme, type El, type LayoutKey, type Line, type MediaEl, type PicEl, type Placeholder,
   type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition,
 } from './model';
 import { htmlToParas, parasToHtml, type Para, type Run } from './richtext';
@@ -14,6 +14,10 @@ import { isLine, shapePath } from './shapes';
 import { bytesToDataUrl, dataUrlBytes, mimeOf } from './media';
 import { mix, shade, textDefaults } from './render';
 import { PIC_MARK } from './pptx';
+import { audioIcon, avExt, avMime, getAv, probeAv, putAv } from './av';
+
+/** Préfixe du titre d'une vidéo ou d'un son : réglages que le format ne prévoit pas. */
+const AV_MARK = 'diapo-av:';
 
 const cm = (px: number) => `${(Math.round((px * 2.54 / 96) * 1000) / 1000)}cm`;
 const x = (s: string | number) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -207,7 +211,7 @@ function placeAttrs(e: { x: number; y: number; w: number; h: number; rot?: numbe
   return `${size} draw:transform="rotate (${(-t).toFixed(6)}) translate (${cm(tx)} ${cm(ty)})"`;
 }
 
-interface WCtx { st: Styles; zip: JSZip; files: string[]; n: { img: number; orig: number; id: number }; ids: Map<string, string> }
+interface WCtx { st: Styles; zip: JSZip; files: string[]; n: { img: number; orig: number; id: number }; ids: Map<string, string>; av: Map<string, string> }
 
 function bgFill(b: Background, c: WCtx, gradients: string[]): string {
   if (b.type === 'color') return `draw:fill="solid" draw:fill-color="${b.color}"`;
@@ -289,6 +293,28 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
     return `<draw:frame ${ids}${name} draw:style-name="${gs}"${e.ph ? ' presentation:class="graphic"' : ''} ${placeAttrs({ ...e, w, h: hh })}><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"><text:p/></draw:image>`
       + `${title ? `<svg:title>${x(title)}</svg:title>` : ''}${e.alt ? `<svg:desc>${x(e.alt)}</svg:desc>` : ''}</draw:frame>`;
   }
+  if (e.type === 'media') {
+    const f = getAv(e.media), bin = dataUrlBytes(e.poster);
+    if (!f || !bin) return '';
+    let path = c.av.get(e.media);
+    if (!path) {
+      path = `Media/media${c.av.size + 1}.${avExt(f.mime)}`;
+      c.av.set(e.media, path);
+      c.zip.file(path, f.blob, { compression: 'STORE' });
+      c.files.push(path);
+    }
+    const pic = `Pictures/image${c.n.img++}.${bin.ext}`;
+    c.zip.file(pic, bin.bytes);
+    c.files.push(pic);
+    const { kind, auto, loop, across, hideIcon, volume, from, to, dur } = e;
+    const gs = c.st.add('graphic', 'gr', '<style:graphic-properties draw:fill="none" draw:stroke="none"/>');
+    const v = volume ?? 1;
+    const param = (n: string, val: string) => `<draw:param draw:name="${n}" draw:value="${val}"/>`;
+    return `<draw:frame ${ids}${name} draw:style-name="${gs}" ${placeAttrs(e)}><draw:plugin xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad" draw:mime-type="application/vnd.sun.star.media">`
+      + `${param('Loop', String(!!loop))}${param('Mute', String(v === 0))}${param('VolumeDB', String(v > 0 ? Math.round(20 * Math.log10(v)) : 0))}${param('Zoom', 'Fit')}</draw:plugin>`
+      + `<draw:image xlink:href="${pic}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`
+      + `<svg:title>${x(AV_MARK + JSON.stringify({ kind, auto, loop, across, hideIcon, volume, from, to, dur }))}</svg:title>${e.alt ? `<svg:desc>${x(e.alt)}</svg:desc>` : ''}</draw:frame>`;
+  }
   // Tableau.
   const tb = e as TableEl;
   const total = tb.cols.reduce((a, b) => a + b, 0) || 1;
@@ -310,7 +336,10 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
 
 function animXml(s: Slide, ids: Map<string, string>): string {
   const list = s.elements.filter((e) => e.anim && ids.has(e.id)).sort((a, b) => a.anim!.order - b.anim!.order);
-  if (!list.length) return '';
+  const autos = s.elements.filter((e) => e.type === 'media' && e.auto && ids.has(e.id));
+  if (!list.length && !autos.length) return '';
+  const first = autos.length ? `<anim:par smil:begin="next"><anim:par smil:begin="0s">${autos.map((e) =>
+    `<anim:par smil:begin="0s" smil:fill="hold" presentation:node-type="with-previous" presentation:preset-class="media-call" presentation:preset-id="ooo-media-start"><anim:command smil:targetElement="${ids.get(e.id)}" anim:command="play"/></anim:par>`).join('')}</anim:par></anim:par>` : '';
   const groups: { e: El; a: Anim; delay: number }[][] = [];
   for (const e of list) {
     const a = e.anim!;
@@ -344,7 +373,7 @@ function animXml(s: Slide, ids: Map<string, string>): string {
     const auto = gi === 0 && (g[0].a.trigger ?? 'click') !== 'click';
     return `<anim:par smil:begin="${auto ? 'next' : 'indefinite'}">${inner}</anim:par>`;
   }).join('');
-  return `<anim:par presentation:node-type="timing-root"><anim:seq presentation:node-type="main-sequence">${seq}</anim:seq></anim:par>`;
+  return `<anim:par presentation:node-type="timing-root"><anim:seq presentation:node-type="main-sequence">${first}${seq}</anim:seq></anim:par>`;
 }
 
 function footerEls(p: Presentation, s: Slide, t: Theme): TextEl[] {
@@ -368,8 +397,8 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
   const ms = new Styles();
   const files: string[] = [];
   const named: string[] = [];
-  const c: WCtx = { st, zip, files, n: { img: 1, orig: 1, id: 1 }, ids: new Map() };
-  const mc: WCtx = { st: ms, zip, files, n: c.n, ids: new Map() };
+  const c: WCtx = { st, zip, files, n: { img: 1, orig: 1, id: 1 }, ids: new Map(), av: new Map() };
+  const mc: WCtx = { st: ms, zip, files, n: c.n, ids: new Map(), av: c.av };
   const key = t.key === 'custom' ? 'fichier' : t.key;
 
   // ----- Masques : contenu et titre (fond et décor propres) -----
@@ -441,7 +470,7 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
   zip.file('META-INF/manifest.xml', `${HEAD}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">`
     + '<manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="application/vnd.oasis.opendocument.presentation"/>'
     + ['content.xml', 'styles.xml', 'meta.xml'].map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="text/xml"/>`).join('')
-    + files.map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="${mimeOf(f)}"/>`).join('') + '</manifest:manifest>');
+    + files.map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="${f.startsWith('Media/') ? avMime(f) : mimeOf(f)}"/>`).join('') + '</manifest:manifest>');
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.oasis.opendocument.presentation', compression: 'DEFLATE' });
 }
 
@@ -521,6 +550,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
     for (const sec of ['styles', 'automatic-styles']) for (const r of all(d, sec)) { book.add(r); book.addLists(r); }
   }
   const media = new Map<string, string>();
+  const avIds = new Map<string, string>();
   const mediaUrl = async (p: string): Promise<string | null> => {
     const path = p.replace(/^\.\//, '');
     if (media.has(path)) return media.get(path)!;
@@ -731,6 +761,30 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
           else if (cls === 'date-time') footer.date = true;
           else if (cls === 'footer') { const tx = (tb?.textContent ?? '').trim(); if (tx) footer.text = tx; }
           continue;
+        }
+        const plug = ch1(e, 'plugin');
+        if (plug && !inherited) {
+          const path = (at(plug, 'xlink', 'href') ?? '').replace(/^\.\//, '');
+          const file = path ? zip.file(path) : null;
+          if (file) {
+            const mime = avMime(path);
+            if (!avIds.has(path)) avIds.set(path, putAv(new Blob([await file.async('arraybuffer')], { type: mime }), mime));
+            const pic = img ? at(img, 'xlink', 'href') : null;
+            const param = (n: string) => [...plug.children].find((k) => at(k, 'draw', 'name') === n)?.getAttribute('draw:value');
+            const db = Number(param('VolumeDB') ?? 0);
+            const me: MediaEl = { id, type: 'media', kind: mime.startsWith('audio') ? 'audio' : 'video', media: avIds.get(path)!, poster: (pic ? await mediaUrl(pic) : null) ?? '', x: b.x, y: b.y, w: b.w, h: b.h, rot: b.rot, name,
+              alt: ch1(e, 'desc')?.textContent || undefined, loop: param('Loop') === 'true' || undefined, volume: param('Mute') === 'true' ? 0 : db < 0 ? 10 ** (db / 20) : undefined };
+            const title = ch1(e, 'title')?.textContent ?? '';
+            if (title.startsWith(AV_MARK)) { try { Object.assign(me, JSON.parse(title.slice(AV_MARK.length))); } catch { /* titre ordinaire */ } }
+            const url = getAv(me.media)!.url;
+            const p = me.dur && me.poster ? null : await probeAv(url, me.kind).catch(() => null);
+            me.dur ??= p?.dur;
+            me.poster ||= p?.poster ?? audioIcon();
+            if (!p && !me.dur) warnings.add(`« ${name ?? 'un média'} » est dans un format que cet appareil ne lit pas (il est conservé)`);
+            out.push(me);
+            continue;
+          }
+          warnings.add('certaines vidéos ou sons sont liés à un fichier extérieur');
         }
         if (img && !tbl) {
           const href = at(img, 'xlink', 'href');

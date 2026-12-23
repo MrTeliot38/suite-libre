@@ -315,7 +315,7 @@ export class SlideEditor {
     let w = Math.max(8, e0.w + g.dx * lx), hh = Math.max(8, e0.h + g.dy * ly);
     if (!g.dx) w = e0.w;
     if (!g.dy) hh = e0.h;
-    const keep = g.dx && g.dy && (ev.shiftKey !== (e0.type === 'image'));
+    const keep = g.dx && g.dy && (ev.shiftKey !== (e0.type === 'image' || e0.type === 'media'));
     if (keep) {
       const k = Math.max(w / e0.w, hh / e0.h);
       w = Math.max(8, e0.w * k); hh = Math.max(8, e0.h * k);

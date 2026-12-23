@@ -1,0 +1,6 @@
+{
+  "_aide": "Valeurs à recopier depuis Partner Center : Gestion des produits › Identité du produit (voir docs/microsoft-store.md).",
+  "publisher": "CN=A-REMPLACER",
+  "publisherDisplayName": "A-REMPLACER",
+  "identites": { "texte": "A-REMPLACER.Texte", "tableur": "A-REMPLACER.Tableur", "diapo": "A-REMPLACER.Diapo" }
+}

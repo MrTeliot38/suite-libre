@@ -5,6 +5,7 @@ import { h, icon } from '@suite/ui';
 import * as I from 'lucide';
 import { SIZES, type Anim, type Presentation, type Slide, type Transition } from './model';
 import { fitTexts, renderSlide } from './render';
+import { mountPlayer, type Player } from './av';
 
 interface Group { ids: string[]; anims: Map<string, Anim> }
 
@@ -49,6 +50,9 @@ export class Slideshow {
   private presenter: { root: HTMLElement; cur: HTMLElement; next: HTMLElement; notes: HTMLElement; count: HTMLElement; clock: HTMLElement; elapsed: HTMLElement; fontSize: number } | null = null;
   private keyHandler = (e: KeyboardEvent) => this.key(e);
   private resizeHandler = () => this.fitAll();
+  private players: Player[] = [];
+  /** Sons qui continuent d'une diapositive à l'autre. */
+  private background: Player[] = [];
   private touch: { x: number; y: number; t: number } | null = null;
 
   constructor(private pres: Presentation, from: number, private opts: { presenter?: boolean; onExit: (lastIndex: number) => void }) {
@@ -123,8 +127,10 @@ export class Slideshow {
     this.step = revealAll ? this.groups.length : 0;
     // Objets animés cachés jusqu'à leur tour.
     if (!revealAll) for (const g of this.groups) for (const id of g.ids) view.querySelector<HTMLElement>(`.el[data-id="${id}"]`)?.classList.add('anim-hidden');
+    this.dropPlayers(s);
     this.stage.append(view);
     this.current = view;
+    this.mountPlayers(s, view);
     this.i = i;
     this.fitAll();
     fitTexts(view);
@@ -135,7 +141,10 @@ export class Slideshow {
     if (fresh) this.started = Date.now();
     // Les animations « avec » ou « après » la précédente, en tête, démarrent seules.
     const first = this.groups[0];
+    const shown = this.current;
     const after = () => {
+      if (this.current !== shown) return;
+      for (const p of this.players) if (p.el.auto && !p.el.anim && p.node.paused) p.play();
       if (!revealAll && first && first.anims.get(first.ids[0])?.trigger && first.anims.get(first.ids[0])!.trigger !== 'click') this.play();
       else this.scheduleAuto();
     };
@@ -174,7 +183,11 @@ export class Slideshow {
       const n = this.current.querySelector<HTMLElement>(`.el[data-id="${id}"]`);
       if (!n) continue;
       if (a.trigger === 'after') delay += a.dur ?? 500;
-      setTimeout(() => animateIn(n, a), a.trigger === 'after' ? delay - (a.dur ?? 500) : delay);
+      setTimeout(() => {
+        animateIn(n, a);
+        const p = this.players.find((x) => x.el.id === id);
+        if (p?.el.auto) p.play();
+      }, a.trigger === 'after' ? delay - (a.dur ?? 500) : delay);
     }
     const next = this.groups[this.step];
     const nextAnim = next?.anims.get(next.ids[0]);
@@ -204,8 +217,38 @@ export class Slideshow {
   }
   goTo(i: number): void { if (i >= 0 && i < this.slides.length) this.show(i, true); }
 
+  // ---------- Vidéos et sons ----------
+  private dropPlayers(next?: Slide): void {
+    for (const p of this.players) {
+      // Un son « sur toutes les diapositives » déjà lancé continue ; il reprend sa place si l'on revient à sa diapositive.
+      if (next && p.el.across && !p.node.paused) {
+        // Un lecteur retiré de la page s'arrête : on le garde, invisible, dans le diaporama.
+        p.node.hidden = true;
+        this.root.append(p.node);
+        this.background.push(p);
+      } else p.dispose();
+    }
+    this.players = [];
+    if (!next) { for (const p of this.background) { p.dispose(); p.node.remove(); } this.background = []; }
+  }
+  private mountPlayers(s: Slide, view: HTMLElement): void {
+    for (const e of s.elements) {
+      if (e.type !== 'media' || this.background.some((p) => p.el.id === e.id)) continue;
+      const host = view.querySelector<HTMLElement>(`.el[data-id="${e.id}"]`);
+      const p = host && mountPlayer(host, e);
+      if (!p) continue;
+      if (e.kind === 'audio' && e.hideIcon) host.classList.add('av-hidden');
+      this.players.push(p);
+    }
+  }
+  private toggleMedia(id?: string): void {
+    const p = id ? this.players.find((x) => x.el.id === id) : this.players.find((x) => !x.node.paused) ?? this.players[0] ?? this.background.at(-1);
+    p?.toggle();
+  }
+
   private end(): void {
     clearTimeout(this.autoTimer);
+    this.dropPlayers();
     this.ended = true;
     this.root.classList.add('ended');
     this.current?.remove();
@@ -222,6 +265,7 @@ export class Slideshow {
   exit(): void {
     clearInterval(this.timer);
     clearTimeout(this.autoTimer);
+    this.dropPlayers();
     document.removeEventListener('keydown', this.keyHandler, true);
     window.removeEventListener('resize', this.resizeHandler);
     document.removeEventListener('fullscreenchange', this.onFs);
@@ -235,6 +279,7 @@ export class Slideshow {
   private key(e: KeyboardEvent): void {
     e.stopPropagation();
     const k = e.key;
+    if (e.altKey && k.toLowerCase() === 'p') { e.preventDefault(); this.toggleMedia(); return; }
     if (k === 'Escape') { e.preventDefault(); if (this.tool !== 'none') this.setTool('none'); else this.exit(); return; }
     if (/^\d$/.test(k)) { this.typed += k; return; }
     if (k === 'Enter' && this.typed) { e.preventDefault(); this.goTo(Number(this.typed) - 1); this.typed = ''; return; }
@@ -278,6 +323,9 @@ export class Slideshow {
     }
     if (this.tool === 'eraser') { view.setPointerCapture(e.pointerId); this.erase(this.inkPt(e)); this.drawing = { tool: 'eraser', pts: [] }; return; }
     if (this.tool === 'laser') return;
+    // Clic sur une vidéo ou un son : lecture ou pause, sans changer de diapositive.
+    const av = (e.target as HTMLElement).closest<HTMLElement>('.el-media.live');
+    if (av) { if (!(e.target as HTMLElement).closest('.av-bar')) this.toggleMedia(av.dataset.id); return; }
     if (e.pointerType === 'touch') { this.touch = { x: e.clientX, y: e.clientY, t: Date.now() }; return; }
     this.next();
   }

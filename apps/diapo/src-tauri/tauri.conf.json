@@ -1,0 +1,38 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Diapo",
+  "version": "0.2.0",
+  "identifier": "org.suitelibre.diapo",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5175",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      { "label": "main", "title": "Diapo", "width": 1280, "height": 820, "minWidth": 360, "minHeight": 480, "dragDropEnabled": false }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' ipc: http://ipc.localhost data:; worker-src 'self' blob:; font-src 'self' data:; media-src 'self' blob:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["msi", "nsis"],
+    "category": "Productivity",
+    "shortDescription": "Présentations libres et hors ligne",
+    "copyright": "Logiciel libre — MPL-2.0",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
+    "fileAssociations": [
+      { "ext": ["pptx"], "name": "Présentation PowerPoint", "description": "Présentation PowerPoint", "role": "Editor", "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation" },
+      { "ext": ["ppsx"], "name": "Diaporama PowerPoint", "description": "Diaporama PowerPoint", "role": "Editor", "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.slideshow" },
+      { "ext": ["odp"], "name": "Présentation OpenDocument", "description": "Présentation OpenDocument", "role": "Editor", "mimeType": "application/vnd.oasis.opendocument.presentation" }
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "embedBootstrapper" },
+      "wix": { "language": "fr-FR" },
+      "nsis": { "languages": ["French"], "installMode": "currentUser" }
+    }
+  }
+}

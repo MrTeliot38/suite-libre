@@ -7,13 +7,14 @@ import JSZip from 'jszip';
 import { bakePicture, drawingMlFx, hasFx, type PicFx } from '@suite/ui';
 import { LAYOUTS, THEMES, layoutFrames, themeOf, type Theme } from './design';
 import {
-  SIZES, emptyHtml, uid, type Anim, type Background, type CustomTheme, type El, type LayoutKey, type Line, type PicEl, type Placeholder,
+  SIZES, emptyHtml, uid, type Anim, type Background, type CustomTheme, type El, type LayoutKey, type Line, type MediaEl, type PicEl, type Placeholder,
   type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition,
 } from './model';
 import { htmlToParas, parasToHtml, type Para, type Run } from './richtext';
 import { isLine } from './shapes';
 import { bytesToDataUrl, dataUrlBytes, mimeOf } from './media';
 import { mix } from './render';
+import { audioIcon, avExt, avMime, getAv, probeAv, putAv } from './av';
 
 const EMU = 9525;
 const emu = (px: number) => Math.round(px * EMU);
@@ -101,7 +102,7 @@ function phXml(ph: Placeholder): string {
   }
 }
 
-interface Ctx { media: { name: string; data: Uint8Array }[]; rels: { id: string; type: string; target: string }[]; id: number; mediaNo: { n: number }; origNo: { n: number }; spids: Map<string, number> }
+interface Ctx { media: { name: string; data: Uint8Array | Blob }[]; av?: Map<string, string>; rels: { id: string; type: string; target: string }[]; id: number; mediaNo: { n: number }; origNo: { n: number }; spids: Map<string, number> }
 
 async function picXml(e: PicEl, ctx: Ctx): Promise<string> {
   let src = e.src;
@@ -128,6 +129,30 @@ async function picXml(e: PicEl, ctx: Ctx): Promise<string> {
   ctx.spids.set(e.id, id);
   return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${x(e.name ?? `Image ${id}`)}"${e.alt ? ` descr="${x(e.alt)}"` : ''}${title ? ` title="${x(title)}"` : ''}/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr>${e.ph ? phXml(e.ph) : ''}</p:nvPr></p:nvPicPr>`
     + `<p:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm({ ...e, w, h: hh })}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
+}
+
+/** Vidéo ou son : une image d'aperçu, liée au fichier (lien Office 2007 et média Office 2010). */
+function mediaXml(e: MediaEl, ctx: Ctx): string {
+  const f = getAv(e.media), bin = dataUrlBytes(e.poster);
+  if (!f || !bin) return '';
+  const pic = `image${ctx.mediaNo.n++}.${bin.ext}`;
+  ctx.media.push({ name: pic, data: bin.bytes });
+  // Un même fichier utilisé plusieurs fois n'est écrit qu'une fois.
+  let file = ctx.av!.get(e.media);
+  if (!file) {
+    file = `media${ctx.av!.size + 1}.${avExt(f.mime)}`;
+    ctx.av!.set(e.media, file);
+    ctx.media.push({ name: file, data: f.blob });
+  }
+  const rel = (type: string, target: string) => { const id = `rId${ctx.rels.length + 1}`; ctx.rels.push({ id, type, target: `../media/${target}` }); return id; };
+  const link = rel(e.kind, file), embed = rel('http://schemas.microsoft.com/office/2007/relationships/media', file), img = rel('image', pic);
+  const id = ctx.id++;
+  ctx.spids.set(e.id, id);
+  const ms = (s: number) => Math.max(0, Math.round(s * 1000));
+  const trim = e.from !== undefined || e.to !== undefined ? `<p14:trim${e.from ? ` st="${ms(e.from)}"` : ''}${e.to !== undefined && e.dur ? ` end="${ms(e.dur - e.to)}"` : ''}/>` : '';
+  return `<p:pic><p:nvPicPr><p:cNvPr id="${id}" name="${x(e.name ?? (e.kind === 'video' ? `Vidéo ${id}` : `Son ${id}`))}"${e.alt ? ` descr="${x(e.alt)}"` : ''}><a:hlinkClick r:id="" action="ppaction://media"/></p:cNvPr><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>`
+    + `<p:nvPr><a:${e.kind}File r:link="${link}"/><p:extLst><p:ext uri="{DAA4B4D4-6D71-4841-9C94-3DE7FCFB9230}"><p14:media xmlns:p14="http://schemas.microsoft.com/office/powerpoint/2010/main" r:embed="${embed}">${trim}</p14:media></p:ext></p:extLst></p:nvPr></p:nvPicPr>`
+    + `<p:blipFill><a:blip r:embed="${img}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(e)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`;
 }
 
 function shapeXml(e: ShapeEl, t: Theme, ctx: Ctx): string {
@@ -190,7 +215,8 @@ function tableXml(e: TableEl, t: Theme, ctx: Ctx): string {
 /** Animations d'entrée (p:timing), regroupées par clic comme dans PowerPoint. */
 function timingXml(s: Slide, spids: Map<string, number>): string {
   const list = s.elements.filter((e) => e.anim && spids.has(e.id)).sort((a, b) => a.anim!.order - b.anim!.order);
-  if (!list.length) return '';
+  const avs = s.elements.filter((e): e is MediaEl => e.type === 'media' && spids.has(e.id));
+  if (!list.length && !avs.length) return '';
   let id = 3;
   type G = { effects: { e: El; a: Anim; delay: number }[] }[];
   const groups: G = [];
@@ -228,7 +254,13 @@ function timingXml(s: Slide, spids: Map<string, number>): string {
     }
     return `<p:par><p:cTn id="${outer}" presetID="${pid}" presetClass="entr" presetSubtype="${sub}" fill="hold"${e.type === 'text' || e.type === 'shape' ? ' grpId="0"' : ''} nodeType="${node}"><p:stCondLst><p:cond delay="${delay}"/></p:stCondLst><p:childTnLst>${body}</p:childTnLst></p:cTn></p:par>`;
   };
-  const seq = groups.map((g, gi) => {
+  // Vidéos et sons à démarrage automatique : lancés à l'arrivée sur la diapositive.
+  const autos = avs.filter((e) => e.auto);
+  const lead = groups.length > 0 && (groups[0].effects[0].a.trigger ?? 'click') !== 'click';
+  const autoXml = () => (autos.length ? `<p:par><p:cTn id="${id++}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>${autos.map((e, k) =>
+    `<p:par><p:cTn id="${id++}" presetID="1" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="${k ? 'withEffect' : 'afterEffect'}"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="playFrom(0.0)"><p:cBhvr><p:cTn id="${id++}" dur="${Math.max(1, Math.round(((e.to ?? e.dur ?? 1) - (e.from ?? 0)) * 1000))}" fill="hold"/>${tgt(spids.get(e.id)!)}</p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>`).join('')}</p:childTnLst></p:cTn></p:par>` : '');
+  const first = autos.length && !lead ? `<p:par><p:cTn id="${id++}" fill="hold"><p:stCondLst><p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond></p:stCondLst><p:childTnLst>${autoXml()}</p:childTnLst></p:cTn></p:par>` : '';
+  const seq = first + groups.map((g, gi) => {
     const gid = id++;
     // Effets regroupés par instant de départ (avec la précédente : même instant ; après : instant suivant).
     const byDelay = new Map<number, typeof g.effects>();
@@ -240,11 +272,25 @@ function timingXml(s: Slide, spids: Map<string, number>): string {
     }).join('');
     const auto = gi === 0 && (g.effects[0].a.trigger ?? 'click') !== 'click';
     const cond = auto ? '<p:cond delay="indefinite"/><p:cond evt="onBegin" delay="0"><p:tn val="2"/></p:cond>' : '<p:cond delay="indefinite"/>';
-    return `<p:par><p:cTn id="${gid}" fill="hold"><p:stCondLst>${cond}</p:stCondLst><p:childTnLst>${inner}</p:childTnLst></p:cTn></p:par>`;
+    return `<p:par><p:cTn id="${gid}" fill="hold"><p:stCondLst>${cond}</p:stCondLst><p:childTnLst>${gi === 0 && lead ? autoXml() : ''}${inner}</p:childTnLst></p:cTn></p:par>`;
   }).join('');
   const bld = list.filter((e) => e.type === 'text' || e.type === 'shape').map((e) => `<p:bldP spid="${spids.get(e.id)}" grpId="0"${e.type === 'shape' ? ' animBg="1"' : ''}/>`).join('');
+  // Un clic sur l'objet le lit ou le met en pause ; le nœud média porte le volume et la boucle.
+  const clicks = avs.map((e) => {
+    const sp = tgt(spids.get(e.id)!);
+    const on = (evt: string) => `<p:cond evt="${evt}" delay="0">${sp}</p:cond>`;
+    return `<p:seq concurrent="1" nextAc="seek"><p:cTn id="${id++}" restart="whenNotActive" fill="hold" evtFilter="cancelBubble" nodeType="interactiveSeq"><p:stCondLst>${on('onClick')}</p:stCondLst><p:endSync evt="end" delay="0"><p:rtn val="all"/></p:endSync><p:childTnLst>`
+      + `<p:par><p:cTn id="${id++}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:par><p:cTn id="${id++}" fill="hold"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst>`
+      + `<p:par><p:cTn id="${id++}" presetID="2" presetClass="mediacall" presetSubtype="0" fill="hold" nodeType="clickEffect"><p:stCondLst><p:cond delay="0"/></p:stCondLst><p:childTnLst><p:cmd type="call" cmd="togglePause"><p:cBhvr><p:cTn id="${id++}" dur="1" fill="hold"/>${sp}</p:cBhvr></p:cmd></p:childTnLst></p:cTn></p:par>`
+      + `</p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn></p:par></p:childTnLst></p:cTn><p:nextCondLst>${on('onClick')}</p:nextCondLst></p:seq>`;
+  }).join('');
+  const nodes = avs.map((e) => {
+    const v = e.volume ?? 1;
+    return `<p:${e.kind}><p:cMediaNode vol="${Math.round(v * 80000)}"${v === 0 ? ' mute="1"' : ''}${e.across ? ' numSld="999"' : ''}${e.hideIcon ? ' showWhenStopped="0"' : ''}><p:cTn id="${id++}"${e.loop ? ' repeatCount="indefinite"' : ''} fill="hold" display="0"><p:stCondLst><p:cond delay="indefinite"/></p:stCondLst>${e.kind === 'audio' ? '<p:endCondLst><p:cond evt="onStopAudio" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:endCondLst>' : ''}</p:cTn>${tgt(spids.get(e.id)!)}</p:cMediaNode></p:${e.kind}>`;
+  }).join('');
+  if (!seq) return `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst>${clicks}${nodes}</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>`;
   return `<p:timing><p:tnLst><p:par><p:cTn id="1" dur="indefinite" restart="never" nodeType="tmRoot"><p:childTnLst><p:seq concurrent="1" nextAc="seek"><p:cTn id="2" dur="indefinite" nodeType="mainSeq"><p:childTnLst>${seq}</p:childTnLst></p:cTn>`
-    + '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq></p:childTnLst></p:cTn></p:par></p:tnLst>'
+    + '<p:prevCondLst><p:cond evt="onPrev" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:prevCondLst><p:nextCondLst><p:cond evt="onNext" delay="0"><p:tgtEl><p:sldTgt/></p:tgtEl></p:cond></p:nextCondLst></p:seq>' + `${clicks}${nodes}</p:childTnLst></p:cTn></p:par></p:tnLst>`
     + `${bld ? `<p:bldLst>${bld}</p:bldLst>` : ''}</p:timing>`;
 }
 
@@ -321,6 +367,7 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
   const n = pres.slides.length;
   const media: Ctx['media'] = [];
   const mediaNo = { n: 1 }, origNo = { n: 1 };
+  const av = new Map<string, string>();
   const over: string[] = [];
   const ct = 'application/vnd.openxmlformats-officedocument.presentationml';
 
@@ -380,13 +427,14 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
   for (let i = 0; i < n; i++) {
     const s = pres.slides[i];
     const li = Math.max(0, LAYOUTS.findIndex((l) => l.key === s.layout));
-    const ctx: Ctx = { media, rels: [{ id: 'rId1', type: 'slideLayout', target: `../slideLayouts/slideLayout${li + 1}.xml` }], id: 2, mediaNo, origNo, spids: new Map() };
+    const ctx: Ctx = { media, rels: [{ id: 'rId1', type: 'slideLayout', target: `../slideLayouts/slideLayout${li + 1}.xml` }], av, id: 2, mediaNo, origNo, spids: new Map() };
     const parts: string[] = [];
     for (const e of [...(s.under ?? []), ...s.elements, ...footerEls(pres, s)]) {
       if (e.type === 'text') parts.push(textXml(e, ctx, i + 1, pres.footer));
       else if (e.type === 'shape') parts.push(shapeXml(e, t, ctx));
       else if (e.type === 'image') parts.push(await picXml(e, ctx));
       else if (e.type === 'table') parts.push(tableXml(e, t, ctx));
+      else if (e.type === 'media') parts.push(mediaXml(e, ctx));
     }
     const bg = s.bg ? await bgRef(s.bg, ctx) : '';
     ctx.rels.push({ id: `rId${ctx.rels.length + 200}`, type: 'notesSlide', target: `../notesSlides/notesSlide${i + 1}.xml` });
@@ -402,7 +450,8 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
     zip.file(`ppt/notesSlides/_rels/notesSlide${i + 1}.xml.rels`, rels([{ id: 'rId1', type: 'notesMaster', target: '../notesMasters/notesMaster1.xml' }, { id: 'rId2', type: 'slide', target: `../slides/slide${i + 1}.xml` }]));
     over.push(`<Override PartName="/ppt/notesSlides/notesSlide${i + 1}.xml" ContentType="${ct}.notesSlide+xml"/>`);
   }
-  for (const m of media) zip.file(`ppt/media/${m.name}`, m.data);
+  // Les vidéos et les sons sont déjà compressés : rangés tels quels.
+  for (const m of media) zip.file(`ppt/media/${m.name}`, m.data, m.data instanceof Blob ? { compression: 'STORE' } : undefined);
 
   // ----- Présentation -----
   const presRels = [{ id: 'rId1', type: 'slideMaster', target: 'slideMasters/slideMaster1.xml' },
@@ -430,6 +479,7 @@ export async function writePptx(pres: Presentation): Promise<Blob> {
   zip.file('[Content_Types].xml', `${HEAD}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">`
     + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'
     + '<Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="jpg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Default Extension="svg" ContentType="image/svg+xml"/><Default Extension="bmp" ContentType="image/bmp"/><Default Extension="webp" ContentType="image/webp"/>'
+    + [...new Set([...av.entries()].map(([id, f]) => `<Default Extension="${f.split('.').pop()}" ContentType="${getAv(id)!.mime}"/>`))].join('')
     + `<Override PartName="/ppt/presentation.xml" ContentType="${ct}.presentation.main+xml"/>${over.join('')}`
     + `<Override PartName="/ppt/presProps.xml" ContentType="${ct}.presProps+xml"/><Override PartName="/ppt/viewProps.xml" ContentType="${ct}.viewProps+xml"/><Override PartName="/ppt/tableStyles.xml" ContentType="${ct}.tableStyles+xml"/>`
     + '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/></Types>');
@@ -581,6 +631,7 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
   };
   const relOf = (p: Part, type: string) => [...p.rels.values()].find((r) => r.type.endsWith(`/${type}`));
   const media = new Map<string, string>();
+  const avIds = new Map<string, string>();
   const mediaUrl = async (p: string): Promise<string | null> => {
     if (media.has(p)) return media.get(p)!;
     const f = zip.file(p);
@@ -920,7 +971,23 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
           const r = owner.rels.get(rid);
           const xf = xfOf(el, ph);
           if (!r || !xf) continue;
-          if (desc(el, 'videoFile') || desc(el, 'audioFile') || desc(el, 'media')) warnings.add('les vidéos et les sons ne sont pas pris en charge (leur image est gardée)');
+          const avLink = desc(el, 'videoFile') ?? desc(el, 'audioFile'), avEmbed = desc(el, 'media');
+          if ((avLink || avEmbed) && !inherited) {
+            const at = [avEmbed?.getAttribute('r:embed'), avLink?.getAttribute('r:link')].map((k) => (k ? owner.rels.get(k)?.target : '')).find((k) => k && zip.file(k));
+            if (!at) warnings.add('certaines vidéos ou sons sont liés à un fichier extérieur (leur image est gardée)');
+            else {
+              const bx = boxOf(xf, tf);
+              const id = uid();
+              ids.set(spid, id);
+              const mime = avMime(at);
+              const kind = mime.startsWith('audio') || desc(el, 'audioFile') ? 'audio' as const : 'video' as const;
+              if (!avIds.has(at)) avIds.set(at, putAv(new Blob([await zip.file(at)!.async('arraybuffer')], { type: mime }), mime));
+              const tr = desc(avEmbed, 'trim');
+              out.push({ id, type: 'media', kind, media: avIds.get(at)!, poster: (await mediaUrl(r.target)) ?? audioIcon(), x: bx.x, y: bx.y, w: bx.w, h: bx.h, rot: bx.rot,
+                alt: cNvPr?.getAttribute('descr') || undefined, name: elName, from: num(tr?.getAttribute('st')) / 1000 || undefined, to: tr?.getAttribute('end') ? -num(tr.getAttribute('end')) / 1000 : undefined });
+              continue;
+            }
+          }
           let src = await mediaUrl(r.target);
           if (!src) continue;
           const b = boxOf(xf, tf);
@@ -1031,7 +1098,27 @@ export async function readPptx(data: ArrayBuffer): Promise<{ pres: Presentation;
         const durs = [...ctn.getElementsByTagName('*')].filter((n) => n.localName === 'cTn').map((n) => num(n.getAttribute('dur'))).filter((d) => d > 1);
         el.anim = { effect, order: ++order, trigger: node === 'withEffect' ? 'with' : node === 'afterEffect' ? 'after' : 'click', dur: durs.length ? Math.max(...durs) : 500 };
       }
-      if (timing.getElementsByTagName('*').length && !order) { /* animations non reconnues (sorties, trajectoires) */ }
+      // Vidéos et sons : volume, boucle, démarrage automatique.
+      const avOf = (n: Element) => { const e = elements.find((k) => k.id === ids.get(desc(n, 'spTgt')?.getAttribute('spid') ?? '')); return e?.type === 'media' ? e : undefined; };
+      for (const n of timing.getElementsByTagName('*')) {
+        if (n.localName === 'cMediaNode') {
+          const e = avOf(n);
+          if (!e) continue;
+          const v = n.getAttribute('mute') === '1' ? 0 : Math.min(1, num(n.getAttribute('vol'), 50000) / 80000);
+          if (v < 1) e.volume = v;
+          if (num(n.getAttribute('numSld'), 1) > 1) e.across = true;
+          if (n.getAttribute('showWhenStopped') === '0') e.hideIcon = true;
+          if (kid(n, 'cTn')?.getAttribute('repeatCount') === 'indefinite') e.loop = true;
+        } else if (n.localName === 'cTn' && n.getAttribute('presetClass') === 'mediacall' && /^play/.test(desc(n, 'cmd')?.getAttribute('cmd') ?? '') && n.getAttribute('nodeType') !== 'clickEffect') {
+          const e = avOf(n);
+          if (e) e.auto = true;
+        }
+      }
+    }
+    // Durée du fichier ; la fin du découpage est notée par rapport à elle.
+    for (const e of elements) if (e.type === 'media') {
+      try { e.dur = (await probeAv(getAv(e.media)!.url, 'audio')).dur; } catch { warnings.add(`« ${e.name ?? 'un média'} » est dans un format que cet appareil ne lit pas (il est conservé)`); }
+      if (e.to !== undefined) e.to = e.dur ? e.dur + e.to : undefined;
     }
     if (desc(sroot, 'oleObj')) warnings.add('les objets incorporés ne sont pas pris en charge');
     shapeNo += elements.length;

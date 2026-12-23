@@ -7,7 +7,7 @@ import {
   Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme as applyUiTheme, getTheme, APP_COLORS,
   createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode,
 } from '@suite/ui';
-import { openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
+import { receiveSystemFiles, openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 import * as I from 'lucide';
 import { generateHTML, type JSONContent } from '@tiptap/core';
@@ -983,6 +983,7 @@ Object.assign(window as object, { __texteIncoming: () => void receiveAndroidFile
   paginator.run();
   // Application Android lancée par « Ouvrir avec Texte » ou « Partager ».
   await receiveAndroidFile();
+  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast(`« ${name} » n’a pas pu être lu.`));
 })();
 
 // Pour les tests automatisés et le débogage.

@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { displayPicture, h, pictureStyle } from '@suite/ui';
 import { PROMPTS, bgCss, fontStack, slideBg, themeOf, type Theme } from './design';
-import { SIZES, emptyHtml, type El, type Line, type PicEl, type Presentation, type ShapeEl, type Slide, type TableEl, type TextEl } from './model';
+import { SIZES, emptyHtml, type El, type Line, type MediaEl, type PicEl, type Presentation, type ShapeEl, type Slide, type TableEl, type TextEl } from './model';
 import { isLine, shapePath, textInset } from './shapes';
 
 export interface RenderOpts {
@@ -76,6 +76,7 @@ export function renderEl(e: El, slide: Slide, t: Theme, opts: RenderOpts = {}): 
     case 'shape': return renderShape(e, slide, t);
     case 'image': return renderPic(e);
     case 'table': return renderTable(e, t);
+    case 'media': return renderMedia(e);
   }
 }
 
@@ -160,6 +161,19 @@ function renderPic(e: PicEl): HTMLElement {
     void displayPicture(e.src, e.fx).then((r) => { img.src = r.url; }).catch(() => {});
   }
   el.append(img);
+  return el;
+}
+
+/** Vidéo ou son : son image d'aperçu ; le lecteur est posé par le diaporama (mountPlayer). */
+function renderMedia(e: MediaEl): HTMLElement {
+  const el = box(e);
+  el.classList.add(`av-${e.kind}`);
+  el.append(h('img', { src: e.poster, alt: e.alt ?? e.name ?? (e.kind === 'video' ? 'Vidéo' : 'Son'), draggable: 'false' }));
+  if (e.kind === 'video') {
+    const s = svg('svg', { class: 'av-badge', viewBox: '0 0 48 48', width: 72, height: 72 });
+    s.append(svg('circle', { cx: 24, cy: 24, r: 23, fill: '#000', 'fill-opacity': 0.55 }), svg('path', { d: 'M19 14L35 24L19 34Z', fill: '#fff' }));
+    el.append(s);
+  }
   return el;
 }
 

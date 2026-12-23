@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Droits minimaux : la fenêtre principale uniquement, aucun accès réseau.",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:window:allow-close"]
+}

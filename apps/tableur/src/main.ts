@@ -7,7 +7,7 @@ import {
   Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
   offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode,
 } from '@suite/ui';
-import { openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
+import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
 import { Sheet, Workbook, norm, colName, cellName, parseCellName, rangeName, type Range, type Style, type Cell } from './model';
 import { SpreadDoc, type Selection } from './doc';
@@ -1277,6 +1277,7 @@ window.addEventListener('app-viewport', () => requestAnimationFrame(() => { grid
   grid.el.focus({ preventScroll: true });
   if (innerWidth < 600) setZoom(0.9);
   await receiveAndroidFile();
+  await receiveSystemFiles((f) => openData(f.name, f.data, f.handle), (name) => toast(`« ${name} » n’a pas pu être lu.`));
 })();
 
 // Pour les tests automatisés et le débogage.

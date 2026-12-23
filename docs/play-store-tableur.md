@@ -35,3 +35,6 @@ Tableur fait partie d'une suite libre (Texte, Tableur, Diapo), sous licence MPL-
 - Image de présentation 1024 × 500 : `banniere.png`
 - Téléphone (1080 × 1920) : `tel-1.png`, `tel-2.png`
 - Tablette 7 et 10 pouces (2560 × 1440, 16:9) : `tablette-1.png`, `tablette-2.png`
+
+## Fichier à envoyer
+- `installateurs/Tableur-0.1.2.aab`

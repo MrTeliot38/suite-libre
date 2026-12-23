@@ -52,15 +52,19 @@
 - [x] Images dans les feuilles (déplacer, redimensionner, coller depuis une autre application), commentaires sur les cellules
 - [x] Images retouchables comme dans Excel : rogner, rotation et miroir, couleurs, bordure, ombre, coins arrondis, compression, texte de remplacement, « déplacer avec les cellules » ou fixe ; onglet « Format de l’image » et menu à l’appui long ; conservé en .xlsx et .ods
 - [x] Tableaux croisés dynamiques (lignes, colonnes, sommes/nombres/moyennes, regroupement des dates par mois, trimestre ou année, sous-totaux, actualisation)
-- [ ] Applications Windows et Android du Tableur
+- [x] Applications Windows et Android du Tableur
 
 ## Lot 3 — Diapo
 - [x] Éditeur de diapositives : texte, formes, images retouchables, tableaux ; dispositions et 8 thèmes ; modèles (réunion syndicale, exposé, trésorerie, formation)
 - [x] Transitions, animations d'entrée, diaporama, mode présentateur (notes, minuteur, diapositive suivante)
 - [x] Dessin pendant la présentation (stylo, surligneur, gomme, pointeur laser)
 - [x] .pptx et .odp (lecture et écriture, thèmes et masques des fichiers ouverts), PDF, images PNG/JPEG, plan en texte
-- [ ] Vidéo et audio
-- [ ] Applications Windows et Android de Diapo
+- [x] Vidéo et audio : insérer, découper, boucle, lecture automatique, son sur plusieurs diapositives, image d'aperçu ; conservés en .pptx et .odp
+- [x] Applications Windows et Android de Diapo
+
+## Microsoft Store
+- [x] Paquets MSIX des trois applications (outils/msix.mjs) ; un double-clic sur un fichier l'ouvre dans l'application
+- [ ] Identité Partner Center, puis envoi
 
 ## Lot 4 — Plus tard
 - [ ] Interface en anglais

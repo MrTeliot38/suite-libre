@@ -52,5 +52,5 @@ Texte fait partie d'une suite libre (Texte, Tableur, Diapo), sous licence MPL-2.
 - Comptes personnels créés après novembre 2023 : 12 testeurs inscrits pendant 14 jours d'affilée avant de pouvoir passer en production.
 
 ## Fichier à envoyer
-- `installateurs/Texte-0.2.1.aab` (Android App Bundle, signé avec la clé d'importation)
+- `installateurs/Texte-0.2.4.aab` (Android App Bundle, signé avec la clé d'importation)
 - Signature d'application par Google Play : accepter (Google garde la clé de signature finale ; notre clé sert de clé d'importation).

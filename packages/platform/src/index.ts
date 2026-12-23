@@ -105,6 +105,12 @@ async function shareToFiles(name: string, blob: Blob, type: FileType): Promise<S
  * Sans sélecteur natif, le fichier est téléchargé (dossier Téléchargements ou app Fichiers sur iOS).
  */
 export async function saveFile(name: string, blob: Blob, type: FileType, handle?: unknown): Promise<SavedFile | null> {
+  if (isNativeHandle(handle)) {
+    try {
+      await invoke()!('opened_write', new Uint8Array(await blob.arrayBuffer()), { headers: { id: String(handle.nativeId) } });
+      return { name: handle.name, handle };
+    } catch (e) { console.error(e); handle = undefined; /* fichier protégé ou retiré : on demande où enregistrer */ }
+  }
   try {
     let h = handle as FileSystemFileHandle | undefined;
     if (!h && w.showSaveFilePicker) h = await w.showSaveFilePicker({ suggestedName: name, types: toPickerTypes([type]) });
@@ -129,6 +135,28 @@ export async function saveFile(name: string, blob: Blob, type: FileType, handle?
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
   return { name };
+}
+
+// ---------- Application Windows : fichiers ouverts par un double-clic ----------
+type Invoke = <T>(cmd: string, args?: unknown, options?: { headers: Record<string, string> }) => Promise<T>;
+const invoke = () => (window as unknown as { __TAURI_INTERNALS__?: { invoke: Invoke } }).__TAURI_INTERNALS__?.invoke;
+interface NativeHandle { nativeId: number; name: string }
+const isNativeHandle = (h: unknown): h is NativeHandle => typeof (h as NativeHandle | undefined)?.nativeId === 'number';
+
+/** Reçoit les fichiers donnés par le système (au démarrage puis à chaque double-clic). Sans effet ailleurs que dans l'application de bureau. */
+export async function receiveSystemFiles(open: (f: OpenedFile) => Promise<void>, failed: (name: string) => void): Promise<void> {
+  const call = invoke();
+  if (!call || isAndroid() || isIOS()) return;
+  let queue = Promise.resolve();
+  const take = async () => {
+    for (const [nativeId, name] of await call<[number, string][]>('opened_take')) {
+      try { await open({ name, data: await call<ArrayBuffer>('opened_read', { id: nativeId }), handle: { nativeId, name } satisfies NativeHandle }); }
+      catch (e) { console.error(e); failed(name); }
+    }
+  };
+  Object.assign(window as object, { __suiteIncoming: () => { queue = queue.then(take, take); } });
+  queue = take();
+  await queue;
 }
 
 export const canSaveInPlace = () => !!w.showSaveFilePicker;

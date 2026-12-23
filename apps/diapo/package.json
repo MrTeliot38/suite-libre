@@ -1,13 +1,15 @@
 {
   "name": "@suite/diapo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MPL-2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --port 5175",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "desktop": "tauri build"
   },
   "dependencies": {
     "@fontsource/arimo": "^5.3.1",
@@ -27,6 +29,7 @@
     "lucide": "^1.94.0"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vite-plugin-pwa": "^2.0.0"

@@ -10,7 +10,7 @@ import { slideBg, themeOf } from './design';
 export type PrintMode = 'slides' | 'notes' | 'handout3' | 'handout6';
 
 /** Construit les pages à imprimer ; renvoie la fonction qui les retire. */
-export function buildPrint(pres: Presentation, mode: PrintMode, hidden: boolean): () => void {
+export function buildPrint(pres: Presentation, mode: PrintMode, hidden: boolean, a4 = false): () => void {
   const { w, h: hh } = SIZES[pres.size];
   const list = pres.slides.map((s, i) => ({ s, n: i + 1 })).filter((x) => hidden || !x.s.hidden);
   const root = h('div', { id: 'print-root', class: `print-${mode}` });
@@ -21,8 +21,9 @@ export function buildPrint(pres: Presentation, mode: PrintMode, hidden: boolean)
     return h('div', { class: 'print-slide', style: `width:${width}px;height:${(hh * width) / w}px` }, v);
   };
   if (mode === 'slides') {
-    // Une diapositive par page, à la taille de la page (13,33 × 7,5 pouces en 16:9).
-    for (const s of list) root.append(h('div', { class: 'print-page slide-page' }, scaled(s, w)));
+    // Une diapositive par page, à la taille de la page (13,33 × 7,5 pouces en 16:9) ; sur Android, la page est une feuille A4 en paysage.
+    const width = a4 ? Math.min(1120, (790 * w) / hh) : w;
+    for (const s of list) root.append(h('div', { class: 'print-page slide-page' }, scaled(s, width)));
   } else if (mode === 'notes') {
     for (const s of list) root.append(h('div', { class: 'print-page notes-page' }, scaled(s, 620), h('div', { class: 'print-notes' }, s.s.notes)));
   } else {

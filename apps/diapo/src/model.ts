@@ -88,7 +88,30 @@ export interface TableEl extends Base {
   size?: number;
 }
 
-export type El = TextEl | ShapeEl | PicEl | TableEl;
+/** Vidéo ou son. Le fichier est gardé à part (voir av.ts) ; `media` est sa clé. */
+export interface MediaEl extends Base {
+  type: 'media';
+  kind: 'video' | 'audio';
+  media: string;
+  /** Image d'aperçu (vidéo) ou icône (son). */
+  poster: string;
+  /** Durée du fichier, en secondes. */
+  dur?: number;
+  /** Démarre seul à l'arrivée sur la diapositive ; sinon, au clic sur l'objet. */
+  auto?: boolean;
+  loop?: boolean;
+  /** Son : continue sur les diapositives suivantes. */
+  across?: boolean;
+  /** Son : icône cachée pendant le diaporama. */
+  hideIcon?: boolean;
+  /** Volume, de 0 à 1 (1 par défaut). */
+  volume?: number;
+  /** Passage lu, en secondes. */
+  from?: number; to?: number;
+  alt?: string;
+}
+
+export type El = TextEl | ShapeEl | PicEl | TableEl | MediaEl;
 
 export type Background =
   | { type: 'color'; color: string }

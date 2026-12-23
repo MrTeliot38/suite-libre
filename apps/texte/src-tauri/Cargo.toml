@@ -1,6 +1,6 @@
 [package]
 name = "texte"
-version = "0.2.3"
+version = "0.2.4"
 description = "Texte — traitement de texte libre et hors ligne"
 license = "MPL-2.0"
 edition = "2021"
@@ -19,6 +19,10 @@ tauri = { version = "2", features = [] }
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-dialog = "2"
 tauri-plugin-fs = "2"
+
+# Ordinateur : une seule instance de l'application (communication locale entre processus, sans réseau).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
 
 [profile.release]
 codegen-units = 1

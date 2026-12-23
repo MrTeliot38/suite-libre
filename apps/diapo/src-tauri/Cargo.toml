@@ -1,0 +1,32 @@
+[package]
+name = "diapo"
+version = "0.2.0"
+description = "Diapo — présentations libres et hors ligne"
+license = "MPL-2.0"
+edition = "2021"
+
+[lib]
+name = "diapo_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+# Android et iOS : la vue web n'a ni fenêtre « Enregistrer sous » ni partage ; on passe par le système.
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-dialog = "2"
+tauri-plugin-fs = "2"
+
+# Ordinateur : une seule instance de l'application (communication locale entre processus, sans réseau).
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
