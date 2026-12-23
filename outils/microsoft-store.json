@@ -1,6 +1,7 @@
 {
-  "_aide": "Valeurs à recopier depuis Partner Center : Gestion des produits › Identité du produit (voir docs/microsoft-store.md).",
-  "publisher": "CN=A-REMPLACER",
-  "publisherDisplayName": "A-REMPLACER",
-  "identites": { "texte": "A-REMPLACER.Texte", "tableur": "A-REMPLACER.Tableur", "diapo": "A-REMPLACER.Diapo" }
+  "_aide": "Valeurs relevées dans Partner Center : Product management › Product Identity (voir docs/microsoft-store.md).",
+  "publisher": "CN=C96CF856-EF4F-4977-A545-87D838867EC7",
+  "publisherDisplayName": "MrTeliot38",
+  "identites": { "texte": "MrTeliot38.Textesuitelibre", "tableur": "MrTeliot38.Tableursuitelibre", "diapo": "MrTeliot38.Diaposuitelibre" },
+  "noms": { "texte": "Texte – suite libre", "tableur": "Tableur – suite libre", "diapo": "Diapo – suite libre" }
 }
