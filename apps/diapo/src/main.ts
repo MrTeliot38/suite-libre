@@ -1,6 +1,6 @@
 // Diapo : application principale (ruban, volet des diapositives, zone d'édition, notes, fichiers, diaporama).
 // SPDX-License-Identifier: MPL-2.0
-import { $L, $LX, locale, dec, lang } from '@suite/ui/i18n';
+import { $L, $LX, locale, dec, lang, many, pct } from '@suite/ui/i18n';
 import '@suite/ui';
 import './fonts';
 import './diapo.css';
@@ -141,7 +141,7 @@ shell.root.classList.add('has-tabs');
 
 // ---------- Barre d'état ----------
 const slideNo = h('span', { class: 'st-mode' });
-const zoomLabel = h('button', { class: 'st-zoom', title: 'Zoom', onclick: () => zoomMenu(zoomLabel) }, '100 %');
+const zoomLabel = h('button', { class: 'st-zoom', title: 'Zoom', onclick: () => zoomMenu(zoomLabel) }, pct(100));
 const notesBtn = h('button', { class: 'st-btn with-label', title: $L('Afficher ou masquer les notes'), onclick: () => toggleNotes() }, icon(I.NotebookPen, 14), h('span', {}, 'Notes'));
 shell.statusLeft.append(slideNo);
 shell.statusRight.append(notesBtn,
@@ -155,7 +155,7 @@ shell.statusRight.append(notesBtn,
 function zoomMenu(anchor: HTMLElement): void {
   openMenu(anchor, [
     { label: $L('Ajuster à la fenêtre'), action: () => editor.setZoom('fit'), isActive: () => editor.fit },
-    ...[33, 50, 66, 75, 100, 150, 200].map((z) => ({ label: `${z} %`, action: () => editor.setZoom(z / 100), isActive: () => !editor.fit && Math.round(editor.zoom * 100) === z })),
+    ...[33, 50, 66, 75, 100, 150, 200].map((z) => ({ label: pct(z), action: () => editor.setZoom(z / 100), isActive: () => !editor.fit && Math.round(editor.zoom * 100) === z })),
   ]);
 }
 let notesOpen = innerWidth >= 700 && localStorage.getItem('diapo.notes') !== '0';
@@ -193,7 +193,7 @@ function updateUI(): void {
     ribbon.update();
     docTabs.render();
     slideNo.textContent = $L('Diapositive {0} sur {1}{2}', d.cur + 1, d.pres.slides.length, d.slide.hidden ? $L(' (masquée)') : '');
-    zoomLabel.textContent = `${Math.round(editor.zoom * 100)} %`;
+    zoomLabel.textContent = pct(Math.round(editor.zoom * 100));
     if (document.activeElement !== notes) notes.value = d.slide.notes;
     document.title = `${dirty(cur) ? '• ' : ''}${cur.name}`;
     speak();
@@ -989,7 +989,7 @@ function findDialog(replace: boolean): void {
     cur.deck.go(hit.s);
     cur.deck.sel = hit.id ? [hit.id] : [];
     cur.deck.emit();
-    info.textContent = $L('{0} résultat{1}.', m.length, m.length > 1 ? 's' : '');
+    info.textContent = $L('{0} résultat{1}.', m.length, many(m.length) ? 's' : '');
   };
   const replaceAll = () => {
     const q = what.value;
@@ -1019,7 +1019,7 @@ function findDialog(replace: boolean): void {
         s.notes = s.notes.replace(re, () => { n++; return by.value; });
       }
     });
-    info.textContent = n ? $L('{0} remplacement{1}.', n, n > 1 ? 's' : '') : $L('Aucun résultat.');
+    info.textContent = n ? $L('{0} remplacement{1}.', n, many(n) ? 's' : '') : $L('Aucun résultat.');
   };
   what.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); next(); } });
   openDialog(replace ? $L('Remplacer') : $L('Rechercher'), h('div', { class: 'fc-grid find-dlg' }, what, replace ? by : '', h('label', { class: 'ui-check' }, caseS, $L('Respecter la casse')), info), [
@@ -1676,7 +1676,7 @@ function backstage(): void {
       formatBtn($L('Raccourcis clavier'), $L('Les mêmes que PowerPoint ; ⌘ à la place de Ctrl sur iPad'), I.Keyboard, shortcutsDialog),
       formatBtn($L('Rechercher une commande'), $L('Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)'), I.Search, () => cmdSearch.focus())) },
     { label: $L('À propos'), icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, $L('Diapo 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.')),
+      h('p', {}, $L('Diapo 0.3 — fait partie de la suite libre Texte, Tableur et Diapo.')),
       h('p', {}, $L('Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.')),
       h('p', {}, $L('Ouvre et enregistre les présentations PowerPoint (.pptx) et OpenDocument (.odp). Exporte en PDF et en images.')),
       h('p', {}, $L('Composants libres : TipTap, JSZip, html-to-image, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },

@@ -32,7 +32,7 @@ jobs:
       - name: Assembler le site
         run: |
           mkdir -p _site
-          cp site/index.html site/confidentialite.html site/icon.svg _site/
+          cp site/*.html site/icon.svg _site/
           cp -r apps/texte/dist _site/texte
           cp -r apps/tableur/dist _site/tableur
           cp -r apps/diapo/dist _site/diapo

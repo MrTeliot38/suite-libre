@@ -36,6 +36,10 @@ const fill = (s: string, args: unknown[]) => (args.length ? s.replace(/\{(\d+)\}
 export function $L(fr: string, ...args: unknown[]): string { return fill(lang === 'fr' ? fr : EN[fr] ?? fr, args); }
 /** Même chose, avec l'anglais donné sur place : pour un mot qui se traduit autrement ailleurs. */
 export function $LX(fr: string, en: string, ...args: unknown[]): string { return fill(lang === 'fr' ? fr : en, args); }
+/** Pourcentage : « 50 % » en français, « 50% » en anglais. */
+export const pct = (v: number | string): string => (lang === 'fr' ? `${v}\u00a0%` : `${v}%`);
+/** Vrai s'il faut le pluriel : « 0 mot » en français, « 0 words » en anglais. */
+export const many = (n: number): boolean => n > 1 || (lang === 'en' && n === 0);
 /** Nombre décimal écrit simplement, avec la virgule ou le point. */
 export const dec = (v: number | string): string => String(v).replace('.', decimalMark);
 

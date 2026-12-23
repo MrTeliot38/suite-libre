@@ -1,6 +1,6 @@
 // Texte — traitement de texte libre et hors ligne.
 // SPDX-License-Identifier: MPL-2.0
-import { $L, locale, dec, lang } from '@suite/ui/i18n';
+import { $L, locale, dec, lang, many, pct } from '@suite/ui/i18n';
 import '@suite/ui';
 import './fonts';
 import './document.css';
@@ -528,7 +528,7 @@ const tabs: RibbonTab[] = [
     ] },
     { label: 'Zoom', controls: [
       { type: 'button', label: $L('Zoom arrière'), icon: I.ZoomOut, size: 'large', action: () => setZoom(state.zoom - 0.1) },
-      { type: 'button', label: '100 %', icon: I.Search, size: 'large', action: () => setZoom(1) },
+      { type: 'button', label: pct(100), icon: I.Search, size: 'large', action: () => setZoom(1) },
       { type: 'button', label: $L('Zoom avant'), icon: I.ZoomIn, size: 'large', action: () => setZoom(state.zoom + 0.1) },
       { type: 'button', label: $L('Largeur de la page'), icon: I.MoveHorizontal, size: 'large', action: () => fit() },
     ] },
@@ -575,7 +575,7 @@ function setZoom(z: number): void {
   state.zoom = Math.round(Math.min(3, Math.max(0.2, z)) * 100) / 100;
   pageEl.style.zoom = state.mode === 'mobile' ? '1' : String(state.zoom);
   zoomRange.value = String(Math.round(state.zoom * 100));
-  zoomLabel.textContent = `${Math.round(state.zoom * 100)} %`;
+  zoomLabel.textContent = pct(Math.round(state.zoom * 100));
   rulers?.schedule();
 }
 /** Ajuste le zoom à la largeur de la fenêtre : une page, ou deux pages en côte à côte. */
@@ -620,7 +620,7 @@ function currentPage(): number {
 function updateStatus(): void {
   pageInfo.textContent = state.mode === 'mobile' ? $L('Affichage mobile') : $L('Page {0} sur {1}', currentPage(), state.pages);
   const n = editor.storage.characterCount.words();
-  words.textContent = $L('{0} mot{1}', n.toLocaleString(locale), n > 1 ? 's' : '');
+  words.textContent = $L('{0} mot{1}', n.toLocaleString(locale), many(n) ? 's' : '');
   langBtn.textContent = state.lang === 'fr' ? $L('Français (France)') : $L('Anglais');
   trackBtn.textContent = $L('Suivi activé');
   trackBtn.hidden = !state.track;
@@ -953,7 +953,7 @@ function backstage(): void {
       formatBtn($L('Raccourcis clavier'), $L('Les mêmes que Word (F1) ; ⌘ à la place de Ctrl sur iPad'), I.Keyboard, shortcutsDialog),
       formatBtn($L('Rechercher une commande'), $L('Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)'), I.Search, () => cmdSearch.focus())) },
     { label: $L('À propos'), icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, $L('Texte 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.')),
+      h('p', {}, $L('Texte 0.3 — fait partie de la suite libre Texte, Tableur et Diapo.')),
       h('p', {}, $L('Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.')),
       h('p', {}, $L('Composants libres : Tiptap/ProseMirror, docx, JSZip, Hunspell, dictionnaires Grammalecte, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },
   ];

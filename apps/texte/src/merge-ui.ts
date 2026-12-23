@@ -1,6 +1,6 @@
 // Publipostage : choix du fichier, destinataires, correspondance des champs, aperçu et fusion.
 // SPDX-License-Identifier: MPL-2.0
-import { $L, locale } from '@suite/ui/i18n';
+import { $L, locale, many } from '@suite/ui/i18n';
 import type { Editor, JSONContent } from '@tiptap/core';
 import { askText, h, openDialog, toast } from '@suite/ui';
 import { openFile, saveFile, type FileType } from '@suite/platform';
@@ -28,7 +28,7 @@ export interface MergeHost {
   update: () => void;
 }
 
-const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString(locale)} ${n > 1 ? many : one}`;
+const plural = (n: number, one: string, more = `${one}s`) => `${n.toLocaleString(locale)} ${many(n) ? more : one}`;
 
 export class MailMerge {
   previewing = false;

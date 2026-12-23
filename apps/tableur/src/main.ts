@@ -1,6 +1,6 @@
 // Tableur : application principale (ruban, barre de formule, grille, onglets de feuilles et de classeurs, fichiers).
 // SPDX-License-Identifier: MPL-2.0
-import { $L, $LX, currency, dec, lang } from '@suite/ui/i18n';
+import { $L, $LX, currency, dec, lang, many, pct } from '@suite/ui/i18n';
 import '@suite/ui';
 import './fonts';
 import './tableur.css';
@@ -164,17 +164,17 @@ function deleteSheet(i: number): void {
 // ---------- Barre d'état ----------
 const modeEl = h('span', { class: 'st-mode' }, $L('Prêt'));
 const statsEl = h('span', { class: 'st-stats' });
-const zoomLabel = h('button', { class: 'st-zoom', title: 'Zoom', onclick: () => zoomMenu(zoomLabel) }, '100 %');
+const zoomLabel = h('button', { class: 'st-zoom', title: 'Zoom', onclick: () => zoomMenu(zoomLabel) }, pct(100));
 shell.statusLeft.append(modeEl);
 shell.statusRight.append(statsEl,
   h('button', { class: 'st-btn', title: $L('Zoom arrière'), 'aria-label': $L('Zoom arrière'), onclick: () => setZoom(grid.zoom - 0.1) }, icon(I.Minus, 14)),
   zoomLabel,
   h('button', { class: 'st-btn', title: $L('Zoom avant'), 'aria-label': $L('Zoom avant'), onclick: () => setZoom(grid.zoom + 0.1) }, icon(I.Plus, 14)));
 function zoomMenu(anchor: HTMLElement): void {
-  openMenu(anchor, [50, 75, 100, 125, 150, 200].map((z) => ({ label: `${z} %`, action: () => setZoom(z / 100), isActive: () => Math.round(grid.zoom * 100) === z })));
+  openMenu(anchor, [50, 75, 100, 125, 150, 200].map((z) => ({ label: pct(z), action: () => setZoom(z / 100), isActive: () => Math.round(grid.zoom * 100) === z })));
 }
-function setZoom(z: number): void { grid.setZoom(z); cur.zoom = grid.zoom; zoomLabel.textContent = `${Math.round(grid.zoom * 100)} %`; }
-grid.el.addEventListener('zoom', () => { cur.zoom = grid.zoom; zoomLabel.textContent = `${Math.round(grid.zoom * 100)} %`; });
+function setZoom(z: number): void { grid.setZoom(z); cur.zoom = grid.zoom; zoomLabel.textContent = pct(Math.round(grid.zoom * 100)); }
+grid.el.addEventListener('zoom', () => { cur.zoom = grid.zoom; zoomLabel.textContent = pct(Math.round(grid.zoom * 100)); });
 
 /** Somme, moyenne et nombre de la sélection (comme la barre d'état d'Excel). */
 function selectionStats(): string {
@@ -229,7 +229,7 @@ function activate(d: DocRec): void {
   cur = d;
   shell.setTitle(d.name);
   grid.setZoom(d.zoom);
-  zoomLabel.textContent = `${Math.round(d.zoom * 100)} %`;
+  zoomLabel.textContent = pct(Math.round(d.zoom * 100));
   restoreView();
   updateUI();
 }
@@ -244,7 +244,7 @@ function show(rec: DocRec, active = 0): void {
   cur = rec;
   shell.setTitle(rec.name);
   grid.setZoom(rec.zoom);
-  zoomLabel.textContent = `${Math.round(rec.zoom * 100)} %`;
+  zoomLabel.textContent = pct(Math.round(rec.zoom * 100));
   restoreView();
   updateUI();
 }
@@ -708,7 +708,7 @@ function removeDuplicates(): void {
   if (g.r1 === g.r2) { toast($L('Sélectionnez d’abord les lignes à vérifier.')); return; }
   const header = typeof cur.doc.sheet.get(g.r1, g.c1)?.v === 'string' && !!cur.doc.sheet.get(g.r1, g.c1)?.s?.bold;
   const n = cur.doc.removeDuplicates(g, header);
-  toast(n ? $L('{0} ligne{1} en double supprimée{2}.', n, n > 1 ? 's' : '', n > 1 ? 's' : '') : $L('Aucune ligne en double.'));
+  toast(n ? $L('{0} ligne{1} en double supprimée{2}.', n, many(n) ? 's' : '', many(n) ? 's' : '') : $L('Aucune ligne en double.'));
 }
 function quickSort(asc: boolean): void {
   const d = cur.doc;
@@ -759,7 +759,7 @@ function refreshPivots(): void {
   if (grid.edit && !grid.commitEdit()) return;
   const n = cur.doc.refreshPivots();
   grid.layoutAxes(); grid.refresh(); updateUI();
-  toast(n ? $L('{0} tableau{1} croisé{2} actualisé{3}.', n, n > 1 ? 'x' : '', n > 1 ? 's' : '', n > 1 ? 's' : '') : $L('Aucun tableau croisé dans ce classeur.'));
+  toast(n ? $L('{0} tableau{1} croisé{2} actualisé{3}.', n, many(n) ? 'x' : '', many(n) ? 's' : '', many(n) ? 's' : '') : $L('Aucun tableau croisé dans ce classeur.'));
 }
 /** Ouvre le commentaire de la cellule active (ou d'une cellule donnée). */
 function editNote(r = cur.doc.sel.r, c = cur.doc.sel.c): void {
@@ -1047,7 +1047,7 @@ const tabs: RibbonTab[] = [
     { label: 'Zoom', controls: [
       { type: 'button', label: $L('Zoom avant'), icon: I.ZoomIn, size: 'large', action: () => setZoom(grid.zoom + 0.1) },
       { type: 'button', label: $L('Zoom arrière'), icon: I.ZoomOut, size: 'large', action: () => setZoom(grid.zoom - 0.1) },
-      { type: 'button', label: '100 %', icon: I.Scan, size: 'large', action: () => setZoom(1) },
+      { type: 'button', label: pct(100), icon: I.Scan, size: 'large', action: () => setZoom(1) },
     ] },
   ] },
 ];
@@ -1207,7 +1207,7 @@ function backstage(): void {
       formatBtn($L('Insérer une fonction'), $L('Toutes les fonctions, en français, avec leur explication'), I.SquareFunction, insertFunction),
       formatBtn($L('Rechercher une commande'), $L('Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)'), I.Search, () => cmdSearch.focus())) },
     { label: $L('À propos'), icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, $L('Tableur 0.1 — fait partie de la suite libre Texte, Tableur et Diapo.')),
+      h('p', {}, $L('Tableur 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.')),
       h('p', {}, $L('Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.')),
       h('p', {}, $L('Formules en français, comme dans Excel (SOMME, SI, RECHERCHEV…), avec le point-virgule comme séparateur. Les fichiers gardent les noms anglais, compris par tous les tableurs.')),
       h('p', {}, $L('Composants libres : JSZip, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },

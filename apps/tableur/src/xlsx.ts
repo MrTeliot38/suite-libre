@@ -1,7 +1,7 @@
 // Classeurs Excel (.xlsx) : lecture et écriture.
 // Valeurs, formules (y compris partagées), styles, formats de nombre, fusions, largeurs, volets figés.
 // SPDX-License-Identifier: MPL-2.0
-import { $L, lang } from '@suite/ui/i18n';
+import { $L, lang, many } from '@suite/ui/i18n';
 import { ACCOUNTING, DATE_CODE, DATE_TIME_CODE, MONEY, moneyCode } from './numfmt';
 import JSZip from 'jszip';
 import { Sheet, Workbook, CellError, colName, parseCellName, styleKey, type Cell, type Style, type Border, type BorderStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
@@ -197,8 +197,8 @@ export async function readXlsx(data: ArrayBuffer): Promise<ReadResult> {
   const custom = await text('docProps/custom.xml');
   const tcdProp = custom ? all(parseXml(custom), 'property').find((p) => attr(p, 'name') === 'TableurTCD') : undefined;
   if (tcdProp?.textContent) pivotsFromJson(wb.sheets, tcdProp.textContent);
-  if (unsupported) warnings.push($L('{0} objet{1} (graphique d’un type non pris en charge, forme…) ne {2} pas affiché{3}', unsupported, unsupported > 1 ? 's' : '', unsupported > 1 ? 'sont' : 'est', unsupported > 1 ? 's' : ''));
-  if (images) warnings.push($L('{0} image{1} d’un format non pris en charge ne {2} pas affichée{3}', images, images > 1 ? 's' : '', images > 1 ? 'sont' : 'est', images > 1 ? 's' : ''));
+  if (unsupported) warnings.push($L('{0} objet{1} (graphique d’un type non pris en charge, forme…) ne {2} pas affiché{3}', unsupported, many(unsupported) ? 's' : '', unsupported > 1 ? 'sont' : 'est', many(unsupported) ? 's' : ''));
+  if (images) warnings.push($L('{0} image{1} d’un format non pris en charge ne {2} pas affichée{3}', images, many(images) ? 's' : '', images > 1 ? 'sont' : 'est', many(images) ? 's' : ''));
   if (zip.file(/^xl\/pivotTables\//).length) warnings.push($L('les tableaux croisés dynamiques sont gardés comme simples valeurs'));
   active = Math.min(Math.max(0, active), wb.sheets.length - 1);
   return { wb, warnings, active };

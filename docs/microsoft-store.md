@@ -13,7 +13,7 @@ Le Store signe lui-même les paquets MSIX : aucun certificat n'est à acheter, e
 4. **Refaire les paquets** avec `node outils/msix.mjs texte=… tableur=… diapo=…`. Ceux qui portent l'identité provisoire sont refusés par le Store.
 5. **Envoyer** chaque `.msix`, remplir la fiche ci-dessous, puis soumettre.
 
-Numéro de version : le Store refuse un premier chiffre à 0 et réserve le quatrième ; 0.2.4 devient donc 1.2.4.0.
+Numéro de version : le Store refuse un premier chiffre à 0 et réserve le quatrième ; 0.3.0 devient donc 1.3.0.0.
 
 ## Réponses communes
 - Catégorie : Productivité · Prix : gratuit · Marchés : tous
@@ -27,7 +27,14 @@ Numéro de version : le Store refuse un premier chiffre à 0 et réserve le quat
 ## Descriptions
 Reprendre la description complète de chaque fiche Google Play : `play-store.md`, `play-store-tableur.md`, `play-store-diapo.md`. Remplacer « au toucher » par « au clic » pour Diapo.
 
+Les paquets annoncent le français et l'anglais : Partner Center demande donc une fiche dans chaque langue. Le texte anglais se trouve à la fin des mêmes fichiers.
+
 Mots-clés (7 au plus) :
 - Texte : traitement de texte, docx, odt, Word, libre, hors ligne, lettre
 - Tableur : tableur, xlsx, ods, Excel, budget, trésorerie, hors ligne
 - Diapo : présentation, pptx, odp, PowerPoint, diaporama, exposé, hors ligne
+
+Mots-clés en anglais :
+- Texte : word processor, docx, odt, Word, free, offline, letter
+- Tableur : spreadsheet, xlsx, ods, Excel, budget, accounts, offline
+- Diapo : presentation, pptx, odp, PowerPoint, slides, talk, offline

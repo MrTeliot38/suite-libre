@@ -1,7 +1,7 @@
 // Filtres automatiques, listes déroulantes, mise en forme conditionnelle, validation des données et graphiques :
 // fenêtres et menus.
 // SPDX-License-Identifier: MPL-2.0
-import { $L, lang } from '@suite/ui/i18n';
+import { $L, lang, pct } from '@suite/ui/i18n';
 import { h, icon, openDialog, toast, type IconNode } from '@suite/ui';
 import * as I from 'lucide';
 import {
@@ -285,8 +285,8 @@ export function describeRule(r: CondRule): string {
     case 'text': return $L('Texte qui {0} « {1} »', opl(r.op), r.a ?? '');
     case 'dup': return $L('Valeurs en double');
     case 'unique': return $L('Valeurs uniques');
-    case 'top': return $L('{0}{1} valeurs les plus élevées', r.n ?? 10, r.percent ? ' %' : '');
-    case 'bottom': return $L('{0}{1} valeurs les moins élevées', r.n ?? 10, r.percent ? ' %' : '');
+    case 'top': return $L('{0}{1} valeurs les plus élevées', r.n ?? 10, r.percent ? pct('') : '');
+    case 'bottom': return $L('{0}{1} valeurs les moins élevées', r.n ?? 10, r.percent ? pct('') : '');
     case 'aboveAvg': return $L('Au-dessus de la moyenne');
     case 'belowAvg': return $L('En dessous de la moyenne');
     case 'blank': return $L('Cellules vides');

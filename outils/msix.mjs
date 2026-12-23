@@ -48,7 +48,7 @@ for (const arg of process.argv.slice(2)) {
     <Logo>Assets\\StoreLogo.png</Logo>
   </Properties>
   <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
-  <Resources><Resource Language="fr-FR"/></Resources>
+  <Resources><Resource Language="fr-FR"/><Resource Language="en-US"/></Resources>
   <Applications>
     <Application Id="App" Executable="${app}.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="${x(name)}" Description="${x(conf.bundle.shortDescription)}" BackgroundColor="transparent" Square150x150Logo="Assets\\Square150x150Logo.png" Square44x44Logo="Assets\\Square44x44Logo.png"/>

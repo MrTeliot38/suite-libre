@@ -66,10 +66,12 @@
 - [x] Paquets MSIX des trois applications (outils/msix.mjs) ; un double-clic sur un fichier l'ouvre dans l'application
 - [ ] Identité Partner Center, puis envoi
 
-## Lot 4 — Plus tard
-- [ ] Interface en anglais
-- [ ] Suivi des modifications, commentaires, publipostage
-- [ ] Accessibilité (RGAA)
+## Lot 4
+- [x] Interface en anglais dans les trois applications (langue de l'appareil, ou choix dans Fichier › Options) ; dans Tableur, fonctions, dates, nombres et monnaie suivent la langue
+- [x] Texte : commentaires et suivi des modifications (.docx et .odt), publipostage depuis un classeur
+- [x] Diapo : graphiques modifiables repris d'un classeur, enregistrement de la voix
+- [x] Accessibilité : clavier, noms pour les lecteurs d'écran, contrastes, vérificateur dans les trois applications
+- [ ] Audit RGAA complet par des utilisateurs de lecteurs d'écran
 - [ ] Signature de code Windows (SignPath Foundation), F-Droid
 
 ## Lot 1c — Confort d'édition (fait)

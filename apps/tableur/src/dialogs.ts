@@ -1,6 +1,6 @@
 // Boîtes de dialogue du Tableur : format de cellule (Ctrl+1), rechercher/remplacer, insérer une fonction, trier, raccourcis.
 // SPDX-License-Identifier: MPL-2.0
-import { $L, $LX, lang, monthFirst } from '@suite/ui/i18n';
+import { $L, $LX, lang, monthFirst, many } from '@suite/ui/i18n';
 import { h, openDialog, toast } from '@suite/ui';
 import { norm, colName, cellName, type Range, type Style } from './model';
 import { ACCOUNTING, DATE_CODE, DATE_TIME_CODE, LONG_DATE_CODE, MONEY, moneyCode, formatValue, editValue } from './numfmt';
@@ -193,7 +193,7 @@ export function findDialog(doc: SpreadDoc, goTo: (sheet: number, r: number, c: n
     const here = doc.sel.r * 16384 + doc.sel.c;
     const hit = found.find((f) => (f.si === doc.active && f.k > here) || f.si > doc.active) ?? found[0];
     goTo(hit.si, Math.floor(hit.k / 16384), hit.k % 16384);
-    info.textContent = $L('{0} cellule{1} trouvée{2}.', found.length, found.length > 1 ? 's' : '', found.length > 1 ? 's' : '');
+    info.textContent = $L('{0} cellule{1} trouvée{2}.', found.length, many(found.length) ? 's' : '', many(found.length) ? 's' : '');
     return hit;
   };
   const replaceIn = (si: number, k: number) => {
@@ -215,7 +215,7 @@ export function findDialog(doc: SpreadDoc, goTo: (sheet: number, r: number, c: n
       { label: $L('Tout remplacer'), action: () => {
         const found = list();
         doc.change($L('Remplacer'), () => found.forEach((f) => replaceIn(f.si, f.k)));
-        toast(found.length ? $L('{0} remplacement{1} effectué{2}.', found.length, found.length > 1 ? 's' : '', found.length > 1 ? 's' : '') : $L('Aucun résultat.'));
+        toast(found.length ? $L('{0} remplacement{1} effectué{2}.', found.length, many(found.length) ? 's' : '', many(found.length) ? 's' : '') : $L('Aucun résultat.'));
         return false;
       } },
       { label: $L('Remplacer'), action: () => {

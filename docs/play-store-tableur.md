@@ -20,6 +20,7 @@ Tableur est un tableur libre et gratuit, pensé pour tenir un budget, une tréso
 • Tableaux croisés dynamiques, avec regroupement des dates par mois, trimestre ou année
 • Tri, filtres, mise en forme conditionnelle, listes déroulantes
 • Images et commentaires sur les cellules
+• Interface et formules en français ou en anglais, vérificateur d'accessibilité
 • Plusieurs classeurs ouverts dans des onglets, plusieurs feuilles par classeur
 • Modèles prêts à l'emploi : budget mensuel, trésorerie de section, suivi des cotisations, feuille de présence, relevé de notes
 
@@ -37,4 +38,33 @@ Tableur fait partie d'une suite libre (Texte, Tableur, Diapo), sous licence MPL-
 - Tablette 7 et 10 pouces (2560 × 1440, 16:9) : `tablette-1.png`, `tablette-2.png`
 
 ## Fichier à envoyer
-- `installateurs/Tableur-0.1.2.aab`
+- `installateurs/Tableur-0.2.0.aab`
+
+# Fiche en anglais (English – United Kingdom / United States)
+Dans la Play Console : Fiche principale du Store › Gérer les traductions › Ajouter « Anglais ». Sans images anglaises, Google montre celles de la fiche française.
+
+## App name (30 characters max)
+**Tableur – spreadsheets**
+
+## Short description (80 characters max)
+Free, offline spreadsheets: Excel, OpenDocument, CSV, no account, no ads.
+
+## Full description
+Tableur is a free and open source spreadsheet app, made for budgets, accounts, lists and marks, even without a connection.
+
+• Opens and saves Excel (.xlsx), OpenDocument (.ods) and CSV workbooks; printing and PDF
+• Familiar ribbon interface: Home, Insert, Formulas, Data, Review, View
+• More than 130 functions: SUM, IF, VLOOKUP, SUMIF, COUNTIF…
+• Charts: columns, bars, lines, areas, pies, doughnuts, scatter plots
+• Pivot tables, with dates grouped by month, quarter or year
+• Sorting, filters, conditional formatting, drop-down lists
+• Pictures and comments on cells
+• Several workbooks open in tabs, several sheets per workbook
+• Ready-to-use templates: monthly budget, branch accounts, membership fee tracking, attendance sheet, marks record
+
+Privacy:
+• No account, no ads, no telemetry
+• Works entirely offline: the app does not even have Internet access
+• Your files stay on your device, wherever you put them
+
+Tableur is part of a free suite (Texte, Tableur, Diapo) under the MPL-2.0 licence, for everyone who cannot or does not want to pay for an office suite: activists, treasurers, students, associations, teachers, employees. The interface is available in English and in French, and formulas follow the language you choose.

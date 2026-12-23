@@ -1,6 +1,6 @@
 // Classeurs OpenDocument (.ods, LibreOffice) : lecture et écriture.
 // SPDX-License-Identifier: MPL-2.0
-import { $L, dec } from '@suite/ui/i18n';
+import { $L, dec, many } from '@suite/ui/i18n';
 import { bakePicture, hasFx, type PicFx } from '@suite/ui';
 import { PIC_MARK } from './xlsx-extra';
 import JSZip from 'jszip';
@@ -273,7 +273,7 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
     sh.autoFilter = { range, cols };
     applyFilter(sh);
   }
-  if (unsupported) warnings.push($L('{0} objet{1} (forme, image d’un format non pris en charge…) ne {2} pas affiché{3}', unsupported, unsupported > 1 ? 's' : '', unsupported > 1 ? 'sont' : 'est', unsupported > 1 ? 's' : ''));
+  if (unsupported) warnings.push($L('{0} objet{1} (forme, image d’un format non pris en charge…) ne {2} pas affiché{3}', unsupported, many(unsupported) ? 's' : '', unsupported > 1 ? 'sont' : 'est', many(unsupported) ? 's' : ''));
   return { wb, warnings, active: 0 };
 }
 

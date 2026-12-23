@@ -1,6 +1,6 @@
 // Graphiques : lecture des données d'une plage et dessin en SVG (affichage, impression, export).
 // SPDX-License-Identifier: MPL-2.0
-import { $L } from '@suite/ui/i18n';
+import { $L, pct } from '@suite/ui/i18n';
 import { Sheet, type Chart, type ChartKind } from './model';
 import { formatValue } from './numfmt';
 import type { Engine } from './calc';
@@ -245,7 +245,7 @@ function drawPie(ch: Chart, data: ChartData, parts: string[], left: number, top:
     const large = a1 - a0 > Math.PI ? 1 : 0;
     const p = (r: number, a: number) => `${cx + r * Math.cos(a)},${cy + r * Math.sin(a)}`;
     const color = look.palette[i % look.palette.length];
-    const title = `<title>${esc(`${data.categories[i]} : ${fmtNum(v)} (${Math.round((v / total) * 100)} %)`)}</title>`;
+    const title = `<title>${esc(`${data.categories[i]} : ${fmtNum(v)} (${Math.round((v / total) * 100)}${pct('')})`)}</title>`;
     if (v === total) parts.push(inner
       ? `<path d="M${p(R, 0)} A${R},${R} 0 1 1 ${p(R, Math.PI)} A${R},${R} 0 1 1 ${p(R, 0)} M${p(inner, 0)} A${inner},${inner} 0 1 0 ${p(inner, Math.PI)} A${inner},${inner} 0 1 0 ${p(inner, 0)}Z" fill="${color}" fill-rule="evenodd">${title}</path>`
       : `<circle cx="${cx}" cy="${cy}" r="${R}" fill="${color}">${title}</circle>`);
