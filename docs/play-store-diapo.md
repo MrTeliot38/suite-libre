@@ -17,6 +17,8 @@ Diapo est un logiciel de présentation libre et gratuit, pensé pour préparer u
 • Interface à rubans familière : Accueil, Insertion, Création, Transitions, Animations, Diaporama
 • Textes, formes, tableaux et images retouchables : rogner, faire pivoter, couleurs, bordure, ombre
 • Vidéos et sons : lecture automatique ou au toucher, découpage, boucle, son sur plusieurs diapositives
+• Voix : enregistrez vos commentaires diapositive par diapositive, avec passage automatique à la suivante
+• Graphiques : histogrammes, courbes, secteurs, repris d'un classeur si vous voulez
 • Dispositions prêtes à remplir et 8 thèmes
 • Transitions et animations d'entrée
 • Mode présentateur : notes, minuteur, diapositive suivante

@@ -7,6 +7,7 @@ import * as I from 'lucide';
 import { SIZES, isTextual, plainText, type Anim, type Presentation, type Slide, type Transition } from './model';
 import { fitTexts, renderSlide } from './render';
 import { mountPlayer, type Player } from './av';
+import { isNarration, type Narrator } from './voice';
 
 interface Group { ids: string[]; anims: Map<string, Anim> }
 
@@ -56,7 +57,7 @@ export class Slideshow {
   private background: Player[] = [];
   private touch: { x: number; y: number; t: number } | null = null;
 
-  constructor(private pres: Presentation, from: number, private opts: { presenter?: boolean; onExit: (lastIndex: number) => void }) {
+  constructor(private pres: Presentation, from: number, private opts: { presenter?: boolean; record?: Narrator; onExit: (lastIndex: number) => void }) {
     this.slides = pres.slides.filter((s) => !s.hidden);
     const startSlide = pres.slides[from];
     this.i = Math.max(0, startSlide?.hidden ? this.slides.findIndex((s) => pres.slides.indexOf(s) > from) : this.slides.indexOf(startSlide));
@@ -76,6 +77,7 @@ export class Slideshow {
     const view = h('div', { class: 'show-view' }, this.stage, this.ink, this.laser, bar);
     this.root = h('div', { class: 'show', tabindex: '-1' }, view);
     if (opts.presenter) this.buildPresenter(view);
+    opts.record?.mount(this.root);
     document.body.append(this.root);
     document.documentElement.classList.add('in-show');
     this.root.focus();
@@ -121,6 +123,7 @@ export class Slideshow {
     this.root.classList.remove('ended');
     const s = this.slides[i];
     if (!s) return;
+    this.opts.record?.enter(s.id, fresh || i > this.i);
     const old = this.current;
     const view = renderSlide(s, this.pres, { number: this.pres.slides.indexOf(s) + 1 });
     view.classList.add('show-slide');
@@ -179,6 +182,7 @@ export class Slideshow {
     const g = this.groups[this.step];
     if (!g || !this.current) return;
     this.step++;
+    this.opts.record?.step();
     let delay = 0;
     for (const id of g.ids) {
       const a = g.anims.get(id)!;
@@ -201,7 +205,7 @@ export class Slideshow {
   private scheduleAuto(extra = 0): void {
     clearTimeout(this.autoTimer);
     const adv = this.slides[this.i]?.transition?.advance;
-    if (adv === undefined || this.step < this.groups.length) return;
+    if (adv === undefined || this.opts.record || this.step < this.groups.length) return;
     this.autoTimer = window.setTimeout(() => this.next(), adv + extra);
   }
 
@@ -235,7 +239,8 @@ export class Slideshow {
   }
   private mountPlayers(s: Slide, view: HTMLElement): void {
     for (const e of s.elements) {
-      if (e.type !== 'media' || this.background.some((p) => p.el.id === e.id)) continue;
+      // Pendant un nouvel enregistrement, l'ancienne voix se tait.
+      if (e.type !== 'media' || (this.opts.record && isNarration(e)) || this.background.some((p) => p.el.id === e.id)) continue;
       const host = view.querySelector<HTMLElement>(`.el[data-id="${e.id}"]`);
       const p = host && mountPlayer(host, e);
       if (!p) continue;
@@ -250,6 +255,7 @@ export class Slideshow {
 
   private end(): void {
     clearTimeout(this.autoTimer);
+    this.opts.record?.leave();
     this.dropPlayers();
     this.ended = true;
     this.root.classList.add('ended');
@@ -281,6 +287,9 @@ export class Slideshow {
   private key(e: KeyboardEvent): void {
     e.stopPropagation();
     const k = e.key;
+    // Boutons de l'enregistreur atteints au clavier.
+    if ((k === 'Enter' || k === ' ' || k === 'Tab') && (e.target as HTMLElement).closest?.('.rec-bar')) return;
+    if (this.opts.record && k.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.opts.record.toggle(); return; }
     if (e.altKey && k.toLowerCase() === 'p') { e.preventDefault(); this.toggleMedia(); return; }
     if (k === 'Escape') { e.preventDefault(); if (this.tool !== 'none') this.setTool('none'); else this.exit(); return; }
     if (/^\d$/.test(k)) { this.typed += k; return; }

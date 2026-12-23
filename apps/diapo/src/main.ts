@@ -15,6 +15,7 @@ import { SIZES, isTextual, plainText, uid, type Anim, type Background, type El, 
 import { SlideEditor } from './editor';
 import { SlidePanel } from './panel';
 import { Slideshow, animateIn } from './show';
+import { Mic, NARRATION, Narrator, isNarration, micError, recorderBox, type Take } from './voice';
 import { SHAPE_GROUPS, isLine, shapeLabel, shapePath } from './shapes';
 import { htmlState, transformHtml } from './text';
 import { TEMPLATES } from './templates';
@@ -344,6 +345,72 @@ async function insertAv(kind: 'video' | 'audio', file?: File | null): Promise<vo
   const e: MediaEl = { id: uid(), type: 'media', kind: a.kind, media: a.media, poster: a.poster, dur: a.dur, name: a.name, ...center(w, hh), w, h: hh };
   editor.stopEdit();
   cur.deck.addElement(e, a.kind === 'video' ? 'Insérer une vidéo' : 'Insérer un son');
+}
+/** Enregistre un son au microphone et l'insère sur la diapositive. */
+async function recordSound(): Promise<void> {
+  editor.stopEdit();
+  let mic: Mic;
+  try { mic = await Mic.open(); } catch (err) { console.error(err); openDialog('Enregistrer un son', h('p', {}, micError(err))); return; }
+  const box = recorderBox(mic);
+  const { w: W, h: H } = SIZES[cur.deck.pres.size];
+  const deck = cur.deck;
+  openDialog('Enregistrer un son', box.node, [
+    { label: 'Annuler' },
+    { label: 'Insérer', primary: true, action: () => {
+      void box.clip().then((c) => {
+        if (!c) { toast('Aucun son n’a été enregistré.'); return; }
+        deck.addElement({ id: uid(), type: 'media', kind: 'audio', media: putAv(c.blob, c.mime), poster: audioIcon(), dur: c.dur, name: 'Son enregistré', x: (W - 96) / 2, y: (H - 96) / 2, w: 96, h: 96 }, 'Enregistrer un son');
+      }).catch((err) => { console.error(err); toast(micError(err)); });
+    } },
+  ], box.close);
+}
+/** Diaporama avec enregistrement de la voix, diapositive par diapositive. */
+async function recordShow(from: number): Promise<void> {
+  if (showing) return;
+  if (cur.deck.pres.slides.every((s) => s.hidden)) { toast('Toutes les diapositives sont masquées.'); return; }
+  let mic: Mic;
+  try { mic = await Mic.open(); } catch (err) { console.error(err); openDialog('Enregistrer la voix', h('p', {}, micError(err))); return; }
+  if (showing) { mic.close(); return; }
+  const deck = cur.deck;
+  const rec = new Narrator(mic, () => showing?.exit());
+  startShow(from, false, rec, () => void rec.finish().then((takes) => keepTakes(deck, takes)));
+}
+function keepTakes(deck: typeof cur.deck, takes: Map<string, Take>): void {
+  if (!takes.size) { toast('Aucune voix n’a été enregistrée.'); return; }
+  const auto = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
+  const total = [...takes.values()].reduce((a, t) => a + t.dur, 0);
+  openDialog('Garder l’enregistrement ?', h('div', {},
+    h('p', {}, `${takes.size > 1 ? `${takes.size} diapositives enregistrées` : 'Une diapositive enregistrée'}, durée totale ${timeText(total)}. Pendant le diaporama, votre voix démarrera seule sur chacune.`),
+    h('label', { style: 'display:flex;gap:8px;align-items:center' }, auto, ' Passer à la diapositive suivante à la fin de la voix')), [
+    { label: 'Ne pas garder' },
+    { label: 'Garder', primary: true, action: () => {
+      const { w: W, h: H } = SIZES[deck.pres.size];
+      const icon = audioIcon();
+      const media = new Map([...takes].map(([id, t]) => [id, putAv(t.blob, t.mime)]));
+      deck.change('Enregistrer la voix', (p) => {
+        for (const s of p.slides) {
+          const t = takes.get(s.id);
+          if (!t) continue;
+          s.elements = s.elements.filter((e) => !isNarration(e));
+          s.elements.push({ id: uid(), type: 'media', kind: 'audio', media: media.get(s.id)!, poster: icon, dur: t.dur, auto: true, hideIcon: true, name: NARRATION, x: W - 88, y: H - 88, w: 64, h: 64 });
+          if (auto.checked) s.transition = { ...(s.transition ?? { effect: 'none' }), advance: t.advance };
+        }
+      }, true);
+    } },
+  ]);
+}
+function clearNarration(all: boolean): void {
+  const idx = all ? cur.deck.pres.slides.map((_, i) => i) : cur.deck.targets();
+  if (!idx.some((i) => cur.deck.pres.slides[i].elements.some(isNarration))) { toast(all ? 'Cette présentation ne contient pas de voix enregistrée.' : 'Cette diapositive ne contient pas de voix enregistrée.'); return; }
+  cur.deck.change('Effacer la voix', (p) => {
+    for (const i of idx) {
+      const s = p.slides[i];
+      if (!s.elements.some(isNarration)) continue;
+      s.elements = s.elements.filter((e) => !isNarration(e));
+      // Le minutage venait de la voix.
+      if (s.transition) delete s.transition.advance;
+    }
+  }, true);
 }
 const avSel = (): MediaEl | undefined => { const s = sel(); return s.length === 1 && s[0].type === 'media' ? s[0] : undefined; };
 function setAv(patch: Partial<MediaEl>, label: string): void { const e = avSel(); if (e) cur.deck.update(e.id, patch, label); }
@@ -855,18 +922,19 @@ function previewAnims(only?: string[]): void {
 
 // ---------- Diaporama ----------
 let showing: Slideshow | null = null;
-function startShow(from = 0, presenter = false): void {
+function startShow(from = 0, presenter = false, record?: Narrator, after?: () => void): void {
   if (showing) return;
   editor.stopEdit();
   cur.deck.flush();
   if (cur.deck.pres.slides.every((s) => s.hidden)) { toast('Toutes les diapositives sont masquées.'); return; }
-  showing = new Slideshow(structuredClone(cur.deck.pres), from, { presenter, onExit: (i) => {
+  showing = new Slideshow(structuredClone(cur.deck.pres), from, { presenter, record, onExit: (i) => {
     showing = null;
     void keepAwake();
     android?.show?.(false);
     if (android && history.state === 'diaporama') history.back();
     cur.deck.go(i);
     editor.setZoom('fit');
+    after?.();
   } });
   void keepAwake();
   // Android : barres du système masquées ; le bouton Retour termine le diaporama au lieu de quitter l'application.
@@ -1141,7 +1209,8 @@ const tabs: RibbonTab[] = [
     { label: 'Images', controls: [{ type: 'button', label: 'Images', icon: I.Image, size: 'large', action: () => void insertPicture() }] },
     { label: 'Multimédia', controls: [
       { type: 'button', label: 'Vidéo', icon: I.Film, size: 'large', action: () => void insertAv('video') },
-      { type: 'button', label: 'Audio', icon: I.Volume2, size: 'large', action: () => void insertAv('audio') },
+      { type: 'menu', label: 'Audio', icon: I.Volume2, size: 'large', items: [
+        { label: 'À partir d’un fichier…', action: () => void insertAv('audio') }, { label: 'Enregistrer un son…', action: () => void recordSound() }] },
     ] },
     { label: 'Illustrations', controls: [
       { type: 'button', label: 'Formes', icon: I.Shapes, size: 'large', action: () => shapePicker('Formes', insertShape) },
@@ -1211,6 +1280,14 @@ const tabs: RibbonTab[] = [
     { label: 'Configuration', controls: [
       { type: 'button', label: 'Mode présentateur', icon: I.MonitorSpeaker, size: 'large', shortcut: 'Alt+F5', action: () => startShow(cur.deck.cur, true) },
       { type: 'button', label: 'Masquer la diapositive', icon: I.EyeOff, size: 'large', isActive: () => !!cur.deck.slide.hidden, action: toggleHidden },
+    ] },
+    { label: 'Voix', controls: [
+      { type: 'menu', label: 'Enregistrer la voix', icon: I.Mic, size: 'large', items: [
+        { label: 'À partir du début', action: () => void recordShow(0) },
+        { label: 'À partir de la diapositive actuelle', action: () => void recordShow(cur.deck.cur) }] },
+      { type: 'menu', label: 'Effacer la voix', icon: I.MicOff, items: [
+        { label: 'De cette diapositive', action: () => clearNarration(false) },
+        { label: 'De toutes les diapositives', action: () => clearNarration(true) }] },
     ] },
   ] },
   { id: 'review', label: 'Révision', groups: [

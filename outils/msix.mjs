@@ -58,7 +58,7 @@ ${types.map((t) => `        <uap:Extension Category="windows.fileTypeAssociation
     </Application>
   </Applications>
   <!-- Application de bureau classique. Aucune capacité réseau n'est demandée. -->
-  <Capabilities><rescap:Capability Name="runFullTrust"/></Capabilities>
+  <Capabilities><rescap:Capability Name="runFullTrust"/>${app === 'diapo' ? '<DeviceCapability Name="microphone"/>' : ''}</Capabilities>
 </Package>
 `);
   const cfg = path.join(os.tmpdir(), `priconfig-${app}.xml`);

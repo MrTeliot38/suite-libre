@@ -170,6 +170,23 @@ html.in-show .shell { visibility: hidden; }
 @media (pointer: coarse) { .show-bar { opacity: .55; } }
 .show-btn { width: 36px; height: 36px; border: 0; border-radius: 6px; background: transparent; color: #fff; cursor: pointer; display: grid; place-items: center; }
 .show-btn:hover, .show-btn.on { background: rgba(255,255,255,.22); }
+/* Enregistrement de la voix */
+.rec-bar { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 10px; max-width: calc(100vw - 16px); padding: 6px 8px; border-radius: 10px; background: rgba(28,28,30,.92); color: #fff; font-size: 14px; box-shadow: 0 4px 16px rgba(0,0,0,.4); }
+.rec-bar button { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 14px; border: 1px solid rgba(255,255,255,.35); border-radius: 6px; background: transparent; color: #fff; font: inherit; cursor: pointer; }
+.rec-bar button:hover { background: rgba(255,255,255,.16); }
+.rec-bar .rec-main { border-color: transparent; background: #c62828; }
+.rec-bar .rec-main:hover { background: #a91f1f; }
+.rec-bar[data-state="on"] .rec-main, .rec-bar[data-state="count"] .rec-main { background: #45454a; }
+.rec-bar[data-state="on"] .rec-time::before { content: ''; display: inline-block; width: 9px; height: 9px; margin-right: 7px; border-radius: 50%; background: #ff5252; }
+.rec-bar[data-state="on"] { outline: 2px solid #ff5252; }
+.rec-time { font-variant-numeric: tabular-nums; min-width: 44px; }
+.rec-note:empty { display: none; }
+.rec-note { max-width: 300px; font-size: 13px; }
+.rec-meter { width: 84px; height: 8px; border-radius: 4px; background: rgba(128,128,128,.4); overflow: hidden; }
+.rec-meter i { display: block; height: 100%; width: 0; background: #34c471; }
+.rec-count { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; font-size: 22vmin; font-weight: 700; color: #fff; text-shadow: 0 0 24px #000; background: rgba(0,0,0,.35); pointer-events: none; }
+.rec-count[hidden] { display: none; }
+.rec-row { display: flex; align-items: center; gap: 12px; margin: 8px 0 16px; }
 .show-end { position: absolute; left: 0; right: 0; top: 30px; text-align: center; color: #ddd; font-size: 18px; }
 .show[data-screen="black"] .show-view::after, .show[data-screen="white"] .show-view::after { content: ""; position: absolute; inset: 0; z-index: 5; }
 .show[data-screen="black"] .show-view::after { background: #000; }
