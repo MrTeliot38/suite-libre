@@ -26,6 +26,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: npm test
       - run: npm run build:texte
       - run: npm run build:tableur
       - run: npm run build:diapo

@@ -15,10 +15,11 @@ Tableur est un tableur libre et gratuit, pensé pour tenir un budget, une tréso
 
 • Ouvre et enregistre les classeurs Excel (.xlsx), OpenDocument (.ods) et CSV ; impression et PDF
 • Interface à rubans familière : Accueil, Insertion, Formules, Données, Révision, Affichage
-• Plus de 130 fonctions, avec leurs noms en français : SOMME, SI, RECHERCHEV, SOMME.SI, NB.SI…
-• Graphiques : histogrammes, barres, courbes, aires, secteurs, anneaux, nuages de points
+• Plus de 130 fonctions, avec leurs noms en français : SOMME, SI, RECHERCHEV, FILTRE, TRIER, UNIQUE, LET…
+• Graphiques : histogrammes, barres, courbes, aires, secteurs, anneaux, nuages de points, combinés, tendances, sparklines
 • Tableaux croisés dynamiques, avec regroupement des dates par mois, trimestre ou année
-• Tri, filtres, mise en forme conditionnelle, listes déroulantes
+• Tri, filtres, mise en forme conditionnelle, listes déroulantes, plan, noms de cellules, texte en colonnes
+• Protection des feuilles, mot de passe à l'ouverture, versions précédentes gardées sur l'appareil
 • Images et commentaires sur les cellules
 • Interface et formules en français ou en anglais, vérificateur d'accessibilité
 • Plusieurs classeurs ouverts dans des onglets, plusieurs feuilles par classeur
@@ -38,7 +39,12 @@ Tableur fait partie d'une suite libre (Texte, Tableur, Diapo), sous licence MPL-
 - Tablette 7 et 10 pouces (2560 × 1440, 16:9) : `tablette-1.png`, `tablette-2.png`
 
 ## Fichier à envoyer
-- `installateurs/Tableur-0.2.0.aab`
+- `installateurs/Tableur-0.4.0.aab`
+
+## Nouveautés de la 0.4 (500 caractères au plus)
+Fonctions qui s'étalent (FILTRE, TRIER, UNIQUE, SEQUENCE, LET), cellules nommées, plan, sparklines, graphiques combinés et tendances, texte en colonnes, zone d'impression et titres répétés, protection des feuilles. Fichiers récents épinglés, versions précédentes, mots de passe, correcteur d'orthographe.
+
+What's new: spilling functions (FILTER, SORT, UNIQUE, SEQUENCE, LET), cell names, outline, sparklines, combo charts and trendlines, text to columns, print area and titles, sheet protection. Pinned recent files, previous versions, passwords, spell checker.
 
 # Fiche en anglais (English – United Kingdom / United States)
 Dans la Play Console : Fiche principale du Store › Gérer les traductions › Ajouter « Anglais ». Sans images anglaises, Google montre celles de la fiche française.
@@ -54,10 +60,11 @@ Tableur is a free and open source spreadsheet app, made for budgets, accounts, l
 
 • Opens and saves Excel (.xlsx), OpenDocument (.ods) and CSV workbooks; printing and PDF
 • Familiar ribbon interface: Home, Insert, Formulas, Data, Review, View
-• More than 130 functions: SUM, IF, VLOOKUP, SUMIF, COUNTIF…
-• Charts: columns, bars, lines, areas, pies, doughnuts, scatter plots
+• More than 130 functions: SUM, IF, VLOOKUP, FILTER, SORT, UNIQUE, LET…
+• Charts: columns, bars, lines, areas, pies, doughnuts, scatter plots, combo charts, trendlines, sparklines
 • Pivot tables, with dates grouped by month, quarter or year
-• Sorting, filters, conditional formatting, drop-down lists
+• Sorting, filters, conditional formatting, drop-down lists, outline, cell names, text to columns
+• Sheet protection, password on opening, previous versions kept on the device
 • Pictures and comments on cells
 • Several workbooks open in tabs, several sheets per workbook
 • Ready-to-use templates: monthly budget, branch accounts, membership fee tracking, attendance sheet, marks record

@@ -1,0 +1,39 @@
+# Recette proposée pour F-Droid (à copier dans fdroiddata/metadata/). Non essayée sur leurs serveurs.
+Categories:
+  - Office
+License: MPL-2.0
+AuthorName: MrTeliot38
+SourceCode: https://github.com/MrTeliot38/suite-libre
+IssueTracker: https://github.com/MrTeliot38/suite-libre/issues
+WebSite: https://mrteliot38.github.io/suite-libre/
+
+AutoName: Texte
+
+RepoType: git
+Repo: https://github.com/MrTeliot38/suite-libre.git
+
+Builds:
+  - versionName: 0.4.0
+    versionCode: 4000
+    commit: v0.4.0
+    subdir: apps/texte/src-tauri/gen/android/app
+    sudo:
+      - apt-get update
+      - apt-get install -y nodejs npm rustup build-essential
+    output: build/outputs/apk/universal/release/app-universal-release-unsigned.apk
+    prebuild:
+      - cd ../../../../../..
+      - npm ci
+    build:
+      - cd ../../../../../..
+      - rustup default stable
+      - rustup target add aarch64-linux-android armv7-linux-androideabi
+      - export ANDROID_HOME=$$SDK$$ NDK_HOME=$$NDK$$
+      - cd apps/texte
+      - npx tauri android build --apk --target aarch64 armv7
+    ndk: 28.2.13676358
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[\d.]+$
+CurrentVersion: 0.4.0
+CurrentVersionCode: 4000

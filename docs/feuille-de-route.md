@@ -29,7 +29,7 @@
 - [x] Icônes PNG (iPhone / iPad, Android, icône adaptative)
 - [x] Projet Tauri prêt (installateur .msi / .exe en français, associations .docx / .odt / .rtf)
 - [x] Installateur Windows construit (.msi 5,3 Mo et .exe 4,8 Mo, dossier `installateurs/`)
-- [ ] Signature des installateurs (SignPath Foundation) pour éviter l'avertissement SmartScreen
+- [ ] Signature des installateurs (SignPath Foundation) pour éviter l'avertissement SmartScreen — voir `signature-windows.md`
 - [x] APK Android (voir lot 1e)
 
 ## Lot 2 — Tableur (version web 0.1 publiée le 20/12/2026)
@@ -64,7 +64,7 @@
 
 ## Microsoft Store
 - [x] Paquets MSIX des trois applications (outils/msix.mjs) ; un double-clic sur un fichier l'ouvre dans l'application
-- [ ] Identité Partner Center, puis envoi
+- [x] Identité Partner Center, puis envoi (en cours de certification)
 
 ## Lot 4
 - [x] Interface en anglais dans les trois applications (langue de l'appareil, ou choix dans Fichier › Options) ; dans Tableur, fonctions, dates, nombres et monnaie suivent la langue
@@ -72,7 +72,16 @@
 - [x] Diapo : graphiques modifiables repris d'un classeur, enregistrement de la voix
 - [x] Accessibilité : clavier, noms pour les lecteurs d'écran, contrastes, vérificateur dans les trois applications
 - [ ] Audit RGAA complet par des utilisateurs de lecteurs d'écran
-- [ ] Signature de code Windows (SignPath Foundation), F-Droid
+- [ ] Signature de code Windows : construction prête (`.github/workflows/installateurs.yml`), dossier SignPath à déposer — voir `signature-windows.md`
+- [ ] F-Droid : recettes prêtes, demande à déposer — voir `f-droid.md`
+
+## Lot 5 — Version 0.4
+- [x] Trois applications : fichiers récents épinglés, versions précédentes, mots de passe (compatibles Word, Excel et PowerPoint), correcteur d'orthographe partout
+- [x] Texte : équations, notes de fin, légendes et renvois, citations et bibliographie, sections, filigrane, bordure de page, lettrine, correction automatique, comparaison de versions
+- [x] Tableur : fonctions qui s'étalent, LET, noms, plan, sparklines, graphiques combinés et tendances, texte en colonnes, zone d'impression, protection des feuilles
+- [x] Diapo : liens, groupes, connecteurs, diagrammes, SmartArt lus, sorties et trajectoires, masque et thèmes personnels, export vidéo
+- [x] Essais automatiques (`npm test`), lancés aussi avant chaque publication du site
+- [ ] Essais sur de vrais iPad, téléphones et tablettes ; micro et impression
 
 ## Lot 1c — Confort d'édition (fait)
 - [x] Modifier la casse (minuscules, MAJUSCULES, 1re lettre, phrase, inverser ; Maj+F3)
@@ -88,7 +97,7 @@
 - [x] Clavier virtuel : l'application se cale sur la partie visible, le curseur reste en vue
 - [x] Barre d'état iOS, encoche et bords arrondis, pas de zoom intempestif au double appui
 - [x] Mini-barre après un appui long, invitation à installer sur l'écran d'accueil
-- [ ] Mise en ligne https (choix de l'hébergement) — voir docs/installer-sur-ipad.md
+- [x] Mise en ligne https (GitHub Pages) — voir docs/installer-sur-ipad.md
 - [ ] Essai sur un vrai iPad
 
 ## Lot 1c bis — Règles et mise en page (fait)

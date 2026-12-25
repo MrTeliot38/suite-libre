@@ -1,0 +1,54 @@
+# Construit les installateurs Windows sur les serveurs de GitHub, à la demande (onglet Actions › « Run workflow »).
+# SignPath ne signe que des fichiers construits ainsi, à partir du code public : voir docs/signature-windows.md.
+name: Installateurs Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  construire:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [texte, tableur, diapo]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx tauri build
+        working-directory: apps/${{ matrix.app }}
+        env:
+          CARGO_TARGET_DIR: C:\b
+      - id: fichiers
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}-windows-non-signe
+          path: |
+            C:\b\release\bundle\nsis\*.exe
+            C:\b\release\bundle\msi\*.msi
+          if-no-files-found: error
+      # Cette étape s'active toute seule quand les réglages SignPath existent dans le dépôt.
+      - name: Signer avec SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: suite-libre
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.fichiers.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signe
+      - if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}-windows-signe
+          path: signe

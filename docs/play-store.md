@@ -18,8 +18,9 @@ Texte est un traitement de texte libre et gratuit, pensé pour écrire, mettre e
 • Commentaires et suivi des modifications, conservés en .docx et .odt
 • Publipostage à partir d'une liste Excel, OpenDocument ou CSV
 • Règles, retraits, tabulations, marges et taille de page réglables
-• Styles et thèmes, en-têtes et pieds de page, colonnes, tableaux, images et formes
-• Table des matières, notes de bas de page, signature
+• Styles et thèmes, en-têtes et pieds de page, colonnes, sections, tableaux, images et formes, filigrane, bordure de page
+• Équations, table des matières, notes, légendes, renvois, citations et bibliographie, signature
+• Comparaison de deux versions, versions précédentes gardées sur l'appareil, protection par mot de passe
 • Correcteur d'orthographe français et anglais, fonctionnant sur l'appareil
 • Dessin à main levée au doigt ou au stylet
 • Vérificateur d'accessibilité, toutes les commandes au clavier
@@ -56,8 +57,13 @@ Texte fait partie d'une suite libre (Texte, Tableur, Diapo), sous licence MPL-2.
 - Comptes personnels créés après novembre 2023 : 12 testeurs inscrits pendant 14 jours d'affilée avant de pouvoir passer en production.
 
 ## Fichier à envoyer
-- `installateurs/Texte-0.3.0.aab` (Android App Bundle, signé avec la clé d'importation)
+- `installateurs/Texte-0.4.0.aab` (Android App Bundle, signé avec la clé d'importation)
 - Signature d'application par Google Play : accepter (Google garde la clé de signature finale ; notre clé sert de clé d'importation).
+
+## Nouveautés de la 0.4 (500 caractères au plus)
+Fichiers récents épinglés, versions précédentes et mots de passe. Équations, notes de fin, légendes, renvois, citations et bibliographie, sections, filigrane, bordure de page, lettrine, correction automatique, comparaison de deux versions. Mot répété à la saisie corrigé sur certains claviers.
+
+What's new: pinned recent files, previous versions and passwords. Equations, endnotes, captions, cross-references, citations and bibliography, sections, watermark, page border, drop caps, AutoCorrect, version comparison. Fixed repeated words with some keyboards.
 
 # Fiche en anglais (English – United Kingdom / United States)
 Dans la Play Console : Fiche principale du Store › Gérer les traductions › Ajouter « Anglais ». Sans images anglaises, Google montre celles de la fiche française.
@@ -76,8 +82,9 @@ Texte is a free and open source word processor, made for writing, laying out and
 • Comments and tracked changes, kept in .docx and .odt files
 • Mail merge from an Excel, OpenDocument or CSV list
 • Adjustable rulers, indents, tab stops, margins and page size
-• Styles and themes, headers and footers, columns, tables, pictures and shapes
-• Table of contents, footnotes, signature
+• Styles and themes, headers and footers, columns, sections, tables, pictures and shapes, watermark, page border
+• Equations, table of contents, notes, captions, cross-references, citations and bibliography, signature
+• Compare two versions, previous versions kept on the device, password protection
 • French and English spell checker, running on the device
 • Freehand drawing with a finger or a stylus
 • Accessibility checker, full keyboard control
