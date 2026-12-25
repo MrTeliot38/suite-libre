@@ -1,7 +1,7 @@
 // Thèmes (couleurs, polices, fond, décor) et dispositions (emplacements du titre et du contenu).
 // SPDX-License-Identifier: MPL-2.0
 import { $L } from '@suite/ui/i18n';
-import { SIZES, uid, type Background, type El, type LayoutKey, type Placeholder, type Presentation, type ShapeKind, type Slide, type SlideSize, type TextEl } from './model';
+import { SIZES, uid, type Background, type El, type Frame, type LayoutKey, type Master, type Placeholder, type Presentation, type ShapeKind, type Slide, type SlideSize, type TextEl } from './model';
 
 /** Élément de décor du thème, en fractions de la diapositive. */
 export interface Decor { shape: ShapeKind; x: number; y: number; w: number; h: number; color: string; opacity?: number; on?: 'title' | 'content' }
@@ -21,6 +21,8 @@ export interface Theme {
   textOnTitle?: string;
   accents: string[];
   decor: Decor[];
+  /** Masque fait par l'utilisateur. */
+  master?: Master;
 }
 
 export const THEMES: Theme[] = [
@@ -49,7 +51,7 @@ export const THEMES: Theme[] = [
     title: '#FFFFFF', text: '#EDE7F6', accents: ['#F72585', '#4CC9F0', '#FFD166', '#06D6A0', '#B5179E', '#4361EE'], decor: [] },
 ];
 export const themeOf = (p: Presentation): Theme => {
-  const t = p.theme === 'custom' && p.customTheme ? { ...p.customTheme, key: 'custom', decor: [] } : THEMES.find((x) => x.key === p.theme) ?? THEMES[0];
+  const t = p.theme === 'custom' && p.customTheme ? { ...p.customTheme, ...(p.masterMode && p.slides[0].bg ? { bg: p.slides[0].bg } : {}), key: 'custom', decor: [] } : THEMES.find((x) => x.key === p.theme) ?? THEMES[0];
   const o = p.themeOverride;
   if (!o) return t;
   return { ...t, heading: o.heading ?? t.heading, body: o.body ?? t.body, accents: o.accent ? [o.accent, ...t.accents.slice(1)] : t.accents };
@@ -68,8 +70,6 @@ export const PROMPTS: Partial<Record<Placeholder, string>> = {
   title: $L('Cliquez pour ajouter un titre'), ctrTitle: $L('Cliquez pour ajouter un titre'), subTitle: $L('Cliquez pour ajouter un sous-titre'),
   body: $L('Cliquez pour ajouter du texte'), body2: $L('Cliquez pour ajouter du texte'),
 };
-
-interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; size: number; align?: TextEl['align']; valign?: TextEl['valign']; list?: boolean }
 
 /** Emplacements d'une disposition, pour le format 16:9 (réduits en largeur pour le 4:3). */
 function frames(layout: LayoutKey): Frame[] {
@@ -90,28 +90,34 @@ function frames(layout: LayoutKey): Frame[] {
   }
 }
 
-export function layoutFrames(layout: LayoutKey, size: SlideSize): Frame[] {
+/** Emplacements d'une disposition : ceux du masque du thème, s'il en a un. */
+export function layoutFrames(layout: LayoutKey, size: SlideSize, t?: { master?: Master }): Frame[] {
+  const own = t?.master?.layouts[layout];
+  if (own) {
+    const r = SIZES[size].w / SIZES[t!.master!.size].w;
+    return own.frames.map((f) => ({ ...f, x: Math.round(f.x * r), w: Math.round(f.w * r) }));
+  }
   const k = SIZES[size].w / 1280;
   return frames(layout).map((f) => ({ ...f, x: Math.round(f.x * k), w: Math.round(f.w * k) }));
 }
 
 /** Espace réservé vide pour une disposition. */
-function placeholder(f: Frame): TextEl {
+export function placeholder(f: Frame): TextEl {
   const isTitle = f.ph === 'title' || f.ph === 'ctrTitle';
   return { id: uid(), type: 'text', ph: f.ph, x: f.x, y: f.y, w: f.w, h: f.h, size: f.size, html: f.list ? '<ul><li><p></p></li></ul>' : '<p></p>',
-    align: f.align, valign: f.valign ?? 'top', autofit: true, ...(isTitle ? { bold: false } : {}) };
+    align: f.align, valign: f.valign ?? 'top', autofit: true, ...(isTitle || f.bold ? { bold: !!f.bold } : {}) };
 }
 
-export function newSlide(layout: LayoutKey, size: SlideSize): Slide {
-  return { id: uid('s'), layout, elements: layoutFrames(layout, size).map(placeholder), notes: '' };
+export function newSlide(layout: LayoutKey, size: SlideSize, t?: Theme): Slide {
+  return { id: uid('s'), layout, elements: layoutFrames(layout, size, t).map(placeholder), notes: '' };
 }
 
 /**
  * Change la disposition d'une diapositive : le titre et le contenu déjà saisis sont gardés et replacés,
  * les espaces réservés vides en trop disparaissent, les autres objets ne bougent pas.
  */
-export function applyLayout(slide: Slide, layout: LayoutKey, size: SlideSize): Slide {
-  const fr = layoutFrames(layout, size);
+export function applyLayout(slide: Slide, layout: LayoutKey, size: SlideSize, t?: Theme): Slide {
+  const fr = layoutFrames(layout, size, t);
   const used = new Set<El>();
   const pick = (ph: Placeholder) => {
     const same = (e: El) => e.type === 'text' && !used.has(e) && (e.ph === ph
@@ -151,10 +157,32 @@ export function fontStack(name: string | undefined): string {
 export const FONTS = ['Calibri', 'Calibri Light', 'Cambria', 'Arial', 'Times New Roman', 'Courier New', 'Georgia', 'Verdana', 'Segoe UI', 'Comic Sans MS'];
 export const FONT_SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 40, 44, 48, 54, 60, 66, 72, 80, 88, 96];
 
+/** Couleur des liens, lisible sur le fond du thème (la même est écrite dans les fichiers). */
+export function linkColor(t: Theme): string {
+  const c = t.bg.type === 'color' ? t.bg.color : t.bg.type === 'gradient' ? t.bg.from : '#FFFFFF';
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b < 120 ? '#9CC8FF' : '#0563C1';
+}
+
 /** CSS d'un fond. */
 export function bgCss(b: Background): string {
   if (b.type === 'color') return b.color;
   if (b.type === 'gradient') return `linear-gradient(${b.angle}deg, ${b.from}, ${b.to})`;
   return `center / cover no-repeat url("${b.src}")`;
 }
-export const slideBg = (s: Slide, t: Theme): Background => s.bg ?? (s.layout === 'title' && t.titleBg ? t.titleBg : t.bg);
+export const slideBg = (s: Slide, t: Theme): Background => s.bg ?? t.master?.layouts[s.layout]?.bg ?? (s.layout === 'title' && t.titleBg ? t.titleBg : t.bg);
+/** Objets du masque affichés sous ceux d'une diapositive. */
+export function masterEls(s: Slide, p: Presentation): El[] {
+  if (p.masterMode) return s === p.slides[0] || s.id === p.slides[0].id || s.plain ? [] : p.slides[0].elements;
+  const m = p.customTheme && p.theme === 'custom' ? p.customTheme.master : undefined;
+  if (!m) return [];
+  const l = m.layouts[s.layout], k = SIZES[p.size].w / SIZES[m.size].w;
+  const els = [...(l?.plain ? [] : m.all), ...(l?.under ?? [])];
+  return k === 1 ? els : els.map((e) => scaleEl(e, k));
+}
+/** Objet mis à l'échelle en largeur, pour un autre format de diapositive ; les images gardent leurs proportions. */
+export function scaleEl(e: El, k: number): El {
+  const pic = e.type === 'image' || e.type === 'media';
+  const w = pic ? e.w * Math.min(1, k) : e.w * k, h = pic ? e.h * Math.min(1, k) : e.h;
+  return { ...e, x: Math.round(e.x * k + (e.w * k - w) / 2), w: Math.round(w), h: Math.round(h) } as El;
+}

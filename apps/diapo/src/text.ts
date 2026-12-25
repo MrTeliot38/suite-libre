@@ -7,7 +7,8 @@ import { TextStyle, Color, FontFamily, FontSize, BackgroundColor } from '@tiptap
 import TextAlign from '@tiptap/extension-text-align';
 
 export const textExtensions = () => [
-  StarterKit.configure({ heading: false, codeBlock: false, blockquote: false, horizontalRule: false, code: false, link: false, trailingNode: false }),
+  StarterKit.configure({ heading: false, codeBlock: false, blockquote: false, horizontalRule: false, code: false, trailingNode: false,
+    link: { openOnClick: false, autolink: false, linkOnPaste: true, HTMLAttributes: { rel: null, target: null, class: null } } }),
   TextStyle, Color, FontFamily, FontSize, BackgroundColor,
   TextAlign.configure({ types: ['paragraph'], alignments: ['left', 'center', 'right', 'justify'] }),
 ];

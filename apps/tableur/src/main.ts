@@ -1350,10 +1350,10 @@ function backstage(): void {
       formatBtn($L('Insérer une fonction'), $L('Toutes les fonctions, en français, avec leur explication'), I.SquareFunction, insertFunction),
       formatBtn($L('Rechercher une commande'), $L('Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)'), I.Search, () => cmdSearch.focus())) },
     { label: $L('À propos'), icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, $L('Tableur 0.2 — fait partie de la suite libre Texte, Tableur et Diapo.')),
+      h('p', {}, $L('Tableur 0.4 — fait partie de la suite libre Texte, Tableur et Diapo.')),
       h('p', {}, $L('Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.')),
       h('p', {}, $L('Formules en français, comme dans Excel (SOMME, SI, RECHERCHEV…), avec le point-virgule comme séparateur. Les fichiers gardent les noms anglais, compris par tous les tableurs.')),
-      h('p', {}, $L('Composants libres : JSZip, Lucide, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },
+      h('p', {}, $L('Composants libres : JSZip, Lucide, Hunspell, dictionnaires Grammalecte, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },
   ];
   const close = openBackstage('Tableur', items);
 }

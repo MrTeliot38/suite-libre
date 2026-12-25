@@ -3,8 +3,10 @@
 import { $L, $LX } from '@suite/ui/i18n';
 import type { ShapeKind } from './model';
 
-export const SHAPE_GROUPS: { label: string; items: { kind: ShapeKind; label: string }[] }[] = [
-  { label: $LX('Lignes', 'Lines'), items: [{ kind: 'line', label: $L('Ligne') }, { kind: 'arrow', label: $L('Flèche') }, { kind: 'doubleArrow', label: $L('Double flèche') }] },
+export interface ShapeItem { kind: ShapeKind; label: string; elbow?: boolean }
+export const SHAPE_GROUPS: { label: string; items: ShapeItem[] }[] = [
+  { label: $LX('Lignes', 'Lines'), items: [{ kind: 'line', label: $L('Ligne') }, { kind: 'arrow', label: $L('Flèche') }, { kind: 'doubleArrow', label: $L('Double flèche') },
+    { kind: 'line', elbow: true, label: $L('Connecteur en angle') }, { kind: 'arrow', elbow: true, label: $L('Connecteur en angle fléché') }] },
   { label: 'Rectangles', items: [{ kind: 'rect', label: 'Rectangle' }, { kind: 'roundRect', label: $L('Rectangle à coins arrondis') }] },
   { label: $L('Formes de base'), items: [
     { kind: 'ellipse', label: 'Ellipse' }, { kind: 'triangle', label: 'Triangle' }, { kind: 'rtTriangle', label: $L('Triangle rectangle') },
@@ -22,6 +24,15 @@ export const isLine = (k: ShapeKind) => k === 'line' || k === 'arrow' || k === '
 
 const poly = (pts: [number, number][]) => `M${pts.map(([x, y]) => `${r(x)},${r(y)}`).join('L')}Z`;
 const r = (n: number) => Math.round(n * 100) / 100;
+
+/** Tracé d'un trait : droit, ou en angle avec un premier segment horizontal (h) ou vertical (v). */
+export const linePath = (w: number, h: number, elbow?: 'h' | 'v') => (elbow === 'h' ? `M0,0H${r(w / 2)}V${r(h)}H${r(w)}` : elbow === 'v' ? `M0,0V${r(h / 2)}H${r(w)}V${r(h)}` : `M0,0L${r(w)},${r(h)}`);
+
+/** Tracé d'une forme libre, étiré dans un rectangle w × h. */
+export function freePath(f: { w: number; h: number; d: string }, w: number, h: number): string {
+  let k = 0;
+  return f.d.replace(/[MLCZ]|-?\d+(?:\.\d+)?/g, (m) => (/[A-Z]/.test(m) ? ((k = 0), m) : String(r((Number(m) * (k++ % 2 ? h : w)) / ((k - 1) % 2 ? f.h || 1 : f.w || 1)))));
+}
 
 /** Tracé SVG d'une forme dans un rectangle w × h. */
 export function shapePath(k: ShapeKind, w: number, h: number): string {

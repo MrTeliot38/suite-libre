@@ -1,7 +1,8 @@
 // Présentation ouverte : contenu, diapositive active, sélection et historique (annuler / rétablir).
 // SPDX-License-Identifier: MPL-2.0
 import { $L } from '@suite/ui/i18n';
-import { newSlide } from './design';
+import { newSlide, themeOf } from './design';
+import { copyEls, reroute, withGroups } from './groups';
 import { uid, type El, type LayoutKey, type Presentation, type Slide } from './model';
 
 interface Step { label: string; before: string; after: string; cur: number }
@@ -15,6 +16,8 @@ export class Deck {
   sel: string[] = [];
   /** Diapositives sélectionnées dans le volet (pour supprimer, dupliquer, masquer plusieurs à la fois). */
   slideSel = new Set<string>();
+  /** Mode masque : les « diapositives » sont les dispositions, leur nombre et leur ordre ne changent pas. */
+  fixed = false;
   private undoStack: Step[] = [];
   private redoStack: Step[] = [];
   private listeners = new Set<(structural: boolean) => void>();
@@ -42,6 +45,7 @@ export class Deck {
     const before = this.snap();
     const cur = this.cur;
     fn(this.pres);
+    if (this.slide) reroute(this.slide);
     const after = this.snap();
     if (after === before) return;
     this.version++;
@@ -96,9 +100,10 @@ export class Deck {
 
   // ---------- Diapositives ----------
   addSlide(layout?: LayoutKey, at = this.cur + 1): void {
+    if (this.fixed) return;
     // Après la diapositive de titre, PowerPoint propose « Titre et contenu » ; sinon la même disposition que la diapositive active.
     const l = layout ?? (this.slide?.layout === 'title' ? 'titleContent' : this.slide?.layout ?? 'titleContent');
-    this.change($L('Nouvelle diapositive'), (p) => { p.slides.splice(at, 0, newSlide(l, p.size)); }, true);
+    this.change($L('Nouvelle diapositive'), (p) => { p.slides.splice(at, 0, newSlide(l, p.size, themeOf(p))); }, true);
     this.cur = at;
     this.sel = [];
     this.emit(true);
@@ -109,6 +114,7 @@ export class Deck {
     return this.pres.slides.map((s, i) => (ids.has(s.id) ? i : -1)).filter((i) => i >= 0);
   }
   duplicateSlides(): void {
+    if (this.fixed) return;
     const idx = this.targets();
     const last = idx.at(-1)!;
     this.change($L('Dupliquer la diapositive'), (p) => {
@@ -121,10 +127,11 @@ export class Deck {
     this.emit(true);
   }
   deleteSlides(): void {
+    if (this.fixed) return;
     const idx = this.targets();
     if (idx.length >= this.pres.slides.length) {
       // Une présentation garde toujours au moins une diapositive.
-      this.change($L('Supprimer la diapositive'), (p) => { p.slides = [newSlide('title', p.size)]; this.cur = 0; }, true);
+      this.change($L('Supprimer la diapositive'), (p) => { p.slides = [newSlide('title', p.size, themeOf(p))]; this.cur = 0; }, true);
     } else {
       this.change(idx.length > 1 ? $L('Supprimer les diapositives') : $L('Supprimer la diapositive'), (p) => { p.slides = p.slides.filter((_, i) => !idx.includes(i)); this.cur = Math.min(idx[0], p.slides.length - 1); }, true);
     }
@@ -133,6 +140,7 @@ export class Deck {
     this.emit(true);
   }
   moveSlides(to: number): void {
+    if (this.fixed) return;
     const idx = this.targets();
     const ids = idx.map((i) => this.pres.slides[i].id);
     const curId = this.slide.id;
@@ -164,11 +172,22 @@ export class Deck {
   updateSel(fn: (e: El) => void, label: string): void {
     this.change(label, () => { for (const e of this.selected) fn(e); });
   }
+  /** Ajoute des copies d'objets à la diapositive active et les sélectionne. */
+  addCopies(els: El[], label: string, shift = 0, diagrams?: Slide['diagrams']): void {
+    const c = copyEls(els, diagrams);
+    for (const e of c.els) { e.x += shift; e.y += shift; if (e.type === 'text') delete e.ph; }
+    this.change(label, () => { this.slide.elements.push(...c.els); if (c.diagrams) this.slide.diagrams = { ...this.slide.diagrams, ...c.diagrams }; });
+    this.sel = c.els.map((e) => e.id);
+    this.emit(false);
+  }
+  /** Sélectionne des objets avec leurs groupes entiers. */
+  pick(ids: string[]): void { this.sel = withGroups(this.slide.elements, ids); }
   /** Modification directe, sans étape d'annulation propre (à encadrer par begin/flush). */
   patchLive(id: string, patch: Partial<El>): void {
     this.version++;
     const e = this.el(id);
     if (e) Object.assign(e, patch);
+    if (!('html' in patch)) reroute(this.slide);
   }
   removeSel(): void {
     const ids = new Set(this.sel);
@@ -206,6 +225,8 @@ export class Deck {
 export function cloneSlide(s: Slide): Slide {
   const c = structuredClone(s);
   c.id = uid('s');
-  for (const e of c.elements) e.id = uid();
+  const copy = copyEls(c.elements, c.diagrams);
+  c.elements = copy.els;
+  if (copy.diagrams) c.diagrams = copy.diagrams; else delete c.diagrams;
   return c;
 }

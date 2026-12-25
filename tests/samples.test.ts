@@ -13,6 +13,9 @@ import { toOdt } from '../apps/texte/src/odt';
 import { toRtf } from '../apps/texte/src/rtf';
 import { flattenFields } from '../apps/texte/src/fields';
 import { richDoc, richPage } from './texte-temoin';
+import { writePptx } from '../apps/diapo/src/pptx';
+import { writeOdp } from '../apps/diapo/src/odp';
+import { sample, withMaster } from './diapo-temoin';
 
 const dir = process.env.SAMPLES;
 export const put = async (name: string, blob: Blob) => writeFileSync(`${dir}/${name}`, new Uint8Array(await bytes(blob)));
@@ -45,4 +48,5 @@ export function richBook(): SpreadDoc {
 describe.runIf(dir)('fichiers témoins', () => {
   it('Texte', async () => { await put('texte.docx', await toDocx(richDoc(), richPage(), [], 'Essai')); await put('texte.odt', await toOdt(richDoc(), richPage(), [], 'Essai')); await put('texte.rtf', await toRtf(flattenFields(richDoc(), richPage()), richPage(), [], 'Essai')); });
   it('Tableur', async () => { const d = richBook(); await put('tableur.xlsx', await writeXlsx(d.wb)); delete d.sheet.protect!.odf; await put('tableur.ods', await writeOds(d.wb)); });
+  it('Diapo', async () => { await put('diapo.pptx', await writePptx(sample())); await put('diapo.odp', await writeOdp(sample())); await put('masque.pptx', await writePptx(withMaster())); await put('masque.odp', await writeOdp(withMaster())); });
 });

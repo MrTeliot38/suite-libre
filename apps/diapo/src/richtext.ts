@@ -12,6 +12,8 @@ export interface Run {
   hl?: string;
   /** Saut de ligne dans le paragraphe. */
   br?: boolean;
+  /** Lien : adresse, ou « #diapo:identifiant » pour une diapositive. */
+  href?: string;
 }
 export interface Para {
   /** Niveau de liste (0 = premier niveau). */
@@ -48,6 +50,7 @@ export function htmlToParas(html: string): Para[] {
     if (tag === 'em' || tag === 'i') f.i = true;
     if (tag === 'u') f.u = true;
     if (tag === 's' || tag === 'del' || tag === 'strike') f.s = true;
+    if (tag === 'a') f.href = n.getAttribute('href') || undefined;
     const st = n.style;
     if (st.color) f.color = toHex(st.color) ?? f.color;
     if (st.fontSize) f.size = sizePt(st.fontSize) ?? f.size;
@@ -98,6 +101,7 @@ function runHtml(r: Run): string {
   if (r.u) t = `<u>${t}</u>`;
   if (r.i) t = `<em>${t}</em>`;
   if (r.b) t = `<strong>${t}</strong>`;
+  if (r.href) t = `<a href="${esc(r.href).replace(/"/g, '&quot;')}">${t}</a>`;
   return t;
 }
 /** Paragraphes vers le HTML de l'éditeur (listes imbriquées selon les niveaux). */

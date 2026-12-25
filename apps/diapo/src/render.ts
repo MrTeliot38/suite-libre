@@ -3,10 +3,10 @@
 // SPDX-License-Identifier: MPL-2.0
 import { $L, locale } from '@suite/ui/i18n';
 import { displayPicture, h, pictureStyle } from '@suite/ui';
-import { PROMPTS, bgCss, fontStack, slideBg, themeOf, type Theme } from './design';
+import { PROMPTS, bgCss, fontStack, linkColor, masterEls, slideBg, themeOf, type Theme } from './design';
 import { chartSummary, chartSvg } from './chart';
 import { SIZES, emptyHtml, type ChartEl, type El, type Line, type MediaEl, type PicEl, type Presentation, type ShapeEl, type Slide, type TableEl, type TextEl } from './model';
-import { isLine, shapePath, textInset } from './shapes';
+import { freePath, isLine, linePath, shapePath, textInset } from './shapes';
 
 export interface RenderOpts {
   /** Mode édition : les espaces réservés vides montrent leur invite. */
@@ -30,14 +30,15 @@ export function textDefaults(e: TextEl | ShapeEl, slide: Slide, t: Theme): { col
   const onTitle = slide.layout === 'title' && !slide.bg;
   if (e.type === 'shape') return { color: '#FFFFFF', font: t.body };
   const title = isTitlePh(e);
+  const own = e.ph ? t.master?.layouts[slide.layout]?.frames.find((f) => f.ph === e.ph) : undefined;
   const color = title ? (onTitle && t.titleOnTitle ? t.titleOnTitle : t.title) : (onTitle && t.textOnTitle ? t.textOnTitle : t.text);
-  return { color, font: title ? t.heading : t.body };
+  return { color: own?.color ?? color, font: own?.font ?? (title ? t.heading : t.body) };
 }
 
 export function renderSlide(slide: Slide, pres: Presentation, opts: RenderOpts = {}): HTMLElement {
   const t = themeOf(pres);
   const { w, h: hh } = SIZES[pres.size];
-  const root = h('div', { class: 'slide', 'data-slide': slide.id, style: `width:${w}px;height:${hh}px;background:${bgCss(slideBg(slide, t))}` });
+  const root = h('div', { class: 'slide', 'data-slide': slide.id, style: `width:${w}px;height:${hh}px;background:${bgCss(slideBg(slide, t))};--slide-link:${linkColor(t)}` });
   const isTitle = slide.layout === 'title';
   // Décor du thème, sous les objets.
   if (!slide.bg || slide.bg.type !== 'image') for (const d of t.decor) {
@@ -46,7 +47,7 @@ export function renderSlide(slide: Slide, pres: Presentation, opts: RenderOpts =
     s.append(svg('path', { d: shapePath(d.shape, d.w * w, d.h * hh), fill: d.color, 'fill-opacity': d.opacity ?? 1 }));
     root.append(s);
   }
-  for (const e of slide.under ?? []) {
+  for (const e of [...masterEls(slide, pres), ...(slide.under ?? [])]) {
     const n = renderEl(e, slide, t, {});
     n.removeAttribute('data-id');
     n.classList.add('under');
@@ -73,6 +74,11 @@ function box(e: El): HTMLElement {
 }
 
 export function renderEl(e: El, slide: Slide, t: Theme, opts: RenderOpts = {}): HTMLElement {
+  const n = renderKind(e, slide, t, opts);
+  if (e.link) n.classList.add('linked');
+  return n;
+}
+function renderKind(e: El, slide: Slide, t: Theme, opts: RenderOpts): HTMLElement {
   switch (e.type) {
     case 'text': return renderText(e, slide, t, opts);
     case 'shape': return renderShape(e, slide, t);
@@ -131,28 +137,29 @@ function renderShape(e: ShapeEl, slide: Slide, t: Theme): HTMLElement {
   if (e.shadow) s.style.filter = 'drop-shadow(3px 4px 4px rgba(0,0,0,.35))';
   if (isLine(e.shape)) {
     const lw = line?.width ?? 2, col = line?.color ?? '#000';
-    const ln = svg('line', { x1: 0, y1: 0, x2: w, y2: hh, stroke: col, 'stroke-width': lw, 'stroke-linecap': 'round' });
+    const lx = e.w, ly = e.h, d = linePath(lx, ly, e.elbow);
+    const ln = svg('path', { class: 'ln', d, stroke: col, fill: 'none', 'stroke-width': lw, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
     if (line?.dash && line.dash !== 'solid') ln.setAttribute('stroke-dasharray', line.dash === 'dash' ? `${lw * 4} ${lw * 3}` : `${lw} ${lw * 2}`);
     g.append(ln);
     // Zone cliquable plus large que le trait.
-    g.append(svg('line', { class: 'hit', x1: 0, y1: 0, x2: w, y2: hh, stroke: 'transparent', 'stroke-width': Math.max(14, lw + 10) }));
+    g.append(svg('path', { class: 'hit', d, stroke: 'transparent', fill: 'none', 'stroke-width': Math.max(14, lw + 10) }));
     const head = (x: number, y: number, ang: number) => {
       const L = Math.max(8, lw * 4), a = Math.PI / 7;
       g.append(svg('path', { d: `M${x},${y}L${x - L * Math.cos(ang - a)},${y - L * Math.sin(ang - a)}L${x - L * Math.cos(ang + a)},${y - L * Math.sin(ang + a)}Z`, fill: col }));
     };
-    const ang = Math.atan2(hh, w);
-    if (e.shape === 'arrow' || e.shape === 'doubleArrow') head(w, hh, ang);
+    const ang = e.elbow === 'h' ? 0 : e.elbow === 'v' ? Math.PI / 2 : Math.atan2(ly, lx);
+    if (e.shape === 'arrow' || e.shape === 'doubleArrow') head(lx, ly, ang);
     if (e.shape === 'doubleArrow') head(0, 0, ang + Math.PI);
     // Une ligne horizontale ou verticale garde une zone cliquable.
     el.classList.add('is-line');
   } else {
-    const p = svg('path', { d: shapePath(e.shape, w, hh), fill: fill ?? 'none', stroke: line ? line.color : 'none', 'stroke-width': line?.width ?? 0 });
+    const p = svg('path', { d: e.free ? freePath(e.free, w, hh) : shapePath(e.shape, w, hh), fill: fill ?? 'none', stroke: line ? line.color : 'none', 'stroke-width': line?.width ?? 0 });
     if (line?.dash && line.dash !== 'solid') p.setAttribute('stroke-dasharray', line.dash === 'dash' ? `${line.width * 4} ${line.width * 3}` : `${line.width} ${line.width * 2}`);
     g.append(p);
   }
   s.append(g);
   el.append(s);
-  if (!isLine(e.shape)) el.append(textBlock(e, slide, t, textInset(e.shape)));
+  if (!isLine(e.shape)) el.append(textBlock(e, slide, t, e.free ? [0, 0, 0, 0] : textInset(e.shape)));
   return el;
 }
 

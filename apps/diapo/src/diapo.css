@@ -23,6 +23,7 @@
 .slide .txt li::marker { color: inherit; }
 .slide .txt p + p { margin-top: .2em; }
 .slide .el-text.prompt { color: #8a8a8a !important; }
+.slide .txt a { color: var(--slide-link, #0563C1); text-decoration: underline; }
 .slide .el-shape .shape-svg { position: absolute; left: 0; top: 0; overflow: visible; }
 .slide .el-image img { width: 100%; height: 100%; display: block; object-fit: fill; user-select: none; -webkit-user-drag: none; }
 /* Vidéos et sons */
@@ -93,7 +94,7 @@
 .stage-slide .el { cursor: move; }
 .stage-slide .el-text .txt, .stage-slide .el.editing { cursor: text; }
 .stage-slide .el.is-line { cursor: move; }
-.stage-slide .el.is-line .shape-svg line:not(.hit) { pointer-events: none; }
+.stage-slide .el.is-line .shape-svg path:not(.hit) { pointer-events: none; }
 .stage-slide .el.is-line { pointer-events: none; }
 .stage-slide .el.is-line .hit { pointer-events: stroke; cursor: move; }
 .stage-slide .el.ph-empty { outline: 1px dashed #9a9a9a; outline-offset: -1px; }
@@ -107,6 +108,35 @@
 .handle.rot { left: 50%; top: -30px; cursor: grab; border-radius: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-color: var(--accent-line); }
 .handle.rot::after { content: ""; position: absolute; left: 6px; top: 13px; width: 1px; height: 16px; background: var(--accent-line); }
 .handle.end { cursor: crosshair; }
+.handle.end.tied { background: #2e9e5b; border-color: #1c6b3c; }
+.handle.motion-end { background: #e5398f; border-color: #9c1f5e; cursor: move; }
+.motion-path { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; }
+.motion-path path { fill: none; stroke: #e5398f; stroke-width: 2; stroke-dasharray: 6 4; }
+.stage-slide .el.linked { cursor: pointer; }
+.show-stage .el.linked, .show-stage .txt a { cursor: pointer; pointer-events: auto; }
+.show-stage .el.linked:focus-visible { outline: 4px solid #ffb84d; outline-offset: 4px; }
+.ui-dialog:has(.dg-dialog) { max-width: min(900px, 96vw); width: auto; }
+.ui-dialog:has(.video-box) { max-width: min(700px, 96vw); width: auto; }
+.ui-field[hidden] { display: none; }
+.dg-dialog { width: min(830px, 86vw); }
+.dg-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.dg-kinds [aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: -2px; font-weight: 600; }
+.dg-cols { display: flex; flex-wrap: wrap; gap: 14px; }
+.dg-cols > div:first-child { flex: 1 1 280px; }
+.dg-text { width: 100%; box-sizing: border-box; font-family: inherit; font-size: 14px; line-height: 1.5; tab-size: 4; resize: vertical; margin-bottom: 8px; }
+.dg-view { flex: 0 0 380px; width: 380px; overflow: hidden; border: 1px solid var(--border, #ccc); }
+.master-mode .thumb-add { display: none; }
+.color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 0 12px; }
+.anim-list { padding-left: 1.6em; margin: 0; max-height: 60vh; overflow: auto; }
+.anim-list li { margin: 4px 0; }
+.anim-list .ui-button { display: block; width: 100%; height: auto; text-align: left; padding: 6px 10px; }
+.anim-list small { display: block; opacity: .75; }
+.video-box { width: min(640px, 80vw); aspect-ratio: 16/9; background: #000; display: grid; place-items: center; }
+.video-view { max-width: 100%; max-height: 100%; }
+.video-box + progress { width: 100%; margin-top: 10px; }
+.sel-frame.group { border-style: dashed; }
+.anchor { position: absolute; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: #fff; border: 1.5px solid #6a6a6a; }
+.anchor.on { background: #2e9e5b; border-color: #1c6b3c; width: 14px; height: 14px; margin: -7px 0 0 -7px; }
 @media (pointer: coarse) {
   .handle { width: 22px; height: 22px; margin: -11px 0 0 -11px; }
   .handle.rot { width: 24px; height: 24px; margin: -12px 0 0 -12px; top: -40px; }
@@ -153,7 +183,8 @@
 .kbd-table td { padding: 4px 0; }
 
 /* ---------- Diaporama ---------- */
-.show { position: fixed; inset: 0; z-index: 1000; background: #000; outline: none; display: flex; flex-direction: column; color: #fff; font-family: var(--font-ui); }
+/* Le message bref (.ui-toast) porte aussi la classe « show ». */
+.show:not(.ui-toast) { position: fixed; inset: 0; z-index: 1000; background: #000; outline: none; display: flex; flex-direction: column; color: #fff; font-family: var(--font-ui); }
 html.in-show .shell { visibility: hidden; }
 .show-view { position: relative; flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
 .show-stage { position: absolute; inset: 0; }

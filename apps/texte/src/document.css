@@ -131,7 +131,7 @@ body.painter .doc-content { cursor: copy; }
 .page.mobile { width: 100% !important; height: auto !important; background: var(--page); min-height: 100%; zoom: 1 !important; }
 .page.mobile .doc-content { padding: 20px 18px 40px; min-height: 70dvh; column-count: 1; font-size: 12pt; }
 .page.mobile .pg-spacer, .page.mobile .pg-sheets, .page.mobile .pg-overlay { display: none; }
-.page.mobile .equation.display { max-width: 100%; overflow-x: auto; overflow-y: hidden; padding-block: 3px; }
+.page.mobile .equation.display { max-width: 100%; overflow: auto hidden; padding-block: 4pt; overflow-y: hidden; padding-block: 3px; }
 @media (max-width: 720px) { .page-scroller { padding: 0; } }
 
 /* Impression et PDF : chaque feuille affichée devient une page imprimée. */

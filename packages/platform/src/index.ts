@@ -73,6 +73,19 @@ async function saveNative(name: string, blob: Blob, type: FileType): Promise<Sav
   return { name };
 }
 
+/** Ouvre une adresse dans le navigateur de l'appareil, à la demande de l'utilisateur. L'application, elle, n'accède à aucun réseau. */
+export function openExternal(url: string): void {
+  if (!/^(https?|mailto|tel):/i.test(url)) return;
+  const w = window as unknown as Record<string, { openUrl?(u: string): void } | undefined>;
+  const bridge = w.TexteAndroid ?? w.TableurAndroid ?? w.DiapoAndroid;
+  if (bridge?.openUrl) { bridge.openUrl(url); return; }
+  if ('__TAURI_INTERNALS__' in window) {
+    void (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string, args: object): Promise<unknown> } }).__TAURI_INTERNALS__.invoke('open_link', { url }).catch((e) => console.error(e));
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 /** Application installée sur l'écran d'accueil (ou fenêtre d'application sur ordinateur). */
 export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true;
 

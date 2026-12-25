@@ -6,24 +6,32 @@ import { langAttrs, $L, locale } from '@suite/ui/i18n';
 import { chartOdf, chartPalette, chartPng, chartSummary, readChartOdf } from './chart';
 import JSZip from 'jszip';
 import { bakePicture, hasFx, type PicFx } from '@suite/ui';
-import { LAYOUTS, THEMES, layoutFrames, themeOf, type Theme } from './design';
+import { LAYOUTS, THEMES, layoutFrames, scaleEl, themeOf, type Theme } from './design';
+import { attach, connectorEnds, isGroup, reroute, tree, type Node as ElNode } from './groups';
+import { cleanUrl, hrefOf, resolveLink, textLink } from './links';
+import { animGroups, durOf, starts, type CueKind } from './timeline';
 import {
-  SIZES, emptyHtml, uid, type Anim, type Background, type CustomTheme, type El, type LayoutKey, type Line, type MediaEl, type PicEl, type Placeholder,
+  SIZES, emptyHtml, uid, type Anim, type Background, type Cue, type CustomTheme, type DiagramData, type El, type Frame, type LayoutKey, type Line, type Link, type Motion, type MediaEl, type PicEl, type Placeholder,
   type Presentation, type ShapeEl, type ShapeKind, type Slide, type SlideSize, type TableEl, type TextEl, type Transition, type ChartEl } from './model';
 import { htmlToParas, parasToHtml, type Para, type Run } from './richtext';
-import { isLine, shapePath } from './shapes';
+import { freePath, isLine, shapePath } from './shapes';
 import { bytesToDataUrl, dataUrlBytes, mimeOf } from './media';
 import { mix, shade, textDefaults } from './render';
-import { PIC_MARK } from './pptx';
+import { DIAGRAM_MARK, PIC_MARK, cueTargets } from './pptx';
 import { audioIcon, avExt, avMime, getAv, probeAv, putAv } from './av';
 
 /** Préfixe du titre d'une vidéo ou d'un son : réglages que le format ne prévoit pas. */
 const AV_MARK = 'diapo-av:';
 
+/** Préfixe du titre d'un emplacement du masque : ses réglages. */
+const FRAME_MARK = 'diapo-cadre:';
+/** Groupe des objets communs à toutes les dispositions du masque. */
+const COMMON = 'diapo-commun';
+
 const cm = (px: number) => `${(Math.round((px * 2.54 / 96) * 1000) / 1000)}cm`;
 const x = (s: string | number) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const HEAD = '<?xml version="1.0" encoding="UTF-8"?>\n';
-const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:smil="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0" xmlns:anim="urn:oasis:names:tc:opendocument:xmlns:animation:1.0" xmlns:xml="http://www.w3.org/XML/1998/namespace" office:version="1.3"';
+const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:smil="urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0" xmlns:anim="urn:oasis:names:tc:opendocument:xmlns:animation:1.0" xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0" xmlns:xml="http://www.w3.org/XML/1998/namespace" office:version="1.3"';
 
 /** Formes : nom ODF (draw:type) de chaque forme prédéfinie. */
 const ODF_SHAPE: Partial<Record<ShapeKind, string>> = {
@@ -84,7 +92,22 @@ const textProps = (r: Partial<Run>, base: { size?: number; color?: string; font?
   return a.join(' ');
 };
 
-function parasXml(html: string, st: Styles, base: { size?: number; color?: string; font?: string; bold?: boolean; align?: string }): string {
+/** Adresse d'un lien : une page (« #page3 ») ou un site. Une page d'après ou d'avant est écrite par son numéro dans un texte. */
+function linkTarget(l: Link, pres: Presentation, no: number): string {
+  const r = resolveLink(l, pres), n = pres.slides.length;
+  if (!r) return '';
+  if (r.url) return r.url;
+  return `#page${r.slide ? pres.slides.indexOf(r.slide) + 1 : l.go === 'first' ? 1 : l.go === 'last' ? n : Math.max(1, Math.min(n, no + (l.go === 'next' ? 1 : -1)))}`;
+}
+/** Lien d'un objet : une action au clic. */
+function listenerXml(l: Link | undefined, pres: Presentation, no: number): string {
+  const to = l && linkTarget(l, pres, no);
+  if (!l || !to) return '';
+  const act = l.go ? `presentation:action="${{ next: 'next-page', prev: 'previous-page', first: 'first-page', last: 'last-page' }[l.go]}"` : `presentation:action="show" xlink:href="${x(to)}" xlink:type="simple" xlink:show="embed" xlink:actuate="onRequest"`;
+  return `<office:event-listeners><presentation:event-listener script:event-name="dom:click" ${act}/></office:event-listeners>`;
+}
+
+function parasXml(html: string, st: Styles, base: { size?: number; color?: string; font?: string; bold?: boolean; align?: string }, link: (href: string) => string = () => ''): string {
   const paras = htmlToParas(html);
   const ALIGN: Record<string, string> = { left: 'start', center: 'center', right: 'end', justify: 'justify' };
   const para = (p: Para) => {
@@ -95,7 +118,9 @@ function parasXml(html: string, st: Styles, base: { size?: number; color?: strin
       if (r.br) return '<text:line-break/>';
       const t = x(r.text).replace(/ {2,}/g, (m) => ` <text:s text:c="${m.length - 1}"/>`).replace(/\t/g, '<text:tab/>');
       const props = textProps(r, {});
-      return props ? `<text:span text:style-name="${st.add('text', 'T', `<style:text-properties ${props}/>`)}">${t}</text:span>` : t;
+      const out = props ? `<text:span text:style-name="${st.add('text', 'T', `<style:text-properties ${props}/>`)}">${t}</text:span>` : t;
+      const to = r.href ? link(r.href) : '';
+      return to ? `<text:a xlink:type="simple" xlink:href="${x(to)}">${out}</text:a>` : out;
     }).join('');
     return `<text:p text:style-name="${ps}">${runs}</text:p>`;
   };
@@ -195,10 +220,10 @@ function enhancedPath(d: string): string {
   return `${out.join(' ')} N`;
 }
 /** Géométrie complète d'une forme : type, boîte et contour (exigé par PowerPoint). */
-function geometryXml(kind: ShapeKind, w: number, h: number, extra = ''): string {
+function geometryXml(kind: ShapeKind, w: number, h: number, extra = '', free?: ShapeEl['free']): string {
   const W = Math.max(1, Math.round(w * 100)), H = Math.max(1, Math.round(h * 100));
-  const type = ODF_SHAPE[kind] ?? `ooxml-${kind}`;
-  return `<draw:enhanced-geometry svg:viewBox="0 0 ${W} ${H}" draw:type="${type}"${extra} draw:enhanced-path="${enhancedPath(shapePath(kind, W, H))}"/>`;
+  const type = free ? 'non-primitive' : ODF_SHAPE[kind] ?? `ooxml-${kind}`;
+  return `<draw:enhanced-geometry svg:viewBox="0 0 ${W} ${H}" draw:type="${type}"${extra} draw:enhanced-path="${enhancedPath(free ? freePath(free, W, H) : shapePath(kind, W, H))}"/>`;
 }
 
 /** Position : simple, ou par transformation quand l'objet est pivoté. */
@@ -231,9 +256,28 @@ function bgFill(b: Background, c: WCtx, gradients: string[]): string {
   return `draw:fill="bitmap" draw:fill-image-name="${name}" style:repeat="stretch"`;
 }
 
-async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presentation, slide: Slide): Promise<string> {
-  const id = `id${c.n.id++}`;
-  c.ids.set(e.id, id);
+/** Identifiant d'un objet dans le fichier (donné d'avance : connecteurs et animations y renvoient). */
+function idOf(e: string, c: WCtx): string {
+  let id = c.ids.get(e);
+  if (!id) { id = `id${c.n.id++}`; c.ids.set(e, id); }
+  return id;
+}
+/** Objets d'une page, groupes compris. */
+async function nodesXml(els: El[], t: Theme, c: WCtx, pageNo: number, pres: Presentation, slide: Slide): Promise<string> {
+  const one = async (n: ElNode): Promise<string> => {
+    if (!isGroup(n)) return elementXml(n, t, c, pageNo, pres, slide, els);
+    const id = idOf(n.id, c), d = slide.diagrams?.[n.id];
+    let inner = '';
+    for (const k of n.nodes) inner += await one(k);
+    return `<draw:g xml:id="${id}" draw:id="${id}">${d ? `<svg:title>${x(DIAGRAM_MARK + JSON.stringify(d))}</svg:title>` : ''}${inner}</draw:g>`;
+  };
+  let out = '';
+  for (const n of tree(els)) out += await one(n);
+  return out;
+}
+
+async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presentation, slide: Slide, els: El[]): Promise<string> {
+  const id = idOf(e.id, c), on = listenerXml(e.link, pres, pageNo), href = (h: string) => { const l = textLink(h); return l ? linkTarget(l, pres, pageNo) : ''; };
   const ids = `xml:id="${id}" draw:id="${id}"`;
   const name = e.name ? ` draw:name="${x(e.name)}"` : '';
   if (e.type === 'text') {
@@ -247,9 +291,9 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
     if (e.ph === 'sldNum') body = `<text:p text:style-name="${c.st.add('paragraph', 'P', `<style:paragraph-properties fo:text-align="end"/><style:text-properties ${textProps({}, base)}/>`)}"><text:page-number>${pageNo}</text:page-number></text:p>`;
     else if (e.ph === 'footer') body = `<text:p text:style-name="${c.st.add('paragraph', 'P', `<style:paragraph-properties fo:text-align="center"/><style:text-properties ${textProps({}, base)}/>`)}">${x(pres.footer?.text ?? '')}</text:p>`;
     else if (e.ph === 'date') body = `<text:p text:style-name="${c.st.add('paragraph', 'P', `<style:paragraph-properties fo:text-align="start"/><style:text-properties ${textProps({}, base)}/>`)}"><text:date>${new Intl.DateTimeFormat(locale).format(new Date())}</text:date></text:p>`;
-    else body = emptyHtml(e.html) ? '<text:p/>' : parasXml(e.html, c.st, base);
+    else body = emptyHtml(e.html) ? '<text:p/>' : parasXml(e.html, c.st, base, href);
     const phAttr = e.ph ? ` presentation:class="${cls[e.ph]}"${emptyHtml(e.html) && !['date', 'footer', 'sldNum'].includes(e.ph) ? ' presentation:placeholder="true"' : ''}` : '';
-    return `<draw:frame ${ids}${name} draw:style-name="${gs}"${phAttr} ${placeAttrs(e)}><draw:text-box>${body}</draw:text-box></draw:frame>`;
+    return `<draw:frame ${ids}${name} draw:style-name="${gs}"${phAttr} ${placeAttrs(e)}><draw:text-box>${body}</draw:text-box>${on}</draw:frame>`;
   }
   if (e.type === 'shape') {
     const shadow = e.shadow ? ' draw:shadow="visible" draw:shadow-offset-x="0.1cm" draw:shadow-offset-y="0.1cm" draw:shadow-color="#000000" draw:shadow-opacity="40%"' : '';
@@ -258,19 +302,19 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
       const ends = (e.shape !== 'line' ? ' draw:marker-end="Fleche" draw:marker-end-width="0.3cm"' : '') + (e.shape === 'doubleArrow' ? ' draw:marker-start="Fleche" draw:marker-start-width="0.3cm"' : '');
       const gs = c.st.add('graphic', 'gr', `<style:graphic-properties ${strokeProps(l, null)}${ends}${shadow}/>`);
       // Extrémités : la boîte, retournée et pivotée autour de son centre.
-      const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
-      let x1 = e.flipH ? e.x + e.w : e.x, x2 = e.flipH ? e.x : e.x + e.w, y1 = e.flipV ? e.y + e.h : e.y, y2 = e.flipV ? e.y : e.y + e.h;
-      if (e.rot) {
-        const a = (e.rot * Math.PI) / 180, r = (px: number, py: number) => [cx + (px - cx) * Math.cos(a) - (py - cy) * Math.sin(a), cy + (px - cx) * Math.sin(a) + (py - cy) * Math.cos(a)];
-        [x1, y1] = r(x1, y1); [x2, y2] = r(x2, y2);
-      }
-      return `<draw:line ${ids}${name} draw:style-name="${gs}" svg:x1="${cm(x1)}" svg:y1="${cm(y1)}" svg:x2="${cm(x2)}" svg:y2="${cm(y2)}"><text:p/></draw:line>`;
+      const [p, q] = connectorEnds(e), pts = `svg:x1="${cm(p.x)}" svg:y1="${cm(p.y)}" svg:x2="${cm(q.x)}" svg:y2="${cm(q.y)}"`;
+      if (!e.elbow && !e.from && !e.to) return `<draw:line ${ids}${name} draw:style-name="${gs}" ${pts}>${on}<text:p/></draw:line>`;
+      // Points d'accroche de LibreOffice : haut, droite, bas, gauche.
+      const tie = (k: 'start' | 'end', a = k === 'start' ? e.from : e.to) => (a && els.some((o) => o.id === a.id) ? ` draw:${k}-shape="${idOf(a.id, c)}" draw:${k}-glue-point="${[0, 3, 2, 1][a.side]}"` : '');
+      const mm = (v: number) => Math.round((v * 2540) / 96), dx = mm(q.x - p.x), dy = mm(q.y - p.y);
+      const d = e.elbow ? ` svg:d="M${mm(p.x)} ${mm(p.y)}${e.elbow === 'h' ? `h${Math.round(dx / 2)}v${dy}h${dx - Math.round(dx / 2)}` : `v${Math.round(dy / 2)}h${dx}v${dy - Math.round(dy / 2)}`}" svg:viewBox="0 0 ${Math.abs(dx) + 1} ${Math.abs(dy) + 1}"` : '';
+      return `<draw:connector ${ids}${name} draw:style-name="${gs}" draw:type="${e.elbow ? 'standard' : 'line'}" ${pts}${tie('start')}${tie('end')}${d}>${on}<text:p/></draw:connector>`;
     }
     const valign = e.valign === 'top' ? 'top' : e.valign === 'bottom' ? 'bottom' : 'middle';
     const gs = c.st.add('graphic', 'gr', `<style:graphic-properties ${fillProps(e.fill, t.accents[0])} ${strokeProps(e.line, { color: shade(t.accents[0], -0.25), width: 1.5 })} draw:textarea-vertical-align="${valign}" draw:textarea-horizontal-align="justify"${shadow}${e.autofit ? ' draw:fit-to-size="shrink-to-fit"' : ''}/>`);
     const base = { size: e.size ?? 18, color: e.color ?? '#FFFFFF', font: e.font, bold: e.bold, align: e.align ?? 'center' };
-    const text = emptyHtml(e.html) ? '' : parasXml(e.html, c.st, base);
-    return `<draw:custom-shape ${ids}${name} draw:style-name="${gs}" ${placeAttrs(e)}>${text}${geometryXml(e.shape, e.w, e.h, `${e.flipH ? ' draw:mirror-horizontal="true"' : ''}${e.flipV ? ' draw:mirror-vertical="true"' : ''}`)}</draw:custom-shape>`;
+    const text = emptyHtml(e.html) ? '' : parasXml(e.html, c.st, base, href);
+    return `<draw:custom-shape ${ids}${name} draw:style-name="${gs}" ${placeAttrs(e)}>${on}${text}${geometryXml(e.shape, e.w, e.h, `${e.flipH ? ' draw:mirror-horizontal="true"' : ''}${e.flipV ? ' draw:mirror-vertical="true"' : ''}`, e.free)}</draw:custom-shape>`;
   }
   if (e.type === 'image') {
     let src = e.src, w = e.w, hh = e.h, title = '';
@@ -291,7 +335,7 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
     c.zip.file(path, bin.bytes);
     c.files.push(path);
     const gs = c.st.add('graphic', 'gr', '<style:graphic-properties draw:fill="none" draw:stroke="none"/>');
-    return `<draw:frame ${ids}${name} draw:style-name="${gs}"${e.ph ? ' presentation:class="graphic"' : ''} ${placeAttrs({ ...e, w, h: hh })}><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"><text:p/></draw:image>`
+    return `<draw:frame ${ids}${name} draw:style-name="${gs}"${e.ph ? ' presentation:class="graphic"' : ''} ${placeAttrs({ ...e, w, h: hh })}><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"><text:p/></draw:image>${on}`
       + `${title ? `<svg:title>${x(title)}</svg:title>` : ''}${e.alt ? `<svg:desc>${x(e.alt)}</svg:desc>` : ''}</draw:frame>`;
   }
   if (e.type === 'media') {
@@ -325,7 +369,7 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
     if (png) { c.zip.file(`ObjectReplacements/${dir}`, png); c.files.push(`ObjectReplacements/${dir}`); }
     const gs = c.st.add('graphic', 'gr', '<style:graphic-properties draw:fill="none" draw:stroke="none"/>');
     return `<draw:frame ${ids}${name} draw:style-name="${gs}" ${placeAttrs({ ...e, rot: undefined })}><draw:object xlink:href="./${dir}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>`
-      + `${png ? `<draw:image xlink:href="./ObjectReplacements/${dir}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>` : ''}<svg:desc>${x(e.alt ?? chartSummary(e))}</svg:desc></draw:frame>`;
+      + `${png ? `<draw:image xlink:href="./ObjectReplacements/${dir}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>` : ''}${on}<svg:desc>${x(e.alt ?? chartSummary(e))}</svg:desc></draw:frame>`;
   }
   // Tableau.
   const tb = e as TableEl;
@@ -343,30 +387,39 @@ async function elementXml(e: El, t: Theme, c: WCtx, pageNo: number, pres: Presen
     return `<table:table-row table:style-name="${c.st.add('table-row', 'ro', `<style:table-row-properties style:row-height="${cm(rowH)}"/>`)}">${r.map((v) =>
       `<table:table-cell table:style-name="${cs}" office:value-type="string">${v.split('\n').map((l) => `<text:p text:style-name="${ps}">${x(l)}</text:p>`).join('')}</table:table-cell>`).join('')}</table:table-row>`;
   }).join('');
-  return `<draw:frame ${ids}${name} ${placeAttrs(tb)}><table:table${tb.header !== false ? ' table:use-first-row-styles="true"' : ''}${tb.banded !== false ? ' table:use-banding-rows-styles="true"' : ''}>${cols}${rows}</table:table></draw:frame>`;
+  return `<draw:frame ${ids}${name} ${placeAttrs(tb)}><table:table${tb.header !== false ? ' table:use-first-row-styles="true"' : ''}${tb.banded !== false ? ' table:use-banding-rows-styles="true"' : ''}>${cols}${rows}</table:table>${on}</draw:frame>`;
 }
 
 function animXml(s: Slide, ids: Map<string, string>): string {
-  const list = s.elements.filter((e) => e.anim && ids.has(e.id)).sort((a, b) => a.anim!.order - b.anim!.order);
   const autos = s.elements.filter((e) => e.type === 'media' && e.auto && ids.has(e.id));
-  if (!list.length && !autos.length) return '';
+  const groups = animGroups(s).map((g) => {
+    const l = cueTargets(g.items, ids, s.elements), when = starts(l.map((k) => ({ cue: k.it.cue })));
+    return l.map((k, i) => ({ tg: k.sp, kind: k.it.kind, cue: k.it.cue, delay: when[i] }));
+  }).filter((g) => g.length);
+  if (!groups.length && !autos.length) return '';
   const first = autos.length ? `<anim:par smil:begin="next"><anim:par smil:begin="0s">${autos.map((e) =>
     `<anim:par smil:begin="0s" smil:fill="hold" presentation:node-type="with-previous" presentation:preset-class="media-call" presentation:preset-id="ooo-media-start"><anim:command smil:targetElement="${ids.get(e.id)}" anim:command="play"/></anim:par>`).join('')}</anim:par></anim:par>` : '';
-  const groups: { e: El; a: Anim; delay: number }[][] = [];
-  for (const e of list) {
-    const a = e.anim!;
-    const trig = a.trigger ?? 'click';
-    if (!groups.length || trig === 'click') groups.push([]);
-    const g = groups.at(-1)!;
-    const prev = g.at(-1);
-    g.push({ e, a, delay: trig === 'after' && prev ? prev.delay + (prev.a.dur ?? 500) : trig === 'with' && prev ? prev.delay : 0 });
-  }
   const sec = (ms: number) => `${Math.round(ms) / 1000}s`;
-  const one = ({ e, a }: { e: El; a: Anim; delay: number }, node: string) => {
-    const tg = ids.get(e.id)!;
-    const dur = sec(a.dur ?? 500);
-    const [preset, sub] = ANIM[a.effect];
-    const set = `<anim:set smil:begin="0s" smil:dur="0.001s" smil:fill="hold" smil:targetElement="${tg}" smil:attributeName="visibility" smil:to="visible"/>`;
+  const one = ({ tg, kind, cue }: { tg: string; kind: CueKind; cue: Cue }, node: string) => {
+    const dur = sec(durOf(cue)), out = kind === 'exit';
+    if (kind === 'motion') return `<anim:par smil:begin="0s" smil:fill="hold" presentation:node-type="${node}" presentation:preset-class="motion-path"><anim:animateMotion smil:dur="${dur}" smil:fill="hold" smil:accelerate="0.5" smil:decelerate="0.5" smil:targetElement="${tg}" svg:path="${x((cue as Motion).path)}"/></anim:par>`;
+    const a = cue as Anim;
+    let [preset, sub] = ANIM[a.effect];
+    const set = `<anim:set smil:begin="${out && a.effect !== 'appear' ? dur : '0s'}" smil:dur="0.001s" smil:fill="hold" smil:targetElement="${tg}" smil:attributeName="visibility" smil:to="${out ? 'hidden' : 'visible'}"/>`;
+    if (out) {
+      // Sortie : le même mouvement, dans l'autre sens.
+      let body = '';
+      if (a.effect === 'fade') body = `<anim:transitionFilter smil:dur="${dur}" smil:targetElement="${tg}" smil:type="fade" smil:subtype="crossfade" smil:mode="out"/>`;
+      else if (a.effect === 'wipe') body = `<anim:transitionFilter smil:dur="${dur}" smil:targetElement="${tg}" smil:type="barWipe" smil:subtype="topToBottom" smil:mode="out"/>`;
+      else if (a.effect === 'zoom') body = ['width', 'height'].map((k) => `<anim:animate smil:dur="${dur}" smil:fill="hold" smil:targetElement="${tg}" smil:attributeName="${k}" smil:values="${k};0" smil:keyTimes="0;1" presentation:additive="base"/>`).join('');
+      else if (a.effect.startsWith('fly')) {
+        const [attr, to] = { flyBottom: ['y', '1+height/2'], flyTop: ['y', '0-height/2'], flyLeft: ['x', '0-width/2'], flyRight: ['x', '1+width/2'] }[a.effect as 'flyBottom'];
+        body = `<anim:animate smil:dur="${dur}" smil:fill="hold" smil:targetElement="${tg}" smil:attributeName="${attr}" smil:values="${attr};${to}" smil:keyTimes="0;1" presentation:additive="base"/>`;
+      }
+      preset = { appear: 'ooo-exit-disappear', fade: 'ooo-exit-fade-out', zoom: 'ooo-exit-zoom', wipe: 'ooo-exit-wipe' }[a.effect as 'fade'] ?? 'ooo-exit-fly-out';
+      if (a.effect.startsWith('fly')) sub = sub!.replace('from', 'to');
+      return `<anim:par smil:begin="0s" smil:fill="hold" presentation:node-type="${node}" presentation:preset-class="exit" presentation:preset-id="${preset}"${sub ? ` presentation:preset-sub-type="${sub}"` : ''}>${body}${set}</anim:par>`;
+    }
     let body = set;
     if (a.effect === 'fade') body += `<anim:transitionFilter smil:dur="${dur}" smil:targetElement="${tg}" smil:type="fade" smil:subtype="crossfade"/>`;
     else if (a.effect === 'wipe') body += `<anim:transitionFilter smil:dur="${dur}" smil:targetElement="${tg}" smil:type="barWipe" smil:subtype="topToBottom" smil:direction="reverse"/>`;
@@ -381,8 +434,8 @@ function animXml(s: Slide, ids: Map<string, string>): string {
     const byDelay = new Map<number, typeof g>();
     for (const f of g) { const l = byDelay.get(f.delay) ?? []; l.push(f); byDelay.set(f.delay, l); }
     const inner = [...byDelay.entries()].map(([delay, fs]) => `<anim:par smil:begin="${sec(delay)}">${fs.map((f, k) =>
-      one(f, k === 0 && (f.a.trigger ?? 'click') === 'click' ? 'on-click' : f.a.trigger === 'after' && k === 0 ? 'after-previous' : 'with-previous')).join('')}</anim:par>`).join('');
-    const auto = gi === 0 && (g[0].a.trigger ?? 'click') !== 'click';
+      one(f, k === 0 && (f.cue.trigger ?? 'click') === 'click' ? 'on-click' : f.cue.trigger === 'after' && k === 0 ? 'after-previous' : 'with-previous')).join('')}</anim:par>`).join('');
+    const auto = gi === 0 && (g[0].cue.trigger ?? 'click') !== 'click';
     return `<anim:par smil:begin="${auto ? 'next' : 'indefinite'}">${inner}</anim:par>`;
   }).join('');
   return `<anim:par presentation:node-type="timing-root"><anim:seq presentation:node-type="main-sequence">${first}${seq}</anim:seq></anim:par>`;
@@ -411,30 +464,38 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
   const named: string[] = [];
   const c: WCtx = { st, zip, files, n: { img: 1, orig: 1, id: 1, obj: 0 }, ids: new Map(), av: new Map() };
   const mc: WCtx = { st: ms, zip, files, n: c.n, ids: new Map(), av: c.av };
-  const key = t.key === 'custom' ? 'fichier' : t.key;
+  const key = t.master ? 'perso' : t.key === 'custom' ? 'fichier' : t.key;
+  const mk = t.master ? W / SIZES[t.master.size].w : 1, mEls = (l: El[]) => (mk === 1 ? l : l.map((e) => scaleEl(e, mk)));
 
   // ----- Masques : contenu et titre (fond et décor propres) -----
-  const masterXml = async (title: boolean) => {
-    const bg = title && t.titleBg ? t.titleBg : t.bg;
+  const suffix = (l: LayoutKey) => (t.master ? `-${l}` : l === 'title' ? '-titre' : '');
+  const masterXml = async (lay: LayoutKey, base = false) => {
+    const title = lay === 'title', own = base ? undefined : t.master?.layouts[lay];
+    const bg = own?.bg ?? (title && t.titleBg ? t.titleBg : t.bg);
     const dp = ms.add('drawing-page', 'Mdp', `<style:drawing-page-properties ${bgFill(bg, mc, named)} presentation:background-visible="true" presentation:background-objects-visible="true"/>`);
-    const decor = t.decor.filter((d) => !((d.on === 'title' && !title) || (d.on === 'content' && title) || d.opacity === 0)).map((d) => {
+    const fake = { id: '', layout: lay, elements: [], notes: '' } as Slide;
+    const common = t.master?.all.length && !own?.plain ? `<draw:g draw:name="${COMMON}">${await nodesXml(mEls(t.master.all), t, { ...mc, ids: new Map() }, 1, pres, fake)}</draw:g>` : '';
+    const decor = common + (own ? await nodesXml(mEls(own.under), t, { ...mc, ids: new Map() }, 1, pres, fake) : '') + t.decor.filter((d) => !((d.on === 'title' && !title) || (d.on === 'content' && title) || d.opacity === 0)).map((d) => {
       const gs = ms.add('graphic', 'Mgr', `<style:graphic-properties draw:fill="solid" draw:fill-color="${d.color}"${d.opacity !== undefined && d.opacity < 1 ? ` draw:opacity="${Math.round(d.opacity * 100)}%"` : ''} draw:stroke="none"/>`);
       return `<draw:custom-shape draw:style-name="${gs}" svg:x="${cm(d.x * W)}" svg:y="${cm(d.y * H)}" svg:width="${cm(d.w * W)}" svg:height="${cm(d.h * H)}">${geometryXml(d.shape as ShapeKind, d.w * W, d.h * H)}</draw:custom-shape>`;
     }).join('');
-    const frames = layoutFrames(title ? 'title' : 'titleContent', pres.size);
-    const ph = frames.map((f) => `<draw:frame presentation:style-name="${title ? `${key}-titre` : key}-${f.ph === 'title' || f.ph === 'ctrTitle' ? 'title' : f.ph === 'subTitle' ? 'subtitle' : 'outline1'}" presentation:class="${f.ph === 'title' || f.ph === 'ctrTitle' ? 'title' : f.ph === 'subTitle' ? 'subtitle' : 'outline'}" presentation:placeholder="true" svg:x="${cm(f.x)}" svg:y="${cm(f.y)}" svg:width="${cm(f.w)}" svg:height="${cm(f.h)}"><draw:text-box/></draw:frame>`).join('');
-    const name = title ? `diapo-${key}-titre` : `diapo-${key}`;
-    return `<style:master-page style:name="${name}" style:display-name="${x(t.name)}${title ? $L(' (titre)') : ''}" style:page-layout-name="PM1" draw:style-name="${dp}">${decor}${ph}`
+    const frames = layoutFrames(lay, pres.size, base ? undefined : t), pre = `${key}${base ? '' : suffix(lay)}`;
+    const ph = frames.map((f) => `<draw:frame presentation:style-name="${pre}-${f.ph === 'title' || f.ph === 'ctrTitle' ? 'title' : f.ph === 'subTitle' ? 'subtitle' : 'outline1'}" presentation:class="${f.ph === 'title' || f.ph === 'ctrTitle' ? 'title' : f.ph === 'subTitle' ? 'subtitle' : 'outline'}" presentation:placeholder="true" svg:x="${cm(f.x)}" svg:y="${cm(f.y)}" svg:width="${cm(f.w)}" svg:height="${cm(f.h)}"><draw:text-box/>${own ? `<svg:title>${x(FRAME_MARK + JSON.stringify(f))}</svg:title>` : ''}</draw:frame>`).join('');
+    const name = `diapo-${pre}`, label = t.master && !base ? ` (${LAYOUTS.find((l) => l.key === lay)!.name})` : title ? $L(' (titre)') : '';
+    return `<style:master-page style:name="${name}" style:display-name="${x(t.name + label)}" style:page-layout-name="PM1" draw:style-name="${dp}">${decor}${ph}`
       + `<presentation:notes style:page-layout-name="PM2"><draw:page-thumbnail presentation:class="page" svg:x="2cm" svg:y="2.5cm" svg:width="17cm" svg:height="9.6cm"/><draw:frame presentation:class="notes" presentation:placeholder="true" svg:x="2cm" svg:y="13cm" svg:width="17cm" svg:height="12cm"><draw:text-box/></draw:frame></presentation:notes></style:master-page>`;
   };
-  const masters = (await masterXml(false)) + (await masterXml(true));
+  const wanted: [LayoutKey, boolean][] = t.master ? [['titleContent', true], ...LAYOUTS.map((l) => [l.key, false] as [LayoutKey, boolean])] : [['titleContent', false], ['title', false]];
+  let masters = '';
+  for (const [l, base] of wanted) masters += await masterXml(l, base);
   // Styles de présentation (police, couleur, taille des espaces réservés), par masque.
-  const presStyles = [false, true].map((title) => {
-    const p = title ? `${key}-titre` : key;
-    const tc = title && t.titleOnTitle ? t.titleOnTitle : t.title, bc = title && t.textOnTitle ? t.textOnTitle : t.text;
-    return `<style:style style:name="${p}-title" style:family="presentation"><style:graphic-properties draw:stroke="none" draw:fill="none" draw:textarea-vertical-align="${title ? 'bottom' : 'middle'}"/><style:paragraph-properties fo:text-align="${title ? 'center' : 'start'}"/><style:text-properties fo:font-family="${x(t.heading)}" fo:font-size="${title ? 54 : 40}pt" fo:color="${tc}"/></style:style>`
-      + `<style:style style:name="${p}-subtitle" style:family="presentation"><style:graphic-properties draw:stroke="none" draw:fill="none"/><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-family="${x(t.body)}" fo:font-size="24pt" fo:color="${bc}"/></style:style>`
-      + `<style:style style:name="${p}-outline1" style:family="presentation"><style:graphic-properties draw:stroke="none" draw:fill="none"><text:list-style style:name="${p}-liste">${'<text:list-level-style-bullet text:level="1" text:bullet-char="•"><style:list-level-properties text:space-before="0.3cm" text:min-label-width="0.6cm"/></text:list-level-style-bullet>'}</text:list-style></style:graphic-properties><style:text-properties fo:font-family="${x(t.body)}" fo:font-size="26pt" fo:color="${bc}"/></style:style>`;
+  const presStyles = wanted.map(([lay, base]) => {
+    const title = lay === 'title', p = `${key}${base ? '' : suffix(lay)}`;
+    const fr = base ? [] : t.master?.layouts[lay]?.frames ?? [], ft = fr.find((f) => f.ph === 'title' || f.ph === 'ctrTitle'), fb = fr.find((f) => f.ph !== 'title' && f.ph !== 'ctrTitle');
+    const tc = ft?.color ?? (title && t.titleOnTitle ? t.titleOnTitle : t.title), bc = fb?.color ?? (title && t.textOnTitle ? t.textOnTitle : t.text);
+    return `<style:style style:name="${p}-title" style:family="presentation"><style:graphic-properties draw:stroke="none" draw:fill="none" draw:textarea-vertical-align="${title ? 'bottom' : 'middle'}"/><style:paragraph-properties fo:text-align="${title ? 'center' : 'start'}"/><style:text-properties fo:font-family="${x(ft?.font ?? t.heading)}" fo:font-size="${ft?.size ?? (title ? 54 : 40)}pt" fo:color="${tc}"/></style:style>`
+      + `<style:style style:name="${p}-subtitle" style:family="presentation"><style:graphic-properties draw:stroke="none" draw:fill="none"/><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-family="${x(fb?.font ?? t.body)}" fo:font-size="${fb?.size ?? 24}pt" fo:color="${bc}"/></style:style>`
+      + `<style:style style:name="${p}-outline1" style:family="presentation"><style:graphic-properties draw:stroke="none" draw:fill="none"><text:list-style style:name="${p}-liste">${'<text:list-level-style-bullet text:level="1" text:bullet-char="•"><style:list-level-properties text:space-before="0.3cm" text:min-label-width="0.6cm"/></text:list-level-style-bullet>'}</text:list-style></style:graphic-properties><style:text-properties fo:font-family="${x(fb?.font ?? t.body)}" fo:font-size="${fb?.size ?? 26}pt" fo:color="${bc}"/></style:style>`;
   }).join('');
 
   // ----- Diapositives -----
@@ -442,8 +503,7 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
   for (let i = 0; i < pres.slides.length; i++) {
     const s = pres.slides[i];
     c.ids = new Map();
-    const els: string[] = [];
-    for (const e of [...(s.under ?? []), ...s.elements, ...footerEls(pres, s, t)]) els.push(await elementXml(e, t, c, i + 1, pres, s));
+    const els = await nodesXml([...(s.under ?? []), ...s.elements, ...footerEls(pres, s, t)], t, c, i + 1, pres, s);
     const props: string[] = [];
     if (s.bg) props.push(bgFill(s.bg, c, named), 'presentation:background-visible="true"');
     if (s.hidden) props.push('presentation:visibility="hidden"');
@@ -458,13 +518,13 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
     const layout = LAYOUTS.find((l) => l.key === s.layout) ?? LAYOUTS[0];
     const notesSt = st.add('paragraph', 'P', '<style:text-properties fo:font-size="12pt"/>');
     const notes = `<presentation:notes><draw:page-thumbnail presentation:class="page" draw:page-number="${i + 1}" svg:x="2cm" svg:y="2.5cm" svg:width="17cm" svg:height="9.6cm"/><draw:frame presentation:class="notes" svg:x="2cm" svg:y="13cm" svg:width="17cm" svg:height="12cm"><draw:text-box>${s.notes ? s.notes.split('\n').map((l) => `<text:p text:style-name="${notesSt}">${x(l)}</text:p>`).join('') : '<text:p/>'}</draw:text-box></draw:frame></presentation:notes>`;
-    pages.push(`<draw:page draw:name="page${i + 1}" draw:style-name="${dp}" draw:master-page-name="diapo-${key}${s.layout === 'title' ? '-titre' : ''}" presentation:presentation-page-layout-name="diapo-${layout.key}">${els.join('')}${animXml(s, c.ids)}${notes}</draw:page>`);
+    pages.push(`<draw:page draw:name="page${i + 1}" draw:style-name="${dp}" draw:master-page-name="diapo-${key}${suffix(s.layout)}" presentation:presentation-page-layout-name="diapo-${layout.key}">${els}${animXml(s, c.ids)}${notes}</draw:page>`);
   }
 
   const markers = '<draw:marker draw:name="Fleche" svg:viewBox="0 0 20 30" svg:d="M10 0l-10 30h20z"/>'
     + '<draw:stroke-dash draw:name="Tiret" draw:style="rect" draw:dots1="1" draw:dots1-length="300%" draw:distance="150%"/><draw:stroke-dash draw:name="Pointille" draw:style="round" draw:dots1="1" draw:dots1-length="100%" draw:distance="100%"/>';
   const pageLayouts = LAYOUTS.map((l) => {
-    const ph = layoutFrames(l.key, pres.size).map((f) => `<presentation:placeholder presentation:object="${f.ph === 'title' || f.ph === 'ctrTitle' ? 'title' : f.ph === 'subTitle' ? 'subtitle' : 'outline'}" svg:x="${cm(f.x)}" svg:y="${cm(f.y)}" svg:width="${cm(f.w)}" svg:height="${cm(f.h)}"/>`).join('');
+    const ph = layoutFrames(l.key, pres.size, t).map((f) => `<presentation:placeholder presentation:object="${f.ph === 'title' || f.ph === 'ctrTitle' ? 'title' : f.ph === 'subTitle' ? 'subtitle' : 'outline'}" svg:x="${cm(f.x)}" svg:y="${cm(f.y)}" svg:width="${cm(f.w)}" svg:height="${cm(f.h)}"/>`).join('');
     return `<style:presentation-page-layout style:name="diapo-${l.key}" style:display-name="${x(l.name)}">${ph}</style:presentation-page-layout>`;
   }).join('');
 
@@ -478,7 +538,7 @@ export async function writeOdp(pres: Presentation): Promise<Blob> {
   zip.file('content.xml', `${HEAD}<office:document-content ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls><office:automatic-styles>${st.list.join('')}</office:automatic-styles>`
     + `<office:body><office:presentation>${pages.join('')}</office:presentation></office:body></office:document-content>`);
   const now = new Date().toISOString().replace(/\.\d+Z$/, '');
-  zip.file('meta.xml', `${HEAD}<office:document-meta ${NS}><office:meta><meta:generator>Diapo</meta:generator><meta:creation-date>${now}</meta:creation-date><dc:date>${now}</dc:date><meta:document-statistic meta:page-count="${pres.slides.length}"/></office:meta></office:document-meta>`);
+  zip.file('meta.xml', `${HEAD}<office:document-meta ${NS}><office:meta><meta:generator>Diapo</meta:generator><meta:creation-date>${now}</meta:creation-date><dc:date>${now}</dc:date><meta:document-statistic meta:page-count="${pres.slides.length}"/>${t.key === 'custom' ? `<meta:user-defined meta:name="diapo-theme">${x(JSON.stringify({ name: t.name, accents: t.accents }))}</meta:user-defined>` : ''}</office:meta></office:document-meta>`);
   zip.file('META-INF/manifest.xml', `${HEAD}<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">`
     + '<manifest:file-entry manifest:full-path="/" manifest:version="1.3" manifest:media-type="application/vnd.oasis.opendocument.presentation"/>'
     + ['content.xml', 'styles.xml', 'meta.xml'].map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="text/xml"/>`).join('')
@@ -506,7 +566,7 @@ function guessShape(name: string, path: string): ShapeKind {
 const O = {
   draw: 'urn:oasis:names:tc:opendocument:xmlns:drawing:1.0', svg: 'urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0', fo: 'urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0',
   style: 'urn:oasis:names:tc:opendocument:xmlns:style:1.0', text: 'urn:oasis:names:tc:opendocument:xmlns:text:1.0', pres: 'urn:oasis:names:tc:opendocument:xmlns:presentation:1.0',
-  xlink: 'http://www.w3.org/1999/xlink', smil: 'urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0', table: 'urn:oasis:names:tc:opendocument:xmlns:table:1.0', xml: 'http://www.w3.org/XML/1998/namespace',
+  xlink: 'http://www.w3.org/1999/xlink', smil: 'urn:oasis:names:tc:opendocument:xmlns:smil-compatible:1.0', office: 'urn:oasis:names:tc:opendocument:xmlns:office:1.0', table: 'urn:oasis:names:tc:opendocument:xmlns:table:1.0', xml: 'http://www.w3.org/XML/1998/namespace',
 };
 const at = (el: Element | null | undefined, ns: keyof typeof O, n: string) => el?.getAttributeNS(O[ns], n) ?? null;
 const ch = (el: Element | null | undefined, n: string) => (el ? [...el.children].filter((c) => c.localName === n) : []);
@@ -603,7 +663,20 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
   const kx = W / pw, ky = H / phh;
 
   // ----- Thème -----
-  const firstMaster = at(pagesEl[0], 'draw', 'master-page-name') ?? '';
+  const perso = (at(pagesEl[0], 'draw', 'master-page-name') ?? '').startsWith('diapo-perso');
+  const firstMaster = perso ? 'diapo-perso' : at(pagesEl[0], 'draw', 'master-page-name') ?? '';
+  const pageIds = new Map(pagesEl.map((p, i) => [at(p, 'draw', 'name') ?? `page${i + 1}`, uid('s')]));
+  const slideIds = [...pagesEl].map((p, i) => pageIds.get(at(p, 'draw', 'name') ?? `page${i + 1}`)!);
+  /** Lien d'une adresse ODF : « #page3 » ou un site. */
+  const linkOf = (href: string | null): Link | undefined => {
+    if (!href) return undefined;
+    if (href.startsWith('#')) {
+      const n = decodeURIComponent(href.slice(1)), id = pageIds.get(n) ?? slideIds[Number(/^(?:page|slide|diapo)\s*(\d+)$/i.exec(n)?.[1] ?? 0) - 1];
+      return id ? { slide: id } : undefined;
+    }
+    const url = cleanUrl(href);
+    return url ? { url } : undefined;
+  };
   const knownKey = /^diapo-(.+?)(-titre)?$/.exec(firstMaster)?.[1];
   const known = THEMES.find((t) => t.key === knownKey);
   const masterName = at(masterOf(firstMaster), 'style', 'name') ?? '';
@@ -625,6 +698,15 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
     bg: masterBg, title: (tP.color ?? '#000000').toUpperCase(), text: (oP.color ?? dflt.color ?? '#000000').toUpperCase(),
     accents: ['#4472C4', '#ED7D31', '#A5A5A5', '#FFC000', '#5B9BD5', '#70AD47'],
   };
+  if (!known) {
+    // Accents et nom du thème : le format ne les prévoit pas, Diapo les note dans les propriétés du document.
+    const note = all(await parse('meta.xml'), 'user-defined').find((n) => n.getAttribute('meta:name') === 'diapo-theme')?.textContent;
+    try {
+      const m = JSON.parse(note ?? '{}') as { name?: string; accents?: string[] };
+      if (m.accents?.length && m.accents.every((a) => /^#[0-9a-f]{6}$/i.test(a))) ct.accents = m.accents;
+      if (typeof m.name === 'string') ct.name = m.name;
+    } catch { /* propriété étrangère */ }
+  }
 
   // ----- Texte -----
   const runOf = (p: Props): Partial<Run> => {
@@ -649,7 +731,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
         if (n.nodeType !== 1) continue;
         const e = n as Element;
         const ln = e.localName;
-        if (ln === 'span' || ln === 'a') inline(e, { ...base, ...runOf(book.props('text', at(e, 'text', 'style-name'))) }, out);
+        if (ln === 'span' || ln === 'a') inline(e, { ...(ln === 'a' && linkOf(at(e, 'xlink', 'href')) ? { href: hrefOf(linkOf(at(e, 'xlink', 'href'))!) } : {}), ...base, ...runOf(book.props('text', at(e, 'text', 'style-name'))) }, out);
         else if (ln === 's') out.push({ ...base, text: ' '.repeat(Number(at(e, 'text', 'c') ?? 1)) } as Run);
         else if (ln === 'tab') out.push({ ...base, text: '\t' } as Run);
         else if (ln === 'line-break') out.push({ text: '', br: true });
@@ -748,8 +830,32 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
     }
     return undefined;
   };
+  /** Action au clic sur un objet. */
+  const clickOf = (e: Element): Link | undefined => {
+    const l = all(ch1(e, 'event-listeners'), 'event-listener').find((n) => /click/.test(n.getAttribute('script:event-name') ?? ''));
+    const act = at(l, 'pres', 'action') ?? '';
+    const go = ({ 'next-page': 'next', 'previous-page': 'prev', 'first-page': 'first', 'last-page': 'last' } as Record<string, Link['go']>)[act];
+    return go ? { go } : act === 'show' || (l && !act) ? linkOf(at(l, 'xlink', 'href')) : undefined;
+  };
+  /** Contour d'une forme libre, s'il ne contient que des segments et des courbes. */
+  const freeOf = (geo: Element | undefined): ShapeEl['free'] => {
+    const d = (at(geo, 'draw', 'enhanced-path') ?? '').replace(/[NFS]/g, ' ').trim(), v = (at(geo, 'svg', 'viewBox') ?? '').split(/\s+/).map(Number);
+    if (!/^M[MLCZ\s\d.-]+$/.test(d) || v.length !== 4 || !(v[2] > 0 || v[3] > 0) || v[0] || v[1]) return undefined;
+    return { w: v[2], h: v[3], d: d.replace(/([MLC])\s+/g, '$1').replace(/\s+([MLCZ])/g, '$1') };
+  };
   const valignOf = (p: Props): TextEl['valign'] => (p['textarea-vertical-align'] === 'middle' ? 'middle' : p['textarea-vertical-align'] === 'bottom' ? 'bottom' : p['textarea-vertical-align'] === 'top' ? 'top' : undefined);
 
+  // Liens, accroches et diagrammes : réglés une fois tous les objets d'une page lus.
+  let pending: { e: string; link?: Link; from?: string; to?: string }[] = [];
+  let diagrams: Record<string, DiagramData> = {};
+  const settle = (out: El[], ids: Map<string, string>) => {
+    for (const p of pending) {
+      if (p.link) for (const e of out) if (e.id === p.e || e.group?.includes(p.e)) e.link = p.link;
+      const e = out.find((k) => k.id === p.e);
+      if (e?.type === 'shape' && isLine(e.shape)) for (const k of ['from', 'to'] as const) if (p[k]) attach(e, k, out.find((o) => o.id === ids.get(p[k]!)));
+    }
+    pending = [];
+  };
   const readShapes = async (parent: Element, out: El[], ids: Map<string, string>, inherited: boolean, pageNo: number, flags: { footer: boolean }) => {
     for (const e of parent.children) {
       const ln = e.localName;
@@ -759,10 +865,29 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
       // Espace réservé : ce que le cadre ne précise pas vient du cadre correspondant du masque.
       const inheritedPh = cls && !inherited && ['title', 'subtitle', 'outline'].includes(cls) ? frameProps(cls, pageMaster) : {};
       const gp = { ...inheritedPh, ...book.props('presentation', at(e, 'pres', 'style-name')), ...book.props('graphic', at(e, 'draw', 'style-name')) };
-      if (ln === 'g') { await readShapes(e, out, ids, inherited, pageNo, flags); continue; }
+      if (ln === 'g' || ln === 'a') {
+        if (inherited && name === COMMON) continue;
+        const n0 = out.length;
+        await readShapes(e, out, ids, inherited, pageNo, flags);
+        const made = out.slice(n0), g = made.length > 1 ? uid('g') : made[0]?.id;
+        if (!g) continue;
+        if (ln === 'g' && made.length > 1) for (const k of made) k.group = [g, ...(k.group ?? [])];
+        if (xid) ids.set(xid, g);
+        if (ln === 'a') { const link = linkOf(at(e, 'xlink', 'href')); if (link) for (const k of made) k.link ??= link; continue; }
+        const mark = ch1(e, 'title')?.textContent ?? '';
+        if (mark.startsWith(DIAGRAM_MARK)) {
+          try { const d = JSON.parse(mark.slice(DIAGRAM_MARK.length)) as DiagramData; if (typeof d.text === 'string' && /^(org|process|steps|cycle|pyramid|blocks)$/.test(d.kind)) diagrams[g] = { kind: d.kind, text: d.text }; } catch { /* titre ordinaire */ }
+        }
+        const link = clickOf(e);
+        if (link) pending.push({ e: g, link });
+        continue;
+      }
       if (inherited && (cls || at(e, 'pres', 'placeholder') === 'true')) continue;
       const id = uid();
       if (xid) ids.set(xid, id);
+      const link = clickOf(e), from = at(e, 'draw', 'start-shape') ?? undefined, to = at(e, 'draw', 'end-shape') ?? undefined;
+      const back = !!gp['marker-start'] && !gp['marker-end'];
+      if (link || from || to) pending.push(back ? { e: id, link, from: to, to: from } : { e: id, link, from, to });
       if (ln === 'frame') {
         const b = boxOf(e);
         const img = ch1(e, 'image'), tb = ch1(e, 'text-box'), tbl = ch1(e, 'table'), obj = ch1(e, 'object') ?? ch1(e, 'object-ole');
@@ -868,12 +993,13 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
         const geo = ch1(e, 'enhanced-geometry');
         const type = at(geo, 'draw', 'type') ?? (ln === 'rect' ? 'rectangle' : ln === 'ellipse' || ln === 'circle' ? 'ellipse' : '');
         let shape: ShapeKind = FROM_ODF[type] ?? (type.startsWith('ooxml-') ? type.slice(6) as ShapeKind : guessShape(name ?? '', at(geo, 'draw', 'enhanced-path') ?? ''));
-        if (!FROM_ODF[type] && !type.startsWith('ooxml-') && shape === 'rect' && !/rect/i.test(name ?? '')) warnings.add($L('certaines formes sont simplifiées'));
+        const free = !FROM_ODF[type] && !type.startsWith('ooxml-') && shape === 'rect' && !/^rectangle\b/i.test(name ?? '') ? freeOf(geo) : undefined;
+        if (!free && !FROM_ODF[type] && !type.startsWith('ooxml-') && shape === 'rect' && !/rect/i.test(name ?? '')) warnings.add($L('certaines formes sont simplifiées'));
         if (ln === 'rect' && at(e, 'draw', 'corner-radius')) shape = 'roundRect';
         const t = textOf(e, runOf(gp), false);
         out.push({ id, type: 'shape', shape, x: b.x, y: b.y, w: b.w, h: b.h, rot: b.rot, flipH: at(geo, 'draw', 'mirror-horizontal') === 'true' || undefined, flipV: at(geo, 'draw', 'mirror-vertical') === 'true' || undefined,
           fill: fillOf(gp) ?? null, line: strokeOf(gp) ?? null, shadow: gp.shadow === 'visible' || undefined, html: t.empty ? '' : t.html,
-          size: t.size, color: t.color ?? '#000000', font: t.font && t.font !== ct.body ? t.font : undefined, bold: t.bold || undefined, align: t.align ?? 'center', valign: valignOf(gp) ?? 'middle', name } as ShapeEl);
+          size: t.size, color: t.color ?? '#000000', font: t.font && t.font !== ct.body ? t.font : undefined, bold: t.bold || undefined, align: t.align ?? 'center', valign: valignOf(gp) ?? 'middle', name, ...(free ? { free } : {}) } as ShapeEl);
         continue;
       }
       if (ln === 'line' || ln === 'connector') {
@@ -882,7 +1008,11 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
         const shape: ShapeKind = start && end ? 'doubleArrow' : start || end ? 'arrow' : 'line';
         // La flèche est au bout (x2, y2) : une flèche au début inverse la ligne.
         const [ax, ay, bx, by] = start && !end ? [x2, y2, x1, y1] : [x1, y1, x2, y2];
-        out.push({ id, type: 'shape', shape, x: Math.round(Math.min(ax, bx)), y: Math.round(Math.min(ay, by)), w: Math.round(Math.abs(bx - ax)), h: Math.round(Math.abs(by - ay)),
+        // Connecteur en angle : le premier segment de son tracé dit s'il part à l'horizontale ou à la verticale.
+        const d = at(e, 'svg', 'd') ?? '', m = /^m\s*-?[\d.]+[\s,]+-?[\d.]+\s*([hvl])/i.exec(d.trim());
+        const bent = ln === 'connector' && ['standard', 'lines', 'curve', null].includes(at(e, 'draw', 'type'));
+        const elbow = bent ? (/v/i.test(m?.[1] ?? '') || (!m && Math.abs(by - ay) > Math.abs(bx - ax)) ? 'v' as const : 'h' as const) : undefined;
+        out.push({ id, type: 'shape', shape, ...(elbow ? { elbow } : {}), x: Math.round(Math.min(ax, bx)), y: Math.round(Math.min(ay, by)), w: Math.round(Math.abs(bx - ax)), h: Math.round(Math.abs(by - ay)),
           flipH: bx < ax || undefined, flipV: by < ay || undefined, html: '', line: strokeOf(gp) ?? { color: '#000000', width: 1 }, name });
         continue;
       }
@@ -911,14 +1041,17 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
     const elements: El[] = [];
     const ids = new Map<string, string>();
     const flags = { footer: false };
+    diagrams = {};
     await readShapes(pg, elements, ids, false, i + 1, flags);
+    settle(elements, ids);
     const under: El[] = [];
-    if (!known && master) await readShapes(master, under, new Map(), true, i + 1, { footer: false });
+    if (!known && !perso && master) await readShapes(master, under, new Map(), true, i + 1, { footer: false });
     footerSeen.push([layout === 'title', flags.footer]);
     // Section : le titre est l'espace réservé « titre » et le reste du texte, le corps.
     const dp = book.props('drawing-page', at(pg, 'draw', 'style-name'));
     let bg = await bgOfProps(dp);
-    if (!bg && mName !== firstMaster) bg = await bgOfProps(book.props('drawing-page', at(master, 'draw', 'style-name')));
+    pending = [];
+    if (!bg && !perso && mName !== firstMaster) bg = await bgOfProps(book.props('drawing-page', at(master, 'draw', 'style-name')));
     // Transition.
     let transition: Transition | undefined;
     if (dp.type || dp['transition-type'] === 'automatic') {
@@ -930,30 +1063,61 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
       transition = { effect: type ? map[type] ?? 'fade' : 'none', dur: durM ? parseFloat(durM[1]) * 1000 : sp === 'fast' ? 400 : sp === 'slow' ? 1200 : 700,
         advance: dp['transition-type'] === 'automatic' && advM ? (Number(advM[1] ?? 0) * 60 + parseFloat(advM[2])) * 1000 : undefined };
     }
-    // Animations d'entrée.
+    // Animations : entrées, sorties, trajectoires.
     let order = 0;
     for (const par of all(pg, 'par')) {
-      if (par.getAttributeNS(O.pres, 'preset-class') !== 'entrance') continue;
+      const kind = ({ entrance: 'anim', exit: 'exit', 'motion-path': 'motion' } as Record<string, CueKind>)[par.getAttributeNS(O.pres, 'preset-class') ?? ''];
+      if (!kind) continue;
       const tg = [...par.getElementsByTagName('*')].map((n) => n.getAttributeNS(O.smil, 'targetElement')).find(Boolean);
-      const el = elements.find((e) => e.id === ids.get(tg ?? ''));
-      if (!el || el.anim) continue;
+      const on = ids.get(tg ?? ''), els = elements.filter((e) => (e.id === on || e.group?.includes(on ?? '-')) && !e[kind]);
+      const path = kind === 'motion' ? at(all(par, 'animateMotion')[0], 'svg', 'path')?.replace(/[^MLCZEmlcz0-9.\-\s,e]/g, '').trim() : undefined;
+      if (!els.length || (kind === 'motion' && !path)) continue;
       const preset = par.getAttributeNS(O.pres, 'preset-id') ?? '';
       const sub = par.getAttributeNS(O.pres, 'preset-sub-type') ?? '';
-      const effect: Anim['effect'] = preset.includes('appear') ? 'appear' : preset.includes('fly-in') || preset.includes('fly') ? ({ 'from-top': 'flyTop', 'from-left': 'flyLeft', 'from-right': 'flyRight' } as Record<string, Anim['effect']>)[sub] ?? 'flyBottom'
+      const effect: Anim['effect'] = preset.includes('appear') ? 'appear' : preset.includes('fly-in') || preset.includes('fly') ? ({ 'from-top': 'flyTop', 'from-left': 'flyLeft', 'from-right': 'flyRight' } as Record<string, Anim['effect']>)[sub.replace(/^to-/, 'from-')] ?? 'flyBottom'
         : preset.includes('zoom') || preset.includes('grow') || preset.includes('expand') ? 'zoom' : preset.includes('wipe') || preset.includes('venetian') || preset.includes('box') ? 'wipe' : 'fade';
       const node = par.getAttributeNS(O.pres, 'node-type');
       const durs = [...par.getElementsByTagName('*')].map((n) => /([\d.]+)s/.exec(n.getAttributeNS(O.smil, 'dur') ?? '')).filter(Boolean).map((m) => parseFloat(m![1]) * 1000).filter((d) => d > 5);
-      el.anim = { effect, order: ++order, trigger: node === 'with-previous' ? 'with' : node === 'after-previous' ? 'after' : 'click', dur: durs.length ? Math.max(...durs) : 500 };
+      els.forEach((el, k) => {
+        const cue: Cue = { order: ++order, trigger: k || node === 'with-previous' ? 'with' : node === 'after-previous' ? 'after' : 'click', dur: durs.length ? Math.max(...durs) : 500 };
+        if (kind === 'motion') el.motion = { path: path!, ...cue }; else el[kind] = { effect, ...cue };
+      });
     }
     // Notes.
     const notesFrame = all(ch1(pg, 'notes'), 'frame').find((f) => at(f, 'pres', 'class') === 'notes');
     const notes = notesFrame ? ch(ch1(notesFrame, 'text-box'), 'p').map((p) => p.textContent ?? '').join('\n').trim() : '';
-    slides.push({ id: uid('s'), layout, elements, notes, bg, transition, hidden: dp.visibility === 'hidden' || undefined, under: under.length ? under : undefined });
+    const slide: Slide = { id: slideIds[i], layout, elements, notes, bg, transition, hidden: dp.visibility === 'hidden' || undefined, under: under.length ? under : undefined, ...(Object.keys(diagrams).length ? { diagrams } : {}) };
+    reroute(slide);
+    slides.push(slide);
+  }
+  // Masque fait dans Diapo : une page maîtresse par disposition.
+  if (perso) {
+    const master: NonNullable<CustomTheme['master']> = { size, all: [], layouts: {} };
+    for (const m of masterEls) {
+      const name = at(m, 'style', 'name') ?? '', key = LAYOUTS.find((l) => name === `diapo-perso-${l.key}`)?.key;
+      const common = ch(m, 'g').find((g) => at(g, 'draw', 'name') === COMMON), ids = new Map<string, string>();
+      if (common && !master.all.length) { await readShapes(common, master.all, ids, true, 1, { footer: false }); settle(master.all, ids); }
+      if (!key) continue;
+      const under: El[] = [], uids = new Map<string, string>();
+      await readShapes(m, under, uids, true, 1, { footer: false });
+      settle(under, uids);
+      const frames = ch(m, 'frame').flatMap((f) => { const t = ch1(f, 'title')?.textContent ?? ''; try { return t.startsWith(FRAME_MARK) ? [JSON.parse(t.slice(FRAME_MARK.length)) as Frame] : []; } catch { return []; } });
+      const bg = await bgOfProps(book.props('drawing-page', at(m, 'draw', 'style-name')));
+      master.layouts[key] = { frames, under, ...(bg && JSON.stringify(bg).toUpperCase() !== JSON.stringify(ct.bg).toUpperCase() ? { bg } : {}), ...(common ? {} : { plain: true }) };
+    }
+    if (!master.all.length) for (const l of Object.values(master.layouts)) delete l.plain;
+    ct.master = master;
+    // Couleur et police déjà données par l'emplacement : elles ne sont pas répétées sur chaque texte.
+    for (const s of slides) for (const e of s.elements) if (e.type === 'text' && e.ph) {
+      const f = master.layouts[s.layout]?.frames.find((k) => k.ph === e.ph);
+      if (f?.color && e.color?.toUpperCase() === f.color.toUpperCase()) delete e.color;
+      if (f?.font && e.font === f.font) delete e.font;
+    }
   }
   if (!slides.length) slides.push({ id: uid('s'), layout: 'title', elements: [], notes: '' });
   if (footer && footerSeen.some(([t, f]) => t && !f) && footerSeen.some(([t, f]) => !t && f)) footer.notOnTitle = true;
   const p: Presentation = { size, theme: known ? known.key : 'custom', slides, footer, customTheme: known ? undefined : ct };
-  for (const s of slides) {
+  if (!perso) for (const s of slides) {
     const def = known ? (s.layout === 'title' && known.titleBg ? known.titleBg : known.bg) : ct.bg;
     if (s.bg && JSON.stringify(s.bg).toUpperCase() === JSON.stringify(def).toUpperCase()) delete s.bg;
   }

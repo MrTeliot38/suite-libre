@@ -6,7 +6,7 @@ import './fonts';
 import './document.css';
 import { accessibilityDialog, Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme as applyUiTheme, getTheme, APP_COLORS,
   createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode, langButtons, createFileKit } from '@suite/ui';
-import { receiveSystemFiles, openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
+import { receiveSystemFiles, openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, openExternal, type FileType } from '@suite/platform';
 import * as I from 'lucide';
 import { generateHTML, generateJSON, getText, type JSONContent } from '@tiptap/core';
 import { EditorState, NodeSelection } from '@tiptap/pm/state';
@@ -49,6 +49,14 @@ import { stampNow } from './review';
 import { buildPrintPages, clearPrintPages } from './print-pages';
 import { borderDialog, citationDialog, compareDialog, crossRefDialog, sourcesDialog, watermarkDialog, type Version } from './references';
 import { paragraphDialog, tabsDialog, paperSizeDialog } from './paragraph-dialogs';
+
+// Ctrl+clic (⌘+clic) sur un lien du document : il s'ouvre dans le navigateur de l'appareil, comme dans Word.
+document.addEventListener('click', (e) => {
+  const a = (e.target as HTMLElement).closest?.<HTMLAnchorElement>('.ProseMirror a[href]');
+  if (!a) return;
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) openExternal(a.getAttribute('href')!);
+}, true);
 
 // ---------- Formats ----------
 type SaveFormat = 'docx' | 'odt' | 'rtf' | 'html' | 'txt';
@@ -1047,7 +1055,7 @@ function backstage(): void {
       formatBtn($L('Raccourcis clavier'), $L('Les mêmes que Word (F1) ; ⌘ à la place de Ctrl sur iPad'), I.Keyboard, shortcutsDialog),
       formatBtn($L('Rechercher une commande'), $L('Tapez ce que vous voulez faire dans le champ Rechercher (Alt+Q)'), I.Search, () => cmdSearch.focus())) },
     { label: $L('À propos'), icon: I.Info, panel: () => h('div', { class: 'bs-note' },
-      h('p', {}, $L('Texte 0.3 — fait partie de la suite libre Texte, Tableur et Diapo.')),
+      h('p', {}, $L('Texte 0.4 — fait partie de la suite libre Texte, Tableur et Diapo.')),
       h('p', {}, $L('Logiciel libre sous licence MPL-2.0. Fonctionne entièrement hors ligne : aucune donnée ne quitte votre appareil, aucune télémétrie, aucun compte.')),
       h('p', {}, $L('Composants libres : Tiptap/ProseMirror, docx, JSZip, Hunspell, dictionnaires Grammalecte, polices Carlito, Caladea, Arimo, Tinos et Cousine.'))) },
   ];

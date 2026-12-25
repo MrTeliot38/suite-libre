@@ -16,15 +16,25 @@ export type ShapeKind =
 
 export interface Line { color: string; width: number; dash?: 'solid' | 'dash' | 'dot' }
 
-/** Animation d'entrée d'un objet, déclenchée au clic (ou avec/après la précédente). */
-export interface Anim {
-  effect: 'appear' | 'fade' | 'flyBottom' | 'flyLeft' | 'flyRight' | 'flyTop' | 'zoom' | 'wipe';
+/** Déclenchement et place d'une animation dans le déroulé de la diapositive. */
+export interface Cue {
   trigger?: 'click' | 'with' | 'after';
-  /** Ordre dans la diapositive (1, 2, 3…). */
+  /** Ordre dans la diapositive (1, 2, 3…), commun aux entrées, aux sorties et aux trajectoires. */
   order: number;
   /** Durée en millisecondes. */
   dur?: number;
 }
+/** Animation d'entrée ou de sortie d'un objet (pour une sortie, le même mouvement joué à l'envers). */
+export interface Anim extends Cue {
+  effect: 'appear' | 'fade' | 'flyBottom' | 'flyLeft' | 'flyRight' | 'flyTop' | 'zoom' | 'wipe';
+}
+/** Trajectoire : chemin à la façon de PowerPoint (M, L, C, Z), en fractions de la diapositive, à partir de la place de l'objet. */
+export interface Motion extends Cue { path: string }
+
+/** Lien d'un objet : une adresse, une diapositive (par son identifiant) ou un déplacement. */
+export interface Link { url?: string; slide?: string; go?: 'next' | 'prev' | 'first' | 'last' }
+/** Accroche d'un connecteur : l'objet et son côté (0 haut, 1 gauche, 2 bas, 3 droite). */
+export interface Anchor { id: string; side: 0 | 1 | 2 | 3 }
 
 interface Base {
   id: string;
@@ -32,6 +42,12 @@ interface Base {
   /** Rotation en degrés, sens horaire. */
   rot?: number;
   anim?: Anim;
+  /** Animation de sortie. */
+  exit?: Anim;
+  motion?: Motion;
+  link?: Link;
+  /** Groupes auxquels l'objet appartient, du plus grand au plus petit. */
+  group?: string[];
   /** Nom affiché dans le volet Sélection et lu par les lecteurs d'écran. */
   name?: string;
 }
@@ -68,6 +84,12 @@ export interface ShapeEl extends Base, TextProps {
   flipH?: boolean;
   flipV?: boolean;
   shadow?: boolean;
+  /** Forme libre d'un fichier ouvert : son tracé (M, L, C, Z) dans un cadre w × h ; `shape` ne sert alors que de repli. */
+  free?: { w: number; h: number; d: string };
+  /** Connecteur en angle : premier segment horizontal (h) ou vertical (v). */
+  elbow?: 'h' | 'v';
+  /** Objets reliés par le connecteur : ses extrémités les suivent. */
+  from?: Anchor; to?: Anchor;
 }
 
 export interface PicEl extends Base {
@@ -157,6 +179,10 @@ export interface Slide {
   bg?: Background;
   transition?: Transition;
   hidden?: boolean;
+  /** Mode masque : disposition sans les objets communs. */
+  plain?: boolean;
+  /** Diagrammes de la diapositive : de quoi les modifier (clé : le groupe de leurs formes). */
+  diagrams?: Record<string, DiagramData>;
   /** Décor venu du masque ou de la disposition d'un fichier ouvert (logos, bandeaux) : affiché sous les objets, non sélectionnable. */
   under?: El[];
 }
@@ -171,15 +197,29 @@ export interface Presentation {
   themeOverride?: { heading?: string; body?: string; accent?: string };
   /** Thème lu dans un fichier ouvert (quand `theme` vaut « custom »). */
   customTheme?: CustomTheme;
+  /** Présentation de travail du mode masque (jamais enregistrée). */
+  masterMode?: true;
 }
 
-/** Thème d'un fichier ouvert : couleurs, polices et fond de son masque. */
+export type DiagramKind = 'org' | 'process' | 'steps' | 'cycle' | 'pyramid' | 'blocks';
+/** Diagramme : son type et son plan (une ligne par élément, les tabulations donnent le niveau). */
+export interface DiagramData { kind: DiagramKind; text: string }
+
+/** Emplacement d'une disposition (titre, contenu…). */
+export interface Frame { ph: Placeholder; x: number; y: number; w: number; h: number; size: number; align?: TextEl['align']; valign?: TextEl['valign']; list?: boolean; color?: string; font?: string; bold?: boolean }
+/** Une disposition du masque : ses emplacements, ses objets et son fond. */
+export interface MasterLayout { frames: Frame[]; under: El[]; bg?: Background; /** Sans les objets communs à toutes les dispositions. */ plain?: boolean }
+/** Masque des diapositives : objets communs et dispositions, mesurés pour `size`. */
+export interface Master { size: SlideSize; all: El[]; layouts: Partial<Record<LayoutKey, MasterLayout>> }
+
+/** Thème d'un fichier ouvert ou fait par l'utilisateur : couleurs, polices, fond et masque. */
 export interface CustomTheme {
   name: string;
   heading: string; body: string;
   bg: Background; titleBg?: Background;
   title: string; text: string; titleOnTitle?: string; textOnTitle?: string;
   accents: string[];
+  master?: Master;
 }
 
 let seq = 0;

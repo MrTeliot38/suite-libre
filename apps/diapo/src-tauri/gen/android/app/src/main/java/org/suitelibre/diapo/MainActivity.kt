@@ -107,6 +107,15 @@ class MainActivity : TauriActivity() {
       runOnUiThread { finishAndRemoveTask() }
     }
 
+    /** Lien cliqué par l'utilisateur : confié au navigateur ou à la messagerie de l'appareil. */
+    @JavascriptInterface
+    fun openUrl(url: String) {
+      val uri = Uri.parse(url)
+      if (uri.scheme?.lowercase() !in listOf("https", "http", "mailto", "tel")) return
+      val action = when (uri.scheme?.lowercase()) { "mailto" -> Intent.ACTION_SENDTO; "tel" -> Intent.ACTION_DIAL; else -> Intent.ACTION_VIEW }
+      runOnUiThread { try { startActivity(Intent(action, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) { } }
+    }
+
     /** Diaporama : plein écran sans les barres du système, et l'écran reste allumé. */
     @JavascriptInterface
     fun show(on: Boolean) {

@@ -4,27 +4,14 @@
 import { $L, locale } from '@suite/ui/i18n';
 import { announce } from '@suite/ui';
 import { h, icon } from '@suite/ui';
+import { openExternal } from '@suite/platform';
 import * as I from 'lucide';
-import { SIZES, isTextual, plainText, type Anim, type Presentation, type Slide, type Transition } from './model';
+import { SIZES, isTextual, plainText, type Link, type Presentation, type Slide, type Transition } from './model';
+import { animate, animGroups, durOf, hiddenFirst, hiddenLast, samplePath, starts, type Group } from './timeline';
+import { resolveLink, textLink } from './links';
 import { fitTexts, renderSlide } from './render';
 import { mountPlayer, type Player } from './av';
 import { isNarration, type Narrator } from './voice';
-
-interface Group { ids: string[]; anims: Map<string, Anim> }
-
-/** Animations d'une diapositive, regroupées par clic. */
-export function animGroups(s: Slide): Group[] {
-  const list = s.elements.filter((e) => e.anim).sort((a, b) => a.anim!.order - b.anim!.order);
-  const groups: Group[] = [];
-  for (const e of list) {
-    const a = e.anim!;
-    if (!groups.length || (a.trigger ?? 'click') === 'click') groups.push({ ids: [], anims: new Map() });
-    const g = groups.at(-1)!;
-    g.ids.push(e.id);
-    g.anims.set(e.id, a);
-  }
-  return groups;
-}
 
 const KEYS_NEXT = new Set(['ArrowRight', 'ArrowDown', ' ', 'Enter', 'PageDown', 'n', 'N']);
 const KEYS_PREV = new Set(['ArrowLeft', 'ArrowUp', 'Backspace', 'PageUp', 'p', 'P']);
@@ -89,13 +76,16 @@ export class Slideshow {
     view.addEventListener('pointerdown', (e) => this.down(e, view));
     view.addEventListener('pointermove', (e) => this.moveInk(e, view));
     view.addEventListener('pointerup', (e) => this.upInk(e));
+    view.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('a[href]')) e.preventDefault(); });
     view.addEventListener('contextmenu', (e) => { e.preventDefault(); this.prev(); });
     view.addEventListener('wheel', (e) => { if (Math.abs(e.deltaY) > 20) { if (e.deltaY > 0) this.next(); else this.prev(); } }, { passive: true });
     this.show(this.i, false, true);
     this.timer = window.setInterval(() => this.tick(), 1000);
   }
 
-  private onFs = () => { if (!document.fullscreenElement && !this.opts.presenter && !this.ended && this.root.isConnected) this.exit(); };
+  /** Un lien vers un site a quitté le plein écran : le diaporama reste ouvert. */
+  private away = false;
+  private onFs = () => { if (this.away && !document.fullscreenElement) { this.away = false; return; } if (!document.fullscreenElement && !this.opts.presenter && !this.ended && this.root.isConnected) this.exit(); };
 
   private btn(label: string, ic: I.IconNode, fn: () => void, tool?: Tool): HTMLElement {
     return h('button', { class: 'show-btn', title: label, 'aria-label': label, 'data-tool': tool ?? '',
@@ -131,7 +121,13 @@ export class Slideshow {
     this.groups = animGroups(s);
     this.step = revealAll ? this.groups.length : 0;
     // Objets animés cachés jusqu'à leur tour.
-    if (!revealAll) for (const g of this.groups) for (const id of g.ids) view.querySelector<HTMLElement>(`.el[data-id="${id}"]`)?.classList.add('anim-hidden');
+    for (const e of s.elements) {
+      const n = e.anim || e.exit || e.motion || e.link ? view.querySelector<HTMLElement>(`.el[data-id="${e.id}"]`) : null;
+      if (!n) continue;
+      if (revealAll ? hiddenLast(e) : hiddenFirst(e)) n.classList.add('anim-hidden');
+      if (revealAll && e.motion) { const [x, y] = samplePath(e.motion.path, this.pres.size).at(-1)!; n.style.translate = `${x}px ${y}px`; }
+      if (e.link) Object.assign(n, { tabIndex: 0 }).setAttribute('role', 'link');
+    }
     this.dropPlayers(s);
     this.stage.append(view);
     this.current = view;
@@ -150,7 +146,7 @@ export class Slideshow {
     const after = () => {
       if (this.current !== shown) return;
       for (const p of this.players) if (p.el.auto && !p.el.anim && p.node.paused) p.play();
-      if (!revealAll && first && first.anims.get(first.ids[0])?.trigger && first.anims.get(first.ids[0])!.trigger !== 'click') this.play();
+      if (!revealAll && first && (first.items[0].cue.trigger ?? 'click') !== 'click') this.play();
       else this.scheduleAuto();
     };
     setTimeout(after, animate && tr && tr.effect !== 'none' ? tr.dur ?? 700 : 0);
@@ -184,22 +180,21 @@ export class Slideshow {
     if (!g || !this.current) return;
     this.step++;
     this.opts.record?.step();
-    let delay = 0;
-    for (const id of g.ids) {
-      const a = g.anims.get(id)!;
-      const n = this.current.querySelector<HTMLElement>(`.el[data-id="${id}"]`);
-      if (!n) continue;
-      if (a.trigger === 'after') delay += a.dur ?? 500;
-      setTimeout(() => {
-        animateIn(n, a);
-        const p = this.players.find((x) => x.el.id === id);
-        if (p?.el.auto) p.play();
-      }, a.trigger === 'after' ? delay - (a.dur ?? 500) : delay);
-    }
-    const next = this.groups[this.step];
-    const nextAnim = next?.anims.get(next.ids[0]);
-    if (nextAnim && nextAnim.trigger && nextAnim.trigger !== 'click') setTimeout(() => this.play(), delay + (g.anims.get(g.ids.at(-1)!)?.dur ?? 500));
-    else this.scheduleAuto(delay);
+    const view = this.current, s = this.slides[this.i], at = starts(g.items);
+    let end = 0;
+    g.items.forEach((it, k) => {
+      const n = view.querySelector<HTMLElement>(`.el[data-id="${it.e.id}"]`);
+      if (!n) return;
+      end = Math.max(end, at[k] + durOf(it.cue));
+      const go = () => {
+        if (this.current !== view) return;
+        animate(n, it, s, this.pres.size);
+        const p = this.players.find((x) => x.el.id === it.e.id);
+        if (it.kind === 'anim' && p?.el.auto) p.play();
+      };
+      if (at[k]) setTimeout(go, at[k]); else go();
+    });
+    this.scheduleAuto(Math.max(0, end - durOf(g.items.at(-1)!.cue)));
     if (this.presenter) this.renderPresenter();
   }
 
@@ -249,6 +244,33 @@ export class Slideshow {
       this.players.push(p);
     }
   }
+  // ---------- Liens ----------
+  private linkAt(target: EventTarget | null): Link | null {
+    const t = target as HTMLElement | null, a = t?.closest?.('.show-stage a[href]');
+    if (a) return textLink(a.getAttribute('href')!);
+    const id = t?.closest?.<HTMLElement>('.show-stage .el.linked')?.dataset.id;
+    return this.slides[this.i]?.elements.find((e) => e.id === id)?.link ?? null;
+  }
+  /** Suit un lien : une diapositive (même masquée) ou une adresse, ouverte dans le navigateur de l'appareil. */
+  private follow(l: Link): void {
+    const r = resolveLink(l, this.pres);
+    if (!r) return;
+    if (r.url) {
+      this.away = !!document.fullscreenElement;
+      setTimeout(() => { this.away = false; }, 3000);
+      openExternal(r.url);
+      return;
+    }
+    if (r.slide) {
+      if (!this.slides.includes(r.slide)) this.slides = this.pres.slides.filter((s) => !s.hidden || s === r.slide || s === this.slides[this.i]);
+      this.goTo(this.slides.indexOf(r.slide));
+      return;
+    }
+    if (l.go === 'next') { if (this.i + 1 < this.slides.length) this.show(this.i + 1, true); else this.end(); }
+    else if (l.go === 'prev') this.goTo(this.i - 1);
+    else this.goTo(l.go === 'first' ? 0 : this.slides.length - 1);
+  }
+
   private toggleMedia(id?: string): void {
     const p = id ? this.players.find((x) => x.el.id === id) : this.players.find((x) => !x.node.paused) ?? this.players[0] ?? this.background.at(-1);
     p?.toggle();
@@ -296,6 +318,8 @@ export class Slideshow {
     if (/^\d$/.test(k)) { this.typed += k; return; }
     if (k === 'Enter' && this.typed) { e.preventDefault(); this.goTo(Number(this.typed) - 1); this.typed = ''; return; }
     this.typed = '';
+    if (k === 'Tab') return;
+    if (k === 'Enter') { const l = this.linkAt(document.activeElement); if (l) { e.preventDefault(); this.follow(l); return; } }
     if (KEYS_NEXT.has(k)) { e.preventDefault(); this.next(); return; }
     if (KEYS_PREV.has(k)) { e.preventDefault(); this.prev(); return; }
     if (k === 'Home') { e.preventDefault(); this.show(0, false); return; }
@@ -338,6 +362,9 @@ export class Slideshow {
     // Clic sur une vidéo ou un son : lecture ou pause, sans changer de diapositive.
     const av = (e.target as HTMLElement).closest<HTMLElement>('.el-media.live');
     if (av) { if (!(e.target as HTMLElement).closest('.av-bar')) this.toggleMedia(av.dataset.id); return; }
+    // Le navigateur ne doit pas suivre lui-même un lien du texte.
+    const link = this.linkAt(e.target);
+    if (link && e.pointerType !== 'touch') { this.follow(link); return; }
     if (e.pointerType === 'touch') { this.touch = { x: e.clientX, y: e.clientY, t: Date.now() }; return; }
     this.next();
   }
@@ -359,7 +386,7 @@ export class Slideshow {
     // Doigt : balayer vers la gauche pour avancer, vers la droite pour revenir ; toucher pour avancer.
     const dx = e.clientX - t.x, dy = e.clientY - t.y;
     if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy)) { if (dx < 0) this.next(); else this.prev(); }
-    else if (Math.hypot(dx, dy) < 12) this.next();
+    else if (Math.hypot(dx, dy) < 12) { const l = this.linkAt(e.target); if (l) this.follow(l); else this.next(); }
   }
   private erase([x, y]: [number, number]): void {
     const id = this.slides[this.i]?.id;
@@ -440,24 +467,5 @@ export class Slideshow {
     const two = (n: number) => String(n).padStart(2, '0');
     p.elapsed.textContent = `${two(Math.floor(t / 3600))}:${two(Math.floor(t / 60) % 60)}:${two(t % 60)}`;
     p.clock.textContent = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(new Date());
-  }
-}
-
-/** Animation d'entrée d'un objet. */
-export function animateIn(n: HTMLElement, a: Anim): Animation {
-  n.classList.remove('anim-hidden');
-  const dur = a.dur ?? 500;
-  const base = n.style.transform || '';
-  const opt: KeyframeAnimationOptions = { duration: a.effect === 'appear' ? 1 : dur, easing: 'ease-out', fill: 'backwards' };
-  const fly = (x: string, y: string) => [{ transform: `translate(${x}, ${y}) ${base}`, opacity: 0 }, { transform: base || 'none', opacity: 1 }];
-  switch (a.effect) {
-    case 'fade': return n.animate([{ opacity: 0 }, { opacity: 1 }], opt);
-    case 'flyBottom': return n.animate(fly('0', '720px'), opt);
-    case 'flyTop': return n.animate(fly('0', '-720px'), opt);
-    case 'flyLeft': return n.animate(fly('-1280px', '0'), opt);
-    case 'flyRight': return n.animate(fly('1280px', '0'), opt);
-    case 'zoom': return n.animate([{ transform: `${base} scale(.2)`, opacity: 0 }, { transform: base || 'none', opacity: 1 }], opt);
-    case 'wipe': return n.animate([{ clipPath: 'inset(100% 0 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], opt);
-    default: return n.animate([{ opacity: 1 }, { opacity: 1 }], opt);
   }
 }

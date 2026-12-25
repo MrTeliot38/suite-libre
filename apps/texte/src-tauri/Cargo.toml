@@ -1,6 +1,6 @@
 [package]
 name = "texte"
-version = "0.3.0"
+version = "0.4.0"
 description = "Texte — traitement de texte libre et hors ligne"
 license = "MPL-2.0"
 edition = "2021"
