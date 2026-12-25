@@ -8,6 +8,8 @@ import { askText, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBac
   offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode, type MenuControl, langButtons, createFileKit } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
+import { spellDialog, type Lang, type SpellUnit } from '@suite/spell';
+import { htmlTexts } from './text';
 import type { ChainedCommands } from '@tiptap/core';
 import { Deck, cloneSlide } from './doc';
 import { FONTS, FONT_SIZES, LAYOUTS, THEMES, applyLayout, slideBg, themeOf } from './design';
@@ -1290,6 +1292,14 @@ const tabs: RibbonTab[] = [
     ] },
   ] },
   { id: 'review', label: $L('Révision'), groups: [
+    { label: $L('Orthographe'), controls: [
+      { type: 'button', label: $L('Orthographe'), icon: I.SpellCheck2, size: 'large', shortcut: 'F7', action: () => spelling() },
+      { type: 'button', label: $L('Vérification automatique'), icon: I.SpellCheck, size: 'large', isActive: () => editor.spell.enabled, action: () => {
+        editor.spell.setEnabled(!editor.spell.enabled);
+        localStorage.setItem('diapo.spell.off', editor.spell.enabled ? '0' : '1');
+        toast(editor.spell.enabled ? $L('Vérification orthographique activée.') : $L('Vérification orthographique désactivée.'));
+      } },
+    ] },
     { label: $L('Vérification'), controls: [
       { type: 'button', label: $L('Vérifier l’accessibilité'), icon: I.PersonStanding, size: 'large', action: () => accessibilityDialog(() => checkDeck(cur.deck, backColor)) },
       { type: 'button', label: $L('Rechercher'), icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => findDialog(false) },
@@ -1535,6 +1545,7 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   const run = (fn: () => void) => { e.preventDefault(); fn(); };
   const inField = isField(document.activeElement) && !editor.tiptap;
+  if (e.key === 'F7') return run(spelling);
   if (e.key === 'F5') return run(() => (e.altKey ? startShow(cur.deck.cur, true) : startShow(e.shiftKey ? cur.deck.cur : 0)));
   if (e.key === 'F12') return run(() => void save(true));
   if (e.altKey && k === 'q') return run(() => cmdSearch.focus());
@@ -1643,6 +1654,27 @@ const files = createFileKit({
   setPassword: (p) => { cur.password = p; cur.saved = -1; scheduleDraft(); updateUI(); },
   snapshot: async () => ({ format: cur.format, blob: cur.format === 'odp' ? await writeOdp(cur.deck.pres) : await writePptx(cur.deck.pres) }),
 });
+// ---------- Orthographe (F7) ----------
+if (localStorage.getItem('diapo.spell')) editor.spell.engine.lang = localStorage.getItem('diapo.spell') as Lang;
+editor.spell.enabled = localStorage.getItem('diapo.spell.off') !== '1';
+/** Textes, tableaux et notes de toute la présentation, à partir de la diapositive affichée. */
+function spelling(): void {
+  editor.stopEdit();
+  const deck = cur.deck, first = deck.cur, n = deck.pres.slides.length;
+  const units = (): SpellUnit[] => Array.from({ length: n }, (_, k) => (first + k) % n).flatMap((i) => {
+    const slide = deck.pres.slides[i], where = $L('Diapositive {0}', i + 1), go = () => { if (deck.cur !== i) deck.go(i); };
+    const out: SpellUnit[] = [];
+    for (const e of slide.elements) {
+      const show = () => { go(); deck.sel = [e.id]; editor.drawSelection(); updateUI(); };
+      if (e.type === 'text' || e.type === 'shape') for (const t of htmlTexts(e.html ?? '')) out.push({ text: t.text, where, show, replace: (a, b, by) => { show(); deck.update(e.id, { html: t.replace(a, b, by) }, $L('Orthographe')); } });
+      if (e.type === 'table') e.rows.forEach((row, r) => row.forEach((text, c) => { if (text.trim()) out.push({ text, where: `${where} · ${$L('Tableau')}`, show, replace: (a, b, by) => { show(); const rows = e.rows.map((x) => [...x]); rows[r][c] = text.slice(0, a) + by + text.slice(b); deck.update(e.id, { rows }, $L('Orthographe')); } }); }));
+    }
+    if (slide.notes.trim()) out.push({ text: slide.notes, where: `${where} · ${$L('Notes')}`, show: go, replace: (a, b, by) => { go(); deck.begin('Notes'); slide.notes = slide.notes.slice(0, a) + by + slide.notes.slice(b); deck.version++; deck.flush(); notes.value = slide.notes; scheduleDraft(); docTabs.render(); } });
+    return out;
+  });
+  void spellDialog(editor.spell.engine, units, (l) => localStorage.setItem('diapo.spell', l));
+}
+
 function backstage(): void {
   editor.stopEdit();
   const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>

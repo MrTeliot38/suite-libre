@@ -130,9 +130,6 @@ body.painter .doc-content { cursor: copy; }
 @media (max-width: 720px) { .hf-row { grid-template-columns: 1fr; } }
 
 /* Orthographe */
-.spell-error { text-decoration: underline wavy #e03131; text-decoration-skip-ink: none; text-underline-offset: 3px; text-decoration-thickness: 1.2px; }
-@media print { .spell-error { text-decoration: none; } }
-.exporting .spell-error { text-decoration: none; }
 /* Barre d'état : boutons d'affichage */
 .status-right .view-btn { display: inline-grid; place-items: center; width: 26px; height: 22px; border-radius: 4px; }
 .status-right .view-btn.active { background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-strong); }

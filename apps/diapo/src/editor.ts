@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { $L } from '@suite/ui/i18n';
 import type { Editor } from '@tiptap/core';
+import { SpellChecker } from '@suite/spell/prose';
 import { h } from '@suite/ui';
 import type { Deck } from './doc';
 import { SIZES, type El, type ShapeEl } from './model';
@@ -39,6 +40,7 @@ export class SlideEditor {
   zoom = 1;
   fit = true;
   tiptap: Editor | null = null;
+  readonly spell = new SpellChecker();
   editingId: string | null = null;
   private drag: Drag | null = null;
   private longPress: number | undefined;
@@ -165,7 +167,8 @@ export class SlideEditor {
       this.deck.patchLive(id, { html });
       this.hooks.typed();
       fitTexts(this.slideEl!);
-    });
+    }, [this.spell.extension]);
+    this.spell.attach(this.tiptap);
     this.tiptap.on('selectionUpdate', () => this.hooks.changed());
     this.tiptap.on('transaction', () => this.hooks.changed());
     const ed = this.tiptap;

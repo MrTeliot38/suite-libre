@@ -1,16 +1,22 @@
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { fileURLToPath } from 'node:url';
+
+const modules = fileURLToPath(new URL('../../node_modules/', import.meta.url));
 
 export default defineConfig({
   // Chemins relatifs : fonctionne dans Tauri, en fichier local ou dans un sous-dossier d'hébergement.
   base: './',
   build: { target: 'es2022', chunkSizeWarningLimit: 3000 },
+  worker: { format: 'es' },
+  // Les dictionnaires Hunspell sont servis comme fichiers de l'application (aucun téléchargement).
+  resolve: { alias: [{ find: /^@dict\/(fr|en)\//, replacement: `${modules}dictionary-$1/` }] },
   plugins: [
     VitePWA({
       // Mise à jour uniquement quand l'utilisateur l'accepte.
       registerType: 'prompt',
       injectRegister: 'auto',
-      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2}'], maximumFileSizeToCacheInBytes: 8 * 1024 * 1024 },
+      workbox: { globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm,aff,dic}'], maximumFileSizeToCacheInBytes: 8 * 1024 * 1024 },
       manifest: {
         name: 'Diapo — présentations libres',
         short_name: 'Diapo',

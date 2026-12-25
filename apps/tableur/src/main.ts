@@ -8,6 +8,7 @@ import { rove, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackst
   offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode, langButtons, createFileKit } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
+import { SpellEngine, spellDialog, type SpellUnit } from '@suite/spell';
 import { Sheet, Workbook, nameProblem, norm, colName, cellName, parseCellName, rangeName, type Range, type Style, type Cell } from './model';
 import { SpreadDoc, type Selection } from './doc';
 import { Grid, fontStack } from './grid';
@@ -1107,6 +1108,7 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: $L('Depuis la sélection'), icon: I.TableProperties, action: () => namesFromSelection(cur.doc) },
     ] },
     { label: $L('Vérification'), controls: [
+      { type: 'button', label: $L('Orthographe'), icon: I.SpellCheck2, size: 'large', shortcut: 'F7', action: spelling },
       { type: 'button', label: $L('Afficher les formules'), icon: I.Code, size: 'large', shortcut: 'Ctrl+`', isActive: () => showFormulas, action: toggleFormulas },
       { type: 'button', label: $L('Calculer maintenant'), icon: I.RefreshCw, size: 'large', shortcut: 'F9', action: () => { cur.doc.engine.recalc(); grid.schedule(); updateUI(); } },
     ] },
@@ -1235,6 +1237,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'F1' && !mod) return run(shortcutsDialog);
   if (e.key === 'F12') return run(() => void save(true));
   if (e.key === 'F11' && e.shiftKey) return run(() => addSheet(cur.doc.active + 1));
+  if (e.key === 'F7') return run(spelling);
   if (e.key === 'F2' && e.shiftKey && !grid.edit) return run(() => editNote());
   if (e.key === 'F9') return run(() => { cur.doc.engine.recalc(); grid.schedule(); });
   if (e.altKey && (e.key === '=' || e.code === 'Equal') && !mod) return run(() => autoSum('SUM'));
@@ -1300,6 +1303,24 @@ const files = createFileKit({
   setPassword: (p) => { cur.password = p; markDirty(); },
   snapshot: async () => (cur.format === 'ods' ? { format: 'ods', blob: await writeOds(cur.doc.wb) } : { format: 'xlsx', blob: await writeXlsx(cur.doc.wb, cur.doc.active) }),
 });
+// ---------- Orthographe (F7) ----------
+const speller = new SpellEngine();
+if (localStorage.getItem('tableur.spell')) speller.lang = localStorage.getItem('tableur.spell') as typeof speller.lang;
+/** Textes saisis (pas les formules) de tout le classeur, à partir de la feuille affichée. */
+function spelling(): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const doc = cur.doc, first = doc.active, n = doc.wb.sheets.length;
+  const units = (): SpellUnit[] => Array.from({ length: n }, (_, k) => (first + k) % n).flatMap((i) => {
+    const sheet = doc.wb.sheets[i];
+    return [...sheet.cells].filter(([, c]) => typeof c.v === 'string' && !c.f && c.sp === undefined && (!sheet.protect || c.s?.unlocked)).sort((a, b) => a[0] - b[0]).map(([k, c]) => {
+      const r = Math.floor(k / 16384), col = k % 16384, text = c.v as string;
+      const show = () => { if (doc.active !== i) setSheet(i); grid.select(r, col); };
+      return { text, where: `${sheet.name} · ${cellName(r, col)}`, show, replace: (from: number, to: number, by: string) => { show(); doc.input(r, col, text.slice(0, from) + by + text.slice(to)); } };
+    });
+  });
+  void spellDialog(speller, units, (l) => localStorage.setItem('tableur.spell', l));
+}
+
 function backstage(): void {
   if (grid.edit && !grid.commitEdit()) return;
   const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>

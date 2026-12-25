@@ -18,6 +18,7 @@
     "@fontsource/cousine": "^5.3.1",
     "@fontsource/tinos": "^5.3.1",
     "@suite/platform": "*",
+    "@suite/spell": "*",
     "@suite/ui": "*",
     "jszip": "^3.10.2",
     "lucide": "^1.94.0"
