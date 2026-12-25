@@ -10,7 +10,7 @@ import { formatPainter } from './editor';
 export interface ShortcutContext {
   editor: Editor;
   newDoc: () => void; closeDoc: () => void; nextDoc: (step: number) => void; open: () => void; save: () => void; saveAs: () => void; print: () => void;
-  find: () => void; replace: () => void; link: () => void; footnote: () => void;
+  find: () => void; replace: () => void; link: () => void; footnote: () => void; endnote: () => void; equation: () => void;
   stepSize: (dir: 1 | -1) => void; stepPoint: (dir: 1 | -1) => void;
   spelling: () => void; toggleRibbon: () => void; commandSearch: () => void; fontBox: () => void;
   closePanes: () => boolean;
@@ -95,6 +95,8 @@ export const SHORTCUTS: Shortcut[] = [
   { group: $L('Insertion'), keys: $L('Maj+Entrée'), label: $L('Saut de ligne'), match: () => false, run: () => {}, native: true },
   { group: $L('Insertion'), keys: 'Ctrl+K', label: $L('Lien hypertexte'), match: (e, m) => plain(e, m, 'k'), run: (c) => c.link() },
   { group: $L('Insertion'), keys: 'Ctrl+Alt+F', label: $L('Note de bas de page'), match: (e, m) => m && e.altKey && !altGr(e) && k(e) === 'f', run: (c) => c.footnote() },
+  { group: $L('Insertion'), keys: 'Ctrl+Alt+D', label: $L('Note de fin'), match: (e, m) => m && e.altKey && !altGr(e) && k(e) === 'd', run: (c) => c.endnote() },
+  { group: $L('Insertion'), keys: 'Alt+=', label: $L('Équation'), match: (e, m) => !m && e.altKey && e.key === '=', run: (c) => c.equation() },
   // Affichage et outils
   { group: $L('Outils'), keys: 'F7', label: $L('Orthographe : faute suivante'), match: (e, m) => !m && !e.shiftKey && e.key === 'F7', run: (c) => c.spelling() },
   { group: $L('Outils'), keys: 'Ctrl+F1', label: $L('Réduire / afficher le ruban'), match: (e, m) => m && e.key === 'F1', run: (c) => c.toggleRibbon() },

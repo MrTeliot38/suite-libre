@@ -16,6 +16,9 @@ import { PaginationExtension } from './pagination';
 import Code from '@tiptap/extension-code';
 import { Review, type ReviewOptions } from './review';
 import { MergeField } from './merge';
+import { Fields } from './fields';
+import { SectionBreak } from './sections';
+import { Equation } from './equation';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
@@ -231,7 +234,7 @@ export function createEditor(mount: HTMLElement, review: ReviewOptions, extra: A
       Picture.configure({ allowBase64: true }),
       Subscript, Superscript, CharacterCount,
       Placeholder.configure({ placeholder: $L('Commencez à écrire…') }),
-      PageBreak, TableOfContents, Footnote, MergeField, Shape, Ink, PaginationExtension, ...extra,
+      PageBreak, SectionBreak, TableOfContents, Footnote, Fields, Equation, MergeField, Shape, Ink, PaginationExtension, ...extra,
     ],
     editorProps: { attributes: { class: 'doc-content', spellcheck: 'false', lang, role: 'textbox', 'aria-multiline': 'true', 'aria-label': 'Document' } },
   });

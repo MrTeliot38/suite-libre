@@ -8,13 +8,18 @@ import {
   HorizontalPositionAlign, HorizontalPositionRelativeFrom, type IFloating, Packer, PageBreak, TextWrappingSide, TextWrappingType, VerticalPositionRelativeFrom, PageNumber, PageOrientation, Paragraph, ShadingType, Table, TableCell, TableRow, TabStopType, TextRun, WidthType,
   type IParagraphOptions, type IRunOptions, type ParagraphChild,
   Tab, CommentRangeEnd, CommentRangeStart, CommentReference, DeletedTextRun, InsertedTextRun, XmlAttributeComponent, XmlComponent,
-  type ICommentOptions,
+  type ICommentOptions, EndnoteReferenceRun, SectionType, type ISectionOptions,
 } from 'docx';
 import { commentRanges, initials, type ParaMark, type Stamp } from './review';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, firstFont, hfIsEmpty, type HeaderFooter, type PageSettings } from './page';
 import { parseTabs, type TocEntry } from './editor';
 import { inkToPng, shapeToPng, type ShapeAttrs } from './objects';
+import { geometry } from './page';
+import type { SectionPage } from './sections';
+import { bibliography, computeFields, pageOfAnchor } from './fields';
+import { parseTex, toOmml } from './math';
+import { addSources, LCID, watermarkXml } from './docx-extra';
 
 const MM = 56.6929; // twips par millimètre
 const hex = (c?: string) => (c && /^#[0-9a-f]{6}$/i.test(c) ? c.slice(1).toUpperCase() : undefined);
@@ -68,18 +73,38 @@ class Revision extends XmlComponent {
   }
 }
 
-/** Élément Word simple : une balise, un attribut éventuel et son texte. */
+/** Élément Word simple : une balise, ses attributs éventuels, puis son texte ou ses enfants. */
 class Raw extends XmlComponent {
-  constructor(tag: string, attrs?: Record<string, string>, text?: string) {
+  constructor(tag: string, attrs?: Record<string, string>, text?: string, children: (XmlComponent | ParagraphChild)[] = []) {
     super(tag);
-    if (attrs) this.root.push({ _attr: attrs } as unknown as XmlComponent);
+    if (attrs && Object.keys(attrs).length) this.root.push({ _attr: attrs } as unknown as XmlComponent);
     if (text !== undefined) this.root.push(text);
+    this.root.push(...children as XmlComponent[]);
   }
 }
+/** Morceau de Word déjà écrit en XML (équation, filigrane). */
+function rawXml(xml: string): Raw {
+  const wrap = `<x xmlns:w="w" xmlns:m="m" xmlns:v="v" xmlns:o="o">${xml}</x>`;
+  const build = (el: Element): Raw => new Raw(el.nodeName, Object.fromEntries(Array.from(el.attributes).map((a) => [a.name, a.value])), el.children.length ? undefined : el.textContent || undefined, Array.from(el.children).map(build));
+  return build(new DOMParser().parseFromString(wrap, 'application/xml').documentElement.firstElementChild!);
+}
+const char = (t: string) => new Raw('w:fldChar', { 'w:fldCharType': t });
+/** Champ Word : son code, puis sa valeur affichée. */
+function field(code: string, value: string, opts: IRunOptions, del = false): TextRun[] {
+  const sp = { 'xml:space': 'preserve' };
+  return [char('begin'), new Raw(del ? 'w:delInstrText' : 'w:instrText', sp, ` ${code} `), char('separate'), new Raw(del ? 'w:delText' : 'w:t', sp, value), char('end')].map((c) => new TextRun({ ...opts, children: [c as unknown as string] }));
+}
+const bookmark = (ctx: Ctx, name: string, inner: ParagraphChild[]): ParagraphChild[] => {
+  const id = String(++ctx.rev);
+  return [new Raw('w:bookmarkStart', { 'w:id': id, 'w:name': name }) as unknown as ParagraphChild, ...inner, new Raw('w:bookmarkEnd', { 'w:id': id }) as unknown as ParagraphChild];
+};
 
 interface Ctx {
   /** Révision : numéros des modifications, début et fin des commentaires. */
   rev: number; comments: ReturnType<typeof commentRanges>; commentIds: number[][];
+  /** Valeur des champs (numéros, renvois, citations) et bibliographie. */
+  fields: Map<unknown, string>; biblio: ReturnType<typeof bibliography>; ends: Record<number, { children: Paragraph[] }>; endId: number;
+  heading: { font: string; color?: string };
   toc: TocEntry[]; notes: Record<number, { children: Paragraph[] }>; noteId: number; textW: number;
   /** Images flottantes à ancrer dans le paragraphe suivant. */
   float: ImageRun[];
@@ -136,6 +161,12 @@ async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild
       return r;
     };
     if (n.type === 'hardBreak') return [wrap(new TextRun({ text: '', break: 1 }))];
+    if (n.type === 'footnote' && n.attrs?.end) {
+      const id = ++ctx.endId;
+      ctx.ends[id] = { children: [new Paragraph({ children: [new TextRun({ text: n.attrs?.text ?? '', size: 18 })] })] };
+      return [wrap(new EndnoteReferenceRun(id))];
+    }
+    if (n.type === 'equation') return [wrap(rawXml(toOmml(parseTex(String(n.attrs?.tex ?? '')), !!n.attrs?.display)) as unknown as ParagraphChild)];
     if (n.type === 'footnote') {
       const id = ++ctx.noteId;
       ctx.notes[id] = { children: [new Paragraph({ children: [new TextRun({ text: n.attrs?.text ?? '', size: 18 })] })] };
@@ -147,8 +178,14 @@ async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild
       const r = png && await image(png, a.width, a.height, `texte-shape:${JSON.stringify(a)}`);
       return r ? [wrap(r)] : [];
     }
-    const field = n.type === 'mergeField' ? String(n.attrs?.name ?? '') : null;
-    if (field === null && (n.type !== 'text' || !n.text)) return [];
+    // Champs : même écriture que Word, relus par Word et LibreOffice.
+    let code: string | null = null, value = ctx.fields.get(n) ?? '';
+    const a = n.attrs ?? {};
+    if (n.type === 'mergeField') { code = `MERGEFIELD "${String(a.name ?? '').replace(/"/g, '')}"`; value = `«${a.name ?? ''}»`; }
+    else if (n.type === 'seqField') code = `SEQ ${String(a.name).replace(/\s/g, '_')} \\* ARABIC`;
+    else if (n.type === 'crossRef') code = a.kind === 'page' ? `PAGEREF ${a.target} \\h` : `REF ${a.target}${a.kind === 'label' ? 'L' : ''} \\h`;
+    else if (n.type === 'citation') code = `CITATION ${a.tag}${a.pages ? ` \\p "${String(a.pages).replace(/"/g, '')}"` : ''} \\l ${LCID()}`;
+    if (code === null && (n.type !== 'text' || !n.text)) return [];
     const ts = marks.textStyle ?? {};
     const size = typeof ts.fontSize === 'string' ? parseFloat(ts.fontSize) : undefined;
     const opts: IRunOptions = {
@@ -166,11 +203,10 @@ async function runs(nodes: JSONContent[] = [], ctx: Ctx): Promise<ParagraphChild
       shading: marks.highlight ? { type: ShadingType.CLEAR, color: 'auto', fill: hex(marks.highlight.color) ?? 'FFFF00' } : undefined,
       style: marks.link ? 'Hyperlink' : undefined,
     };
-    if (field !== null) {
-      // Champ de fusion : même écriture que Word (MERGEFIELD), relu par Word et LibreOffice.
-      const sp = { 'xml:space': 'preserve' }, char = (t: string) => new Raw('w:fldChar', { 'w:fldCharType': t });
-      const parts = [char('begin'), new Raw(deletion ? 'w:delInstrText' : 'w:instrText', sp, ` MERGEFIELD "${field.replace(/"/g, '')}" `), char('separate'), new Raw(deletion ? 'w:delText' : 'w:t', sp, `«${field}»`), char('end')];
-      return parts.map((c) => wrap(new TextRun({ ...opts, children: [c as unknown as string] })));
+    if (code !== null) {
+      const parts = field(code, value, opts, !!deletion).map(wrap);
+      if (n.type !== 'citation') return parts;
+      return [new Raw('w:sdt', {}, undefined, [new Raw('w:sdtPr', {}, undefined, [new Raw('w:id', { 'w:val': String(700000 + ++ctx.rev) }), new Raw('w:citation')]), new Raw('w:sdtContent', {}, undefined, parts)]) as unknown as ParagraphChild];
     }
     let run: ParagraphChild = deletion ? new DeletedTextRun({ ...opts, ...stamp(deletion) }) : insertion ? new InsertedTextRun({ ...opts, ...stamp(insertion) }) : new TextRun(opts);
     if (deletion && insertion) run = new Revision('w:ins', stamp(insertion), run as XmlComponent) as unknown as ParagraphChild;
@@ -193,6 +229,13 @@ function paraMark(p: ParaMark | null | undefined, ctx: Ctx): IParagraphOptions['
   return p.kind === 'ins' ? { insertion: a } : { deletion: a };
 }
 
+/** Contenu d'un titre ou d'une légende, entouré du repère que visent les renvois (tout le texte, et « Figure 1 » seul). */
+async function anchored(n: JSONContent, list: JSONContent[], ctx: Ctx): Promise<ParagraphChild[]> {
+  const id = n.attrs?.anchor as string | null, k = n.attrs?.caption ? list.findIndex((c) => c.type === 'seqField') : -1;
+  if (!id) return runs(list, ctx);
+  return bookmark(ctx, id, k < 0 ? await runs(list, ctx) : [...bookmark(ctx, `${id}L`, await runs(list.slice(0, k + 1), ctx)), ...await runs(list.slice(k + 1), ctx)]);
+}
+
 async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParagraphOptions> = {}, listLevel = -1): Promise<(Paragraph | Table)[]> {
   const out: (Paragraph | Table)[] = [];
   for (const n of nodes) {
@@ -209,10 +252,23 @@ async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParag
     if (ctx.float.length && !['paragraph', 'heading', 'image', 'blockquote', 'bulletList', 'orderedList'].includes(n.type ?? '')) out.push(anchorPara(ctx));
     switch (n.type) {
       case 'paragraph':
-        out.push(new Paragraph({ ...para, ...extra, children: [...ctx.float.splice(0), ...await runs(n.content, ctx)] }));
+      {
+        let list = n.content ?? [];
+        const dc = Number(n.attrs?.dropCap) || 0, first = list[0], m = dc && first?.type === 'text' ? /^[\s\u00a0«“"'(]*\S/u.exec(first.text!) : null;
+        if (m) {
+          // Lettrine : comme dans Word, la lettre vit dans un petit cadre placé avant le paragraphe.
+          const h = 15.4 * dc;
+          out.push(new Paragraph({ keepNext: true, spacing: { before: 0, after: 0, line: Math.round(h * 20), lineRule: 'exact' },
+            frame: { type: 'alignment', dropCap: 'drop', lines: dc, wrap: 'around', width: 0, height: 0, anchor: { horizontal: 'text', vertical: 'text' }, alignment: {} as never },
+            children: [new TextRun({ text: m[0], size: Math.round(h * 1.32) * 2, font: ctx.heading.font, color: ctx.heading.color, position: `-${Math.round(dc * 1.5)}pt` })] }));
+          list = [{ ...first, text: first.text!.slice(m[0].length) }, ...list.slice(1)];
+        }
+        const caption = n.attrs?.caption ? { style: 'Caption' } : {};
+        out.push(new Paragraph({ ...para, ...extra, ...caption, children: [...ctx.float.splice(0), ...await anchored(n, list, ctx)] }));
         break;
+      }
       case 'heading':
-        out.push(new Paragraph({ ...para, heading: HEADINGS[n.attrs?.level ?? 1], children: [...ctx.float.splice(0), ...await runs(n.content, ctx)] }));
+        out.push(new Paragraph({ ...para, heading: HEADINGS[n.attrs?.level ?? 1], children: [...ctx.float.splice(0), ...await anchored(n, n.content ?? [], ctx)] }));
         break;
       case 'blockquote':
         out.push(...await blocks(n.content, ctx, { style: 'Quote' }));
@@ -275,6 +331,15 @@ async function blocks(nodes: JSONContent[] = [], ctx: Ctx, extra: Partial<IParag
       case 'pageBreak':
         out.push(new Paragraph({ children: [new PageBreak()] }));
         break;
+      case 'bibliography': {
+        const list = ctx.biblio.length ? ctx.biblio : [[{ t: '' }]];
+        const kids = [new Paragraph({ style: 'TOCHeading', children: [new TextRun($L('Bibliographie'))] }), ...list.map((e, i) => new Paragraph({ indent: { left: 709, hanging: 709 }, children: [
+          ...(i ? [] : [char('begin'), new Raw('w:instrText', { 'xml:space': 'preserve' }, ` BIBLIOGRAPHY \\l ${LCID()} `), char('separate')].map((c) => new TextRun({ children: [c as unknown as string] }))),
+          ...e.map((x) => new TextRun({ text: x.t, italics: ('i' in x && x.i) || undefined })),
+          ...(i === list.length - 1 ? [new TextRun({ children: [char('end') as unknown as string] })] : [])] }))];
+        out.push(new Raw('w:sdt', {}, undefined, [new Raw('w:sdtPr', {}, undefined, [new Raw('w:id', { 'w:val': String(700000 + ++ctx.rev) }), new Raw('w:bibliography')]), new Raw('w:sdtContent', {}, undefined, kids)]) as unknown as Paragraph);
+        break;
+      }
       case 'horizontalRule':
         out.push(new Paragraph({ border: { bottom: { style: 'single', size: 6, color: 'AAAAAA', space: 1 } }, children: [] }));
         break;
@@ -304,7 +369,8 @@ export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntr
   const theme = DOC_THEMES[page.theme];
   const color = hex(theme.color);
   const textWmm = (page.landscape ? page.height : page.width) - m.left - m.right;
-  const ctx: Ctx = { toc, notes: {}, noteId: 0, textW: Math.round(textWmm * 96 / 25.4), float: [], origs: [], rev: 1000, comments: commentRanges(json), commentIds: [] };
+  const info = computeFields(json, page, pageOfAnchor);
+  const ctx: Ctx = { fields: new Map(info.values.map((v) => [v.node, v.text])), biblio: bibliography(page, info.cited), ends: {}, endId: 0, heading: { font: theme.heading, color }, toc, notes: {}, noteId: 0, textW: Math.round(textWmm * 96 / 25.4), float: [], origs: [], rev: 1000, comments: commentRanges(json), commentIds: [] };
   // Commentaires : chaque réponse est un commentaire rattaché au premier, comme dans Word.
   const comments: ICommentOptions[] = [];
   for (const { data } of ctx.comments.list) {
@@ -319,18 +385,43 @@ export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntr
   const levels = (format: (typeof LevelFormat)[keyof typeof LevelFormat], texts: string[]) =>
     texts.map((text, level) => ({ level, format, text, alignment: AlignmentType.LEFT,
       style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } } }));
-  const children = await blocks(json.content, ctx);
-  if (ctx.float.length) children.push(anchorPara(ctx));
-  const hfW = textWmm * MM;
-  const empty = () => new Paragraph('');
-  const headers = hfIsEmpty(page.header) ? undefined : { default: new Header({ children: [hfParagraph(page.header, title, hfW)] }), ...(page.differentFirst ? { first: new Header({ children: [empty()] }) } : {}) };
-  const footers = hfIsEmpty(page.footer) ? undefined : { default: new Footer({ children: [hfParagraph(page.footer, title, hfW)] }), ...(page.differentFirst ? { first: new Footer({ children: [empty()] }) } : {}) };
+  // Une section Word par mise en page ; l'en-tête est réécrit quand la largeur du texte change.
+  const parts: { page: PageSettings; nodes: JSONContent[] }[] = [{ page, nodes: [] }];
+  for (const n of json.content ?? []) if (n.type === 'sectionBreak') parts.push({ page: { ...page, columns: 1, ...(n.attrs?.page as SectionPage | null ?? {}) }, nodes: [] }); else parts.at(-1)!.nodes.push(n);
+  const sections: ISectionOptions[] = [];
+  let lastW = -1, marks = 0;
+  for (const [i, part] of parts.entries()) {
+    const s = part.page, wmm = (s.landscape ? s.height : s.width) - s.margins.left - s.margins.right, hfW = wmm * MM, same = Math.abs(hfW - lastW) < 1 && !page.watermark;
+    ctx.textW = Math.round(wmm * 96 / 25.4);
+    lastW = hfW;
+    const children = await blocks(part.nodes, ctx);
+    if (ctx.float.length) children.push(anchorPara(ctx));
+    const wm = () => (page.watermark?.text ? [new Paragraph({ children: [new TextRun({ children: [rawXml(watermarkXml(page.watermark, geometry(s, 0), ++marks)) as unknown as string] })] })] : []);
+    const empty = () => new Paragraph('');
+    const headers = same || (hfIsEmpty(page.header) && !page.watermark?.text) ? undefined : { default: new Header({ children: [...(hfIsEmpty(page.header) ? [] : [hfParagraph(page.header, title, hfW)]), ...wm()] }), ...(page.differentFirst && !i ? { first: new Header({ children: [empty(), ...wm()] }) } : {}) };
+    const footers = same || hfIsEmpty(page.footer) ? undefined : { default: new Footer({ children: [hfParagraph(page.footer, title, hfW)] }), ...(page.differentFirst && !i ? { first: new Footer({ children: [empty()] }) } : {}) };
+    const sm = s.margins, b = page.border && { style: page.border.style === 'dashed' ? 'dashed' as const : page.border.style, size: Math.round(page.border.width * 8), color: hex(page.border.color) ?? '000000', space: Math.min(31, Math.round(page.border.inset * 72 / 25.4)) };
+    sections.push({
+      properties: {
+        type: i ? SectionType.NEXT_PAGE : undefined,
+        page: {
+          size: { width: s.width * MM, height: s.height * MM, orientation: s.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
+          margin: { top: sm.top * MM, right: sm.right * MM, bottom: sm.bottom * MM, left: sm.left * MM, header: Math.min(709, (sm.top * MM) / 2), footer: Math.min(709, (sm.bottom * MM) / 2) },
+          borders: b ? { pageBorders: { offsetFrom: 'page' }, pageBorderTop: b, pageBorderRight: b, pageBorderBottom: b, pageBorderLeft: b } : undefined,
+        },
+        column: s.columns > 1 && parts.length === 1 ? { count: s.columns, space: 708 } : undefined,
+        titlePage: (page.differentFirst && !i) || undefined,
+      },
+      headers, footers, children,
+    });
+  }
 
   const doc = new Document({
     title, creator: 'Texte',
     comments: comments.length ? { children: comments } : undefined,
     features: track ? { trackRevisions: true } : undefined,
     footnotes: ctx.notes,
+    endnotes: ctx.endId ? ctx.ends : undefined,
     styles: {
       default: {
         document: { run: { font: theme.body, size: 22 }, paragraph: { spacing: { after: 160, line: 276 } } },
@@ -342,6 +433,7 @@ export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntr
       paragraphStyles: [
         { id: 'Quote', name: 'Quote', basedOn: 'Normal', run: { italics: true, color: '555555' },
           paragraph: { indent: { left: 720, right: 720 }, border: { left: { style: 'single', size: 18, color: color ?? '999999', space: 8 } } } },
+        { id: 'Caption', name: 'caption', basedOn: 'Normal', next: 'Normal', run: { italics: true, size: 18, color }, paragraph: { spacing: { after: 200 } } },
         { id: 'TOCHeading', name: 'TOC Heading', basedOn: 'Normal', run: { font: theme.heading, size: 28, color } },
         { id: 'TOC1', name: 'toc 1', basedOn: 'Normal', run: { bold: true }, paragraph: { spacing: { after: 60 } } },
         { id: 'TOC2', name: 'toc 2', basedOn: 'Normal', paragraph: { indent: { left: 360 }, spacing: { after: 40 } } },
@@ -352,26 +444,16 @@ export async function toDocx(json: JSONContent, page: PageSettings, toc: TocEntr
       { reference: 'puces', levels: levels(LevelFormat.BULLET, ['•', '◦', '▪', '•', '◦', '▪', '•', '◦', '▪']) },
       { reference: 'numeros', levels: levels(LevelFormat.DECIMAL, ['%1.', '%2.', '%3.', '%4.', '%5.', '%6.', '%7.', '%8.', '%9.']) },
     ] },
-    sections: [{
-      properties: {
-        page: {
-          size: { width: page.width * MM, height: page.height * MM, orientation: page.landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT },
-          margin: { top: m.top * MM, right: m.right * MM, bottom: m.bottom * MM, left: m.left * MM, header: Math.min(709, (m.top * MM) / 2), footer: Math.min(709, (m.bottom * MM) / 2) },
-        },
-        column: page.columns > 1 ? { count: page.columns, space: 708 } : undefined,
-        titlePage: page.differentFirst || undefined,
-      },
-      headers, footers,
-      children,
-    }],
+    sections,
   });
   const blob = await Packer.toBlob(doc);
-  return ctx.origs.length ? withOriginals(blob, ctx.origs) : blob;
+  return ctx.origs.length || page.sources?.length ? complete(blob, ctx.origs, page) : blob;
 }
 
-/** Joint les images d'origine au .docx (Word les ignore ; Texte s'en sert pour annuler les retouches). */
-async function withOriginals(blob: Blob, origs: Ctx['origs']): Promise<Blob> {
+/** Joint les images d'origine au .docx (Word les ignore ; Texte s'en sert pour annuler les retouches) et la liste des sources. */
+async function complete(blob: Blob, origs: Ctx['origs'], page: PageSettings): Promise<Blob> {
   const zip = await JSZip.loadAsync(await blob.arrayBuffer());
+  if (page.sources?.length) await addSources(zip, page.sources, page.citeStyle ?? 'apa');
   let types = await zip.file('[Content_Types].xml')!.async('string');
   for (const o of origs) {
     zip.file(`word/media/${o.name}`, o.data);

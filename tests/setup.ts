@@ -6,7 +6,7 @@ Object.defineProperty(HTMLImageElement.prototype, 'src', { configurable: true, s
 Object.defineProperty(HTMLImageElement.prototype, 'naturalWidth', { configurable: true, get: () => 40 });
 Object.defineProperty(HTMLImageElement.prototype, 'naturalHeight', { configurable: true, get: () => 20 });
 HTMLImageElement.prototype.decode = () => Promise.resolve();
-Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: () => new Proxy({ measureText: (t: string) => ({ width: t.length * 7 }) }, { get: (o, k) => (k in o ? (o as Record<string, unknown>)[k as string] : () => undefined), set: () => true }) });
+Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: () => new Proxy({ measureText: function (this: { font?: string }, t: string) { return { width: t.length * (Number(/([\d.]+)px/.exec(this?.font ?? '')?.[1]) || 14) * 0.55 }; } }, { get: (o, k) => (k in o ? (o as Record<string, unknown>)[k as string] : () => undefined), set: (o, k, v) => { (o as Record<string, unknown>)[k as string] = v; return true; } }) });
 HTMLCanvasElement.prototype.toDataURL = () => PIXEL;
 document.elementFromPoint ??= () => null;
 Range.prototype.getClientRects ??= () => [] as unknown as DOMRectList;

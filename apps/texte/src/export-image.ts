@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: MPL-2.0
 import { toCanvas } from 'html-to-image';
 import JSZip from 'jszip';
+import type { PageBox } from './pagination';
 
-export async function pagesToImages(pageEl: HTMLElement, pageW: number, pageH: number, gap: number, pages: number,
+export async function pagesToImages(pageEl: HTMLElement, boxes: PageBox[],
   format: 'png' | 'jpeg', scale = 2): Promise<{ blob: Blob; ext: string; multiple: boolean }> {
   pageEl.classList.add('exporting');
   const canvas = await toCanvas(pageEl, {
@@ -15,14 +16,16 @@ export async function pagesToImages(pageEl: HTMLElement, pageW: number, pageH: n
     style: { zoom: '1' },
   }).finally(() => pageEl.classList.remove('exporting'));
   const mime = format === 'png' ? 'image/png' : 'image/jpeg';
+  const pages = boxes.length;
   const crop = (k: number) => new Promise<Blob>((resolve) => {
+    const { px, py, g: { pageW, pageH } } = boxes[k];
     const c = document.createElement('canvas');
     c.width = Math.round(pageW * scale);
     c.height = Math.round(pageH * scale);
     const ctx = c.getContext('2d')!;
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, c.width, c.height);
-    ctx.drawImage(canvas, 0, Math.round(k * (pageH + gap) * scale), c.width, c.height, 0, 0, c.width, c.height);
+    ctx.drawImage(canvas, Math.round(px * scale), Math.round(py * scale), c.width, c.height, 0, 0, c.width, c.height);
     c.toBlob((b) => resolve(b!), mime, 0.92);
   });
   if (pages === 1) return { blob: await crop(0), ext: format === 'png' ? 'png' : 'jpg', multiple: false };

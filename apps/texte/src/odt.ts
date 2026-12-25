@@ -3,11 +3,17 @@
 import { $L, langAttrs } from '@suite/ui/i18n';
 import JSZip from 'jszip';
 import type { JSONContent } from '@tiptap/core';
-import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
+import { geometry, watermarkSize, DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
 import { cssToMm, parseTabs, type TabStop, type TocEntry } from './editor';
 import { dataUrlBytes, imageSize, toRaster } from './docx-export';
 import { inkToPng, shapeToPng, type ShapeAttrs } from './objects';
 import { commentRanges, initials, newCommentId, type CommentData, type ParaMark, type Stamp } from './review';
+import { sectionPage, type SectionPage } from './sections';
+import { bibliography, computeFields, pageOfAnchor } from './fields';
+import { equationHtml } from './equation';
+import { fromMathML, parseTex, toMathML, toTex } from './math';
+import { finishRefs } from './field-import';
+import type { Source, SourceType } from './sources';
 import { PIC_MARK, attrsFromMeta, preparePicture, readMeta, type PicMeta } from './picture-io';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -17,6 +23,33 @@ const NS = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmln
   'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" ' +
   'xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" ' +
   'xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" office:version="1.3"';
+
+const BIB: Record<SourceType, string> = { Book: 'book', JournalArticle: 'article', InternetSite: 'www', Report: 'techreport', Misc: 'misc' };
+const BIB_FIELDS: [keyof Source, string][] = [['author', 'author'], ['title', 'title'], ['year', 'year'], ['publisher', 'publisher'], ['city', 'address'], ['journal', 'journal'], ['volume', 'volume'], ['issue', 'number'], ['pages', 'pages'], ['url', 'url'], ['accessed', 'note']];
+/** Dessin du filigrane à la taille de la page : OpenDocument n'a que l'image de fond. */
+function watermarkPng(page: PageSettings): string {
+  const g = geometry(page, 0), w = page.watermark!, c = document.createElement('canvas');
+  c.width = Math.round(g.pageW); c.height = Math.round(g.pageH);
+  const x = c.getContext('2d');
+  if (!x) return '';
+  x.translate(c.width / 2, c.height / 2);
+  if (w.diagonal) x.rotate(-Math.PI / 4);
+  x.globalAlpha = 0.55; x.fillStyle = w.color; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.font = `700 ${watermarkSize(w, g.pageW, g.pageH)}px Calibri, Carlito, Arial, sans-serif`;
+  x.fillText(w.text, 0, 0);
+  return c.toDataURL('image/png');
+}
+/** Taille à l'écran d'une équation, pour le cadre de l'objet. */
+function mathSize(tex: string, display: boolean): { w: number; h: number } {
+  const s = document.createElement('span');
+  s.className = `equation${display ? ' display' : ''}`;
+  s.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;font-size:11pt';
+  s.innerHTML = equationHtml(tex, display);
+  document.body.append(s);
+  const r = (s.querySelector('math') ?? s).getBoundingClientRect();
+  s.remove();
+  return { w: r.width || Math.max(20, tex.replace(/\\[a-z]+/g, 'x').length * 7), h: r.height || (display ? 44 : 20) };
+}
 
 // =====================================================================================
 // Écriture
@@ -29,11 +62,21 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
   const pStyles = new Map<string, string>(); // clé de propriétés → nom
   const tStyles = new Map<string, string>();
   const pictures: string[] = [];
-  let noteN = 0;
-  const textW = ((page.landscape ? page.height : page.width) - page.margins.left - page.margins.right) * 96 / 25.4;
+  let noteN = 0, endN = 0;
+  const calc = computeFields(json, page, pageOfAnchor), fields = new Map<unknown, string>(calc.values.map((v) => [v.node, v.text]));
+  const objects: string[] = [], seqNames = new Set<string>(['Figure', 'Tableau']);
+  let seqN = 0;
+  /** Sections : page maîtresse à appliquer au prochain paragraphe. */
+  let master = '';
+  const sections: PageSettings[] = [page];
+  let textW = ((page.landscape ? page.height : page.width) - page.margins.left - page.margins.right) * 96 / 25.4;
 
+  const tblStyles = new Map<string, string>(), colStyles = new Map<string, string>();
+  const cmStyle = (m: Map<string, string>, prefix: string) => (px: number) => { const k = (px * 2.54 / 96).toFixed(2); if (!m.has(k)) m.set(k, `${prefix}${m.size + 1}`); return m.get(k)!; };
+  const tblStyle = cmStyle(tblStyles, 'Tbl'), colStyle = cmStyle(colStyles, 'Col');
   const pStyle = (props: string, parent = 'Standard') => {
-    const k = `${parent}|${props}`;
+    const k = `${parent}|${props}|${master}`;
+    master = '';
     if (!pStyles.has(k)) pStyles.set(k, `P${pStyles.size + 1}`);
     return pStyles.get(k)!;
   };
@@ -55,6 +98,7 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
       const leader = (l?: string) => (l === 'dot' ? ' style:leader-style="dotted" style:leader-text="."' : l === 'hyphen' ? ' style:leader-style="dash" style:leader-text="-"' : l === 'underscore' ? ' style:leader-style="solid" style:leader-text="_"' : '');
       s += '¤<style:tab-stops>' + tabs.map((t) => `<style:tab-stop style:position="${((t.pos - mm('indentLeft')) / 10).toFixed(3)}cm"${t.align === 'left' ? '' : ` style:type="${t.align === 'decimal' ? 'char' : t.align}"`}${t.align === 'decimal' ? ' style:char=","' : ''}${leader(t.leader)}/>`).join('') + '</style:tab-stops>';
     }
+    if (Number(a.dropCap)) s += `${tabs.length ? '' : '¤'}<style:drop-cap style:lines="${a.dropCap}" style:length="1" style:distance="0.1cm"/>`;
     return s;
   };
   const text = (t: string) => esc(t).replace(/\t/g, '<text:tab/>').replace(/ {2,}/g, (m) => ` <text:s text:c="${m.length - 1}"/>`);
@@ -121,7 +165,11 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
   };
   /** Contenu d'un paragraphe, avec sa marque de fin ajoutée (le passage continue dans le paragraphe suivant). */
   const inlineOf = async (n: JSONContent): Promise<string> => {
-    const s = await inline(n.content), p = n.attrs?.pmark as ParaMark | null;
+    // Repères visés par les renvois : tout le texte, et « Figure 1 » seul pour une légende.
+    const anchor = n.attrs?.anchor as string | null, k = anchor && n.attrs?.caption ? (n.content ?? []).findIndex((c) => c.type === 'seqField') : -1;
+    const mark = (name: string, x: string) => `<text:bookmark-start text:name="${name}"/>${x}<text:bookmark-end text:name="${name}"/>`;
+    const inner = k < 0 ? await inline(n.content) : mark(`${anchor}L`, await inline(n.content!.slice(0, k + 1))) + await inline(n.content!.slice(k + 1));
+    const s = anchor ? mark(anchor, inner) : inner, p = n.attrs?.pmark as ParaMark | null;
     if (p?.kind !== 'ins') return s;
     const id = region('insertion', p);
     reopen = `<text:change-end text:change-id="${id}"/>`;
@@ -140,6 +188,21 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
     let out = '';
     for (const n of nodes) {
       if (n.type === 'hardBreak') { out += '<text:line-break/>'; continue; }
+      if (n.type === 'footnote' && n.attrs?.end) {
+        endN++;
+        out += `<text:note text:id="edn${endN}" text:note-class="endnote"><text:note-citation>${fields.get(n)}</text:note-citation>` +
+          `<text:note-body><text:p text:style-name="Endnote">${text(n.attrs?.text ?? '')}</text:p></text:note-body></text:note>`;
+        continue;
+      }
+      if (n.type === 'equation') {
+        const tex = String(n.attrs?.tex ?? ''), display = !!n.attrs?.display, size = mathSize(tex, display), name = `Object ${objects.length + 1}`;
+        objects.push(name);
+        zip.file(`${name}/content.xml`, `<?xml version="1.0" encoding="UTF-8"?>${toMathML(parseTex(tex), display)}`);
+        const g = ' style:vertical-pos="middle" style:vertical-rel="text" fo:margin-left="0.02cm" fo:margin-right="0.02cm"';
+        if (!gStyles.has(g)) gStyles.set(g, `fr${gStyles.size + 1}`);
+        out += `<draw:frame draw:name="eq${objects.length}" draw:style-name="${gStyles.get(g)}" text:anchor-type="as-char" svg:width="${(size.w * 0.02646).toFixed(2)}cm" svg:height="${(size.h * 0.02646).toFixed(2)}cm"><draw:object xlink:href="./${name}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
+        continue;
+      }
       if (n.type === 'footnote') {
         noteN++;
         out += `<text:note text:id="ftn${noteN}" text:note-class="footnote"><text:note-citation>${noteN}</text:note-citation>` +
@@ -151,7 +214,15 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
         out += await frame(await shapeToPng(a), a.width, a.height, `texte-shape:${JSON.stringify(a)}`);
         continue;
       }
-      if (n.type !== 'mergeField' && (n.type !== 'text' || !n.text)) continue;
+      const at = n.attrs ?? {}, shown = text(fields.get(n) ?? '');
+      let fieldXml = '';
+      if (n.type === 'seqField') { seqNames.add(String(at.name)); fieldXml = `<text:sequence text:ref-name="ref${esc(String(at.name))}${seqN++}" text:name="${esc(String(at.name))}" text:formula="ooow:${esc(String(at.name))}+1" style:num-format="1">${shown}</text:sequence>`; }
+      else if (n.type === 'crossRef') fieldXml = `<text:bookmark-ref text:reference-format="${at.kind === 'page' ? 'page' : 'text'}" text:ref-name="${esc(String(at.target))}${at.kind === 'label' ? 'L' : ''}">${shown}</text:bookmark-ref>`;
+      else if (n.type === 'citation') {
+        const s = page.sources?.find((x) => x.tag === at.tag);
+        fieldXml = `<text:bibliography-mark text:identifier="${esc(String(at.tag))}" text:bibliography-type="${s ? BIB[s.type] : 'misc'}"${s ? BIB_FIELDS.filter(([k]) => s[k]).map(([k, x]) => ` text:${x}="${esc(s[k]!)}"`).join('') : ''}${at.pages ? ` text:custom1="${esc(String(at.pages))}"` : ''}>${shown}</text:bibliography-mark>`;
+      }
+      if (n.type !== 'mergeField' && !fieldXml && (n.type !== 'text' || !n.text)) continue;
       const marks = Object.fromEntries((n.marks ?? []).map((m) => [m.type, m.attrs ?? {}]));
       const ts = marks.textStyle ?? {};
       let props = '';
@@ -165,7 +236,7 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
       if (ts.fontSize) props += ` fo:font-size="${parseFloat(ts.fontSize)}pt"`;
       if (ts.fontFamily) { const f = firstFont(ts.fontFamily); fonts.add(f); props += ` style:font-name="${esc(f)}"`; }
       if (marks.highlight) props += ` fo:background-color="${marks.highlight.color ?? '#FFFF00'}"`;
-      let t = n.type === 'mergeField' ? `<text:database-display text:table-name="" text:table-type="table" text:column-name="${esc(n.attrs?.name ?? '')}" text:database-name="">${text(`«${n.attrs?.name ?? ''}»`)}</text:database-display>` : text(n.text!);
+      let t = fieldXml ? fieldXml : n.type === 'mergeField' ? `<text:database-display text:table-name="" text:table-type="table" text:column-name="${esc(n.attrs?.name ?? '')}" text:database-name="">${text(`«${n.attrs?.name ?? ''}»`)}</text:database-display>` : text(n.text!);
       if (props) t = `<text:span text:style-name="${tStyle(props)}">${t}</text:span>`;
       if (marks.link?.href) t = `<text:a xlink:type="simple" xlink:href="${esc(marks.link.href)}">${t}</text:a>`;
       out += t;
@@ -180,8 +251,25 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
       const n = nodes[i];
       // Une image flottante s'ancre au paragraphe qui la suit ; sinon dans un paragraphe à elle.
       if (floats && !['paragraph', 'heading', 'image', 'blockquote', 'bulletList', 'orderedList'].includes(n.type ?? '')) out += `<text:p text:style-name="Standard">${takeFloats()}</text:p>`;
+      // Une section qui commence par un tableau, une liste… : un paragraphe minuscule porte le changement de page.
+      if (master && !['paragraph', 'heading', 'sectionBreak'].includes(n.type ?? '')) out += `<text:p text:style-name="${pStyle('', 'SectionStart')}"/>`;
       switch (n.type) {
-        case 'paragraph': { const f = takeFloats(); const [s, to] = await joined(nodes, i); i = to; out += `<text:p text:style-name="${pStyle(paraProps(n.attrs), parent)}">${f}${s}</text:p>`; break; }
+        case 'sectionBreak': {
+          const s: PageSettings = { ...page, columns: 1, ...(n.attrs?.page as SectionPage | null ?? {}) };
+          sections.push(s);
+          master = `Section${sections.length}`;
+          textW = geometry(s, 0).textW;
+          break;
+        }
+        case 'bibliography': {
+          const span = (t: string) => `<text:index-entry-span>${t}</text:index-entry-span>`, f = (t: string) => `<text:index-entry-bibliography text:bibliography-data-field="${t}"/>`;
+          out += `<text:bibliography text:name="Bibliographie" text:protected="true"><text:bibliography-source><text:index-title-template text:style-name="Contents_20_Heading">${$L('Bibliographie')}</text:index-title-template>` +
+            Object.values(BIB).map((t) => `<text:bibliography-entry-template text:bibliography-type="${t}" text:style-name="Bibliography_20_1">${f('author')}${span(' (')}${f('year')}${span('). ')}${f('title')}${span('. ')}${f(t === 'article' ? 'journal' : 'publisher')}</text:bibliography-entry-template>`).join('') +
+            `</text:bibliography-source><text:index-body><text:index-title text:name="Bibliographie_Head"><text:p text:style-name="Contents_20_Heading">${$L('Bibliographie')}</text:p></text:index-title>` +
+            bibliography(page, calc.cited).map((e) => `<text:p text:style-name="Bibliography_20_1">${e.map((x) => (x.i ? `<text:span text:style-name="${tStyle(' fo:font-style="italic"')}">${text(x.t)}</text:span>` : text(x.t))).join('')}</text:p>`).join('') + '</text:index-body></text:bibliography>';
+          break;
+        }
+        case 'paragraph': { const f = takeFloats(), own = n.attrs?.caption ? 'Caption' : parent; const [s, to] = await joined(nodes, i); i = to; out += `<text:p text:style-name="${pStyle(paraProps(n.attrs), own)}">${f}${s}</text:p>`; break; }
         case 'heading': {
           const l = n.attrs?.level ?? 1;
           const f = takeFloats();
@@ -202,8 +290,11 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
           const rows = n.content ?? [];
           let cols = 0;
           for (const c of rows[0]?.content ?? []) cols += c.attrs?.colspan ?? 1;
+          // Largeurs de colonnes posées à la souris, sinon parts égales de la largeur du texte.
+          let widths = (rows[0]?.content ?? []).flatMap((c) => (c.attrs?.colwidth as number[] | null) ?? new Array<number>(c.attrs?.colspan ?? 1).fill(0));
+          if (widths.length !== cols || widths.some((w) => !w)) widths = new Array<number>(cols).fill(textW / Math.max(1, cols));
           const covered = new Set<string>();
-          out += `<table:table table:name="Tableau${Math.random().toString(36).slice(2, 6)}" table:style-name="Tbl"><table:table-column table:number-columns-repeated="${cols}"/>`;
+          out += `<table:table table:name="Tableau${Math.random().toString(36).slice(2, 6)}" table:style-name="${tblStyle(widths.reduce((x, y) => x + y, 0))}">${widths.map((w) => `<table:table-column table:style-name="${colStyle(w)}"/>`).join('')}`;
           for (let r = 0; r < rows.length; r++) {
             const head = rows[r].content?.every((c) => c.type === 'tableHeader') ?? false;
             const prevHead = r > 0 && (rows[r - 1].content?.every((c) => c.type === 'tableHeader') ?? false);
@@ -265,35 +356,54 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
   let body = await block(json.content);
   if (floats) body += `<text:p text:style-name="Standard">${takeFloats()}</text:p>`;
   if (reopen) body += `<text:p text:style-name="Standard">${reopen}</text:p>`;
+  body = `<text:sequence-decls>${[...seqNames].map((s) => `<text:sequence-decl text:display-outline-level="0" text:name="${esc(s)}"/>`).join('')}</text:sequence-decls>${body}`;
   if (regions || track) body = `<text:tracked-changes${track ? '' : ' text:track-changes="false"'}>${regions}</text:tracked-changes>${body}`;
 
   const fontDecls = [...fonts].map((f) => `<style:font-face style:name="${esc(f)}" svg:font-family="'${esc(f)}'"/>`).join('');
   const autoP = [...pStyles].map(([k, name]) => {
-    const [parent, rest] = k.split('|');
+    const [parent, rest, page] = k.split('|');
     const [props, tabs] = rest.split('¤');
-    return `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"><style:paragraph-properties${props}${tabs ? `>${tabs}</style:paragraph-properties>` : '/>'}</style:style>`;
+    return `<style:style style:name="${name}" style:family="paragraph" style:parent-style-name="${parent}"${page ? ` style:master-page-name="${page}"` : ''}><style:paragraph-properties${props}${tabs ? `>${tabs}</style:paragraph-properties>` : '/>'}</style:style>`;
   }).join('');
   const autoT = [...tStyles].map(([props, name]) => `<style:style style:name="${name}" style:family="text"><style:text-properties${props}/></style:style>`).join('');
   const content = `<?xml version="1.0" encoding="UTF-8"?><office:document-content ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls>` +
     `<office:automatic-styles>${autoP}${autoT}` +
     [...gStyles].map(([props, name]) => `<style:style style:name="${name}" style:family="graphic"><style:graphic-properties${props}/></style:style>`).join('') +
     '<style:style style:name="PageBreak" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:break-after="page"/></style:style>' +
-    '<style:style style:name="Tbl" style:family="table"><style:table-properties style:width="100%" table:align="margins"/></style:style>' +
+    [...tblStyles].map(([w, name]) => `<style:style style:name="${name}" style:family="table"><style:table-properties style:width="${w}cm" table:align="left"/></style:style>`).join('') +
+    [...colStyles].map(([w, name]) => `<style:style style:name="${name}" style:family="table-column"><style:table-column-properties style:column-width="${w}cm"/></style:style>`).join('') +
     '<style:style style:name="Cell" style:family="table-cell"><style:table-cell-properties fo:padding="0.1cm" fo:border="0.5pt solid #9aa0aa"/></style:style>' +
     '<style:style style:name="CellHead" style:family="table-cell"><style:table-cell-properties fo:padding="0.1cm" fo:border="0.5pt solid #9aa0aa" fo:background-color="#E8ECF8"/></style:style>' +
     `</office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document-content>`;
 
-  const [w, h] = page.landscape ? [page.height, page.width] : [page.width, page.height];
-  const m = page.margins;
-  const hf = (tag: 'header' | 'footer', d: HeaderFooter) => {
+  const hf = (tag: 'header' | 'footer', d: HeaderFooter, n: number) => {
     if (!d.left && !d.center && !d.right) return '';
     const f = (s: string) => esc(s).replace(/\{PAGE\}/g, '<text:page-number text:select-page="current"/>').replace(/\{PAGES\}/g, '<text:page-count/>')
       .replace(/\{DATE\}/g, '<text:date/>').replace(/\{TITRE\}/g, '<text:title/>');
-    return `<style:${tag}><text:p text:style-name="${tag === 'header' ? 'Header' : 'Footer'}">${f(d.left)}<text:tab/>${f(d.center)}<text:tab/>${f(d.right)}</text:p></style:${tag}>` +
-      (page.differentFirst ? `<style:${tag}-first><text:p/></style:${tag}-first>` : '');
+    return `<style:${tag}><text:p text:style-name="${tag === 'header' ? 'Header' : 'Footer'}${n || ''}">${f(d.left)}<text:tab/>${f(d.center)}<text:tab/>${f(d.right)}</text:p></style:${tag}>` +
+      (page.differentFirst && !n ? `<style:${tag}-first><text:p/></style:${tag}-first>` : '');
   };
+  const HF_MM = 9;
   const hfProps = '<style:header-footer-properties fo:min-height="0.6cm" fo:margin-bottom="0.3cm" fo:margin-top="0.3cm"/>';
-  const textWcm = (w - m.left - m.right) / 10;
+  const tabStops = (s: PageSettings) => { const cm = geometry(s, 0).textW * 2.54 / 96; return `<style:tab-stops><style:tab-stop style:position="${(cm / 2).toFixed(2)}cm" style:type="center"/><style:tab-stop style:position="${cm.toFixed(2)}cm" style:type="right"/></style:tab-stops>`; };
+  /** Mise en page d'une section ; avec une bordure, la marge s'arrête à la bordure et le reste devient son espacement intérieur. */
+  const layout = (s: PageSettings, n: number): string => {
+    const [w, h] = s.landscape ? [s.height, s.width] : [s.width, s.height], m = s.margins, b = page.border;
+    // En OpenDocument, l'en-tête et le pied s'ajoutent à la marge, et l'épaisseur de la bordure aussi.
+    const used = (d: HeaderFooter) => (d.left || d.center || d.right ? HF_MM : 0), bw = b ? b.width * (b.style === 'double' ? 3 : 1) * 0.3528 : 0;
+    const inner = { top: Math.max(0, m.top - used(page.header)), bottom: Math.max(0, m.bottom - used(page.footer)), left: m.left, right: m.right };
+    const out = (v: number) => (b ? Math.max(0, Math.min(b.inset, v - bw)) : v);
+    let back = '';
+    if (page.watermark?.text) {
+      const img = dataUrlBytes(watermarkPng({ ...s, watermark: page.watermark }));
+      if (img) back = `<style:background-image xlink:href="${addPicture(img, `Pictures/filigrane${n + 1}.png`)}" xlink:type="simple" xlink:actuate="onLoad" style:position="center center" style:repeat="no-repeat"/>`;
+    }
+    return `<style:page-layout style:name="PL${n || ''}"><style:page-layout-properties fo:page-width="${w}mm" fo:page-height="${h}mm" style:print-orientation="${s.landscape ? 'landscape' : 'portrait'}" ` +
+      `fo:margin-top="${out(inner.top)}mm" fo:margin-bottom="${out(inner.bottom)}mm" fo:margin-left="${out(m.left)}mm" fo:margin-right="${out(m.right)}mm"` +
+      (b ? ` fo:border="${b.style === 'double' ? b.width * 3 : b.width}pt ${b.style === 'single' ? 'solid' : b.style} ${b.color}"${b.style === 'double' ? ` style:border-line-width="${b.width}pt ${b.width}pt ${b.width}pt"` : ''}${(['top', 'bottom', 'left', 'right'] as const).map((k) => ` fo:padding-${k}="${Math.max(0, inner[k] - out(inner[k]) - bw).toFixed(2)}mm"`).join('')}` : '') + '>' +
+      `${back}${s.columns > 1 && sections.length === 1 ? `<style:columns fo:column-count="${s.columns}" fo:column-gap="1.25cm"/>` : ''}</style:page-layout-properties>` +
+      `<style:header-style>${hfProps}</style:header-style><style:footer-style>${hfProps}</style:footer-style></style:page-layout>`;
+  };
   const heading = (l: number, size: number) => `<style:style style:name="Heading_20_${l}" style:display-name="Heading ${l}" style:family="paragraph" style:parent-style-name="Heading" style:next-style-name="Standard" style:default-outline-level="${l}" style:class="text">` +
     `<style:paragraph-properties fo:margin-top="${l === 1 ? 0.63 : 0.42}cm" fo:margin-bottom="0.15cm"/><style:text-properties style:font-name="${esc(theme.heading)}" fo:font-size="${size}pt" fo:color="${theme.color}"/></style:style>`;
   const styles = `<?xml version="1.0" encoding="UTF-8"?><office:document-styles ${NS}><office:font-face-decls>${fontDecls}</office:font-face-decls><office:styles>` +
@@ -305,9 +415,14 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
     '<style:style style:name="Preformatted_20_Text" style:display-name="Preformatted Text" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties style:font-name="Courier New" fo:font-size="10pt"/></style:style>' +
     '<style:style style:name="Table_20_Contents" style:display-name="Table Contents" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-bottom="0cm"/></style:style>' +
     '<style:style style:name="Table_20_Heading" style:display-name="Table Heading" style:family="paragraph" style:parent-style-name="Table_20_Contents"><style:text-properties fo:font-weight="bold"/></style:style>' +
+    '<style:style style:name="SectionStart" style:display-name="Section Start" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-bottom="0cm" fo:line-height="0.05cm"/><style:text-properties fo:font-size="1pt"/></style:style>' +
+    `<style:style style:name="Caption" style:family="paragraph" style:parent-style-name="Standard" style:class="extra"><style:text-properties fo:font-size="9pt" fo:font-style="italic" fo:color="${theme.color}"/></style:style>` +
+    '<style:style style:name="Endnote" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties fo:font-size="9pt"/></style:style>' +
+    '<style:style style:name="Bibliography_20_1" style:display-name="Bibliography 1" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-left="1.25cm" fo:text-indent="-1.25cm"/></style:style>' +
     '<style:style style:name="Footnote" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties fo:font-size="9pt"/></style:style>' +
-    `<style:style style:name="Header" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties><style:tab-stops><style:tab-stop style:position="${(textWcm / 2).toFixed(2)}cm" style:type="center"/><style:tab-stop style:position="${textWcm.toFixed(2)}cm" style:type="right"/></style:tab-stops></style:paragraph-properties><style:text-properties fo:font-size="9pt" fo:color="#555555"/></style:style>` +
+    `<style:style style:name="Header" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties>${tabStops(page)}</style:paragraph-properties><style:text-properties fo:font-size="9pt" fo:color="#555555"/></style:style>` +
     '<style:style style:name="Footer" style:family="paragraph" style:parent-style-name="Header"/>' +
+    sections.slice(1).map((s, i) => ['Header', 'Footer'].map((k) => `<style:style style:name="${k}${i + 1}" style:family="paragraph" style:parent-style-name="Header"><style:paragraph-properties>${tabStops(s)}</style:paragraph-properties></style:style>`).join('')).join('') +
     `<style:style style:name="Contents_20_Heading" style:display-name="Contents Heading" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties fo:font-size="14pt" fo:color="${theme.color}"/></style:style>` +
     '<style:style style:name="Contents_20_1" style:display-name="Contents 1" style:family="paragraph" style:parent-style-name="Standard"><style:text-properties fo:font-weight="bold"/></style:style>' +
     '<style:style style:name="Contents_20_2" style:display-name="Contents 2" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-left="0.5cm"/></style:style>' +
@@ -316,17 +431,17 @@ export async function toOdt(json: JSONContent, page: PageSettings, toc: TocEntry
     '<text:list-style style:name="LBullet">' + [...Array(9)].map((_, i) => `<text:list-level-style-bullet text:level="${i + 1}" text:bullet-char="${'•◦▪'[i % 3]}"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" fo:text-indent="-0.635cm" fo:margin-left="${(1.27 * (i + 1)).toFixed(2)}cm"/></style:list-level-properties></text:list-level-style-bullet>`).join('') + '</text:list-style>' +
     '<text:list-style style:name="LNumber">' + [...Array(9)].map((_, i) => `<text:list-level-style-number text:level="${i + 1}" style:num-suffix="." style:num-format="1"><style:list-level-properties text:list-level-position-and-space-mode="label-alignment"><style:list-level-label-alignment text:label-followed-by="listtab" fo:text-indent="-0.635cm" fo:margin-left="${(1.27 * (i + 1)).toFixed(2)}cm"/></style:list-level-properties></text:list-level-style-number>`).join('') + '</text:list-style>' +
     '</office:styles><office:automatic-styles>' +
-    `<style:page-layout style:name="PL"><style:page-layout-properties fo:page-width="${w}mm" fo:page-height="${h}mm" style:print-orientation="${page.landscape ? 'landscape' : 'portrait'}" ` +
-    `fo:margin-top="${m.top}mm" fo:margin-bottom="${m.bottom}mm" fo:margin-left="${m.left}mm" fo:margin-right="${m.right}mm">` +
-    `${page.columns > 1 ? `<style:columns fo:column-count="${page.columns}" fo:column-gap="1.25cm"/>` : ''}</style:page-layout-properties>` +
-    `<style:header-style>${hfProps}</style:header-style><style:footer-style>${hfProps}</style:footer-style></style:page-layout>` +
-    `</office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="PL">${hf('header', page.header)}${hf('footer', page.footer)}</style:master-page></office:master-styles></office:document-styles>`;
+    sections.map(layout).join('') +
+    `</office:automatic-styles><office:master-styles><style:master-page style:name="Standard" style:page-layout-name="PL">${hf('header', page.header, 0)}${hf('footer', page.footer, 0)}</style:master-page>${sections.slice(1).map((_, i) => `<style:master-page style:name="Section${i + 2}" style:display-name="Section ${i + 2}" style:page-layout-name="PL${i + 1}">${hf('header', page.header, i + 1)}${hf('footer', page.footer, i + 1)}</style:master-page>`).join('')}</office:master-styles></office:document-styles>`;
   zip.file('content.xml', content);
   zip.file('styles.xml', styles);
-  zip.file('meta.xml', `<?xml version="1.0" encoding="UTF-8"?><office:document-meta ${NS}><office:meta><dc:title>${esc(title)}</dc:title><meta:generator>Texte</meta:generator></office:meta></office:document-meta>`);
+  // Réglages sans équivalent exact en OpenDocument : gardés dans les propriétés du document.
+  const own = { ...(page.watermark ? { watermark: page.watermark } : {}), ...(page.sources?.length ? { sources: page.sources, citeStyle: page.citeStyle } : {}) };
+  zip.file('meta.xml', `<?xml version="1.0" encoding="UTF-8"?><office:document-meta ${NS}><office:meta><dc:title>${esc(title)}</dc:title><meta:generator>Texte/0.4</meta:generator>${Object.keys(own).length ? `<meta:user-defined meta:name="texte" meta:value-type="string">${esc(JSON.stringify(own))}</meta:user-defined>` : ''}</office:meta></office:document-meta>`);
   zip.file('META-INF/manifest.xml', '<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">' +
     '<manifest:file-entry manifest:full-path="/" manifest:media-type="application/vnd.oasis.opendocument.text"/>' +
     ['content.xml', 'styles.xml', 'meta.xml'].map((f) => `<manifest:file-entry manifest:full-path="${f}" manifest:media-type="text/xml"/>`).join('') +
+    objects.map((o) => `<manifest:file-entry manifest:full-path="${o}/" manifest:media-type="application/vnd.oasis.opendocument.formula"/><manifest:file-entry manifest:full-path="${o}/content.xml" manifest:media-type="text/xml"/>`).join('') +
     pictures.map((p) => `<manifest:file-entry manifest:full-path="${p}" manifest:media-type="image/${p.endsWith('jpg') ? 'jpeg' : p.split('.').pop()}"/>`).join('') +
     '</manifest:manifest>');
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.oasis.opendocument.text' });
@@ -339,7 +454,7 @@ type El = Element;
 const kids = (el: El | null | undefined) => (el ? Array.from(el.children) : []);
 const a = (el: El | null | undefined, name: string) => el?.getAttribute(name) ?? null;
 
-interface StyleInfo { parent?: string; display?: string; text: Record<string, string>; para: Record<string, string>; graphic?: Record<string, string>; listBullet?: boolean }
+interface StyleInfo { parent?: string; display?: string; master?: string; text: Record<string, string>; para: Record<string, string>; graphic?: Record<string, string>; listBullet?: boolean }
 
 export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; page: PageSettings; warnings: string[]; track?: boolean }> {
   const zip = await JSZip.loadAsync(data);
@@ -355,13 +470,15 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
   const listStyles = new Map<string, boolean>(); // nom → puces ?
   const collect = (root: Document) => {
     for (const st of Array.from(root.getElementsByTagName('style:style'))) {
-      const info: StyleInfo = { parent: a(st, 'style:parent-style-name') ?? undefined, display: a(st, 'style:display-name') ?? a(st, 'style:name') ?? '', text: {}, para: {} };
+      const info: StyleInfo = { parent: a(st, 'style:parent-style-name') ?? undefined, display: a(st, 'style:display-name') ?? a(st, 'style:name') ?? '', master: a(st, 'style:master-page-name') || undefined, text: {}, para: {} };
       for (const c of kids(st)) {
         if (c.localName === 'graphic-properties') info.graphic = {};
         const target = c.localName === 'text-properties' ? info.text : c.localName === 'paragraph-properties' ? info.para : c.localName === 'graphic-properties' ? info.graphic! : null;
         if (target) for (const at of Array.from(c.attributes)) target[at.name] = at.value;
         // Taquets de tabulation, gardés sous une clé à part.
         const ts = c.localName === 'paragraph-properties' ? kids(c).find((x) => x.localName === 'tab-stops') : undefined;
+        const dc = c.localName === 'paragraph-properties' ? kids(c).find((x) => x.localName === 'drop-cap') : undefined;
+        if (dc && Number(a(dc, 'style:lines')) > 1) info.para['§drop'] = a(dc, 'style:lines')!;
         if (ts) info.para['§tabs'] = JSON.stringify(kids(ts).filter((x) => x.localName === 'tab-stop').map((t) => ({
           pos: a(t, 'style:position'), type: a(t, 'style:type') ?? 'left',
           leader: a(t, 'style:leader-style') ?? (a(t, 'style:leader-text') ? 'dotted' : 'none'), text: a(t, 'style:leader-text'),
@@ -482,11 +599,32 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
         case 'tab': out.push({ type: 'text', text: '\t', marks: marksOf(tp, link) }); break;
         case 'line-break': out.push({ type: 'hardBreak' }); break;
         case 'database-display': { const name = a(c, 'text:column-name'); if (name) out.push({ type: 'mergeField', attrs: { name }, marks: marksOf(tp, link) }); else await inline(c, tp, target, blocksOut, link); break; }
-        case 'note': out.push({ type: 'footnote', attrs: { text: (c.getElementsByTagName('text:note-body')[0]?.textContent ?? '').trim() } }); break;
+        case 'note': out.push({ type: 'footnote', attrs: { text: (c.getElementsByTagName('text:note-body')[0]?.textContent ?? '').trim(), ...(a(c, 'text:note-class') === 'endnote' ? { end: true } : {}) } }); break;
+        case 'sequence': {
+          const id = a(c, 'text:ref-name');
+          if (id) { marksHere.push(id); labels.add(id); }
+          out.push({ type: 'seqField', attrs: { name: a(c, 'text:name') === 'Table' ? 'Tableau' : a(c, 'text:name') ?? 'Figure' }, marks: marksOf(tp, link) });
+          break;
+        }
+        case 'bookmark-ref': case 'sequence-ref': case 'reference-ref': {
+          const f = a(c, 'text:reference-format');
+          out.push({ type: 'crossRef', attrs: { target: a(c, 'text:ref-name') ?? '', kind: f === 'page' ? 'page' : 'text', '§text': c.textContent ?? '' }, marks: marksOf(tp, link) });
+          break;
+        }
+        case 'bibliography-mark': {
+          const tag = a(c, 'text:identifier') ?? '';
+          if (tag && !found.some((s) => s.tag === tag)) found.push(Object.assign({ tag, type: (Object.keys(BIB) as SourceType[]).find((k) => BIB[k] === a(c, 'text:bibliography-type')) ?? 'Misc', author: '', title: '', year: '' } as Source, Object.fromEntries(BIB_FIELDS.map(([k, x]) => [k, a(c, `text:${x}`) ?? '']).filter(([, v]) => v))));
+          out.push({ type: 'citation', attrs: { tag, pages: a(c, 'text:custom1') ?? '' }, marks: marksOf(tp, link) });
+          break;
+        }
         case 'frame': {
           const desc = c.getElementsByTagName('svg:desc')[0]?.textContent ?? '';
           if (desc.startsWith('texte-shape:')) { try { out.push({ type: 'shape', attrs: JSON.parse(desc.slice(12)) }); break; } catch { /* image */ } }
           if (desc.startsWith('texte-ink:')) { try { blocksOut.push({ type: 'ink', attrs: JSON.parse(desc.slice(10)) }); break; } catch { /* image */ } }
+          const obj = c.getElementsByTagName('draw:object')[0], oh = a(obj, 'xlink:href')?.replace(/^\.\//, '').replace(/\/$/, '');
+          const mx = oh ? await read(`${oh}/content.xml`) : null;
+          const math = mx ? parse(mx).documentElement : c.getElementsByTagName('math:math')[0];
+          if (math?.localName === 'math') { out.push({ type: 'equation', attrs: { tex: toTex(fromMathML(math)), display: math.getAttribute('display') === 'block' && el.childNodes.length === 1 } }); break; }
           const img = c.getElementsByTagName('draw:image')[0];
           const href = a(img, 'xlink:href');
           const file = href ? zip.file(href) : null;
@@ -511,18 +649,34 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
           blocksOut.push({ type: 'image', attrs });
           break;
         }
-        case 'soft-page-break': case 'bookmark': case 'bookmark-start': case 'bookmark-end': break;
+        case 'bookmark-start': { const id = a(c, 'text:name') ?? ''; if (wanted.has(id)) marksHere.push(id); break; }
+        case 'bookmark-end': { const id = a(c, 'text:name') ?? ''; if (wanted.has(id) && target.at(-1)?.type === 'seqField') labels.add(id); break; }
+        case 'soft-page-break': case 'bookmark': case 'sequence-decls': break;
         default: await inline(c, tp, target, blocksOut, link);
       }
     }
   };
 
+  const metaXml = await read('meta.xml'), metaDoc = metaXml ? parse(metaXml) : null;
+  const oldTexte = metaDoc?.getElementsByTagName('meta:generator')[0]?.textContent === 'Texte';
+  const colWidths = new Map(Array.from(content.getElementsByTagName('style:table-column-properties')).map((x) => {
+    const m = /^([\d.]+)(cm|mm|in|pt)/.exec(a(x, 'style:column-width') ?? '');
+    return [a(x.parentElement as El, 'style:name') ?? '', m ? Number(m[1]) * { cm: 96 / 2.54, mm: 96 / 25.4, in: 96, pt: 96 / 72 }[m[2] as 'cm'] : 0] as const;
+  }));
+  /** Repères des renvois, dans le paragraphe en cours et dans tout le document ; sources citées. */
+  let marksHere: string[] = [];
+  const wanted = new Set(['text:bookmark-ref', 'text:sequence-ref'].flatMap((t) => Array.from(content.getElementsByTagName(t))).map((r) => a(r, 'text:ref-name') ?? '')), labels = new Set<string>(), found: Source[] = [];
+  /** Pages maîtresses rencontrées : la première donne la mise en page du document, les suivantes ouvrent des sections. */
+  let firstMaster: string | undefined, started = false;
   const paragraph = async (p: El, out: JSONContent[]) => {
+    marksHere = [];
     const name = a(p, 'text:style-name');
     const pp = props(name, 'para');
     const names = chain(name).map((s) => (s.display ?? '').toLowerCase());
     if (names.some((n) => /^contents( |_20_)/.test(n) || n.startsWith('contents heading'))) return 'toc';
-    const attrs: Record<string, unknown> = {};
+    const attrs: Record<string, unknown> = {}, caption = p.localName === 'p' && names.includes('caption');
+    if (caption) attrs.caption = true;
+    if (pp['§drop']) attrs.dropCap = Math.min(10, Number(pp['§drop']));
     const al = pp['fo:text-align'];
     if (al) attrs.textAlign = al === 'start' || al === 'left' ? 'left' : al === 'end' || al === 'right' ? 'right' : al === 'center' ? 'center' : al === 'justify' ? 'justify' : undefined;
     if (pp['fo:line-height']?.endsWith('%') && pp['fo:line-height'] !== '115%') attrs.lineSpacing = String(parseFloat(pp['fo:line-height']) / 100);
@@ -545,8 +699,15 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
     const level = p.localName === 'h' ? Math.min(3, Number(a(p, 'text:outline-level') ?? 1)) : 0;
     const inl: JSONContent[] = [];
     const extra: JSONContent[] = [];
-    await inline(p, props(name, 'text'), inl, extra);
-    if (pp['fo:break-before'] === 'page') out.push({ type: 'pageBreak' });
+    const mp = styles.get(name ?? '')?.master;
+    if (mp && !started) firstMaster = mp;
+    else if (mp) out.push({ type: 'sectionBreak', attrs: { '§master': mp } });
+    started = true;
+    await inline(p, caption ? {} : props(name, 'text'), inl, extra);
+    if (marksHere.length) attrs['§marks'] = marksHere;
+    // Paragraphe minuscule ajouté par Texte pour ouvrir une section par un tableau ou une liste.
+    if (!inl.length && !extra.length && names.includes('section start')) return 'p';
+    if (!mp && pp['fo:break-before'] === 'page') out.push({ type: 'pageBreak' });
     const node: JSONContent = level ? { type: 'heading', attrs: { ...attrs, level }, content: inl } : { type: 'paragraph', attrs, content: inl };
     if (openIns.size) node.attrs = { ...node.attrs, pmark: { kind: 'ins', ...[...openIns.values()].at(-1)! } as ParaMark };
     if (inl.some((n) => n.type === '§break')) {
@@ -589,18 +750,28 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
         const rows: JSONContent[] = [];
         // Lignes directes du tableau (et non celles des tableaux imbriqués).
         const rowEls = kids(c).flatMap((k) => (k.localName === 'table-row' ? [k] : /^table-(header-)?rows$|^table-row-group$/.test(k.localName) ? kids(k).filter((r) => r.localName === 'table-row') : []));
+        const colW: number[] = [];
+        for (const k of Array.from(c.getElementsByTagName('table:table-column'))) if (k.closest('table') === null || k.parentElement === c || /^table-(header-)?columns$|^table-column-group$/.test(k.parentElement?.localName ?? '')) {
+          const w = Math.round(colWidths.get(a(k, 'table:style-name') ?? '') ?? 0);
+          for (let i = Math.min(64, Number(a(k, 'table:number-columns-repeated') ?? 1)); i > 0; i--) colW.push(w);
+        }
         for (const r of rowEls) {
           const header = r.parentElement?.localName === 'table-header-rows';
           const cells: JSONContent[] = [];
+          let at = 0;
           for (const cell of kids(r)) {
+            const span = Number(a(cell, 'table:number-columns-spanned') ?? 1), wide = colW.slice(at, at + span);
+            at++;
             if (cell.localName !== 'table-cell') continue;
             const inner = await blocks(cell);
-            cells.push({ type: header ? 'tableHeader' : 'tableCell', attrs: { colspan: Number(a(cell, 'table:number-columns-spanned') ?? 1), rowspan: Number(a(cell, 'table:number-rows-spanned') ?? 1) },
+            cells.push({ type: header ? 'tableHeader' : 'tableCell', attrs: { colspan: span, colwidth: wide.length === span && wide.every((w) => w > 0) && !oldTexte ? wide : null, rowspan: Number(a(cell, 'table:number-rows-spanned') ?? 1) },
               content: inner.length ? inner : [{ type: 'paragraph' }] });
           }
           if (cells.length) rows.push({ type: 'tableRow', content: cells });
         }
         if (rows.length) out.push({ type: 'table', content: rows });
+      } else if (c.localName === 'bibliography') {
+        out.push({ type: 'bibliography' });
       } else if (c.localName === 'table-of-content') {
         out.push({ type: 'tableOfContents' });
       } else if (c.localName === 'section') {
@@ -631,22 +802,51 @@ export async function readOdt(data: ArrayBuffer): Promise<{ doc: JSONContent; pa
   if (!doc.content!.length) doc.content!.push({ type: 'paragraph' });
 
   // Mise en page et en-têtes (page maîtresse « Standard » ou la première).
+  finishRefs(doc.content!, labels);
+  const master = Array.from(stylesDoc.getElementsByTagName('style:master-page')).concat(Array.from(content.getElementsByTagName('style:master-page')));
+  const mp = master.find((m) => a(m, 'style:name') === firstMaster) ?? master.find((m) => a(m, 'style:name') === 'Standard') ?? master[0];
+  const mmOf = (v: string | null, d: number) => { if (!v) return d; const n = parseFloat(v); return Math.round((v.endsWith('cm') ? n * 10 : v.endsWith('in') ? n * 25.4 : v.endsWith('pt') ? n * 0.3528 : n) * 10) / 10; };
+  const readLayout = (mp: El | undefined): PageSettings => {
   const page = defaultPage();
   if (theme) page.theme = theme;
-  const master = Array.from(stylesDoc.getElementsByTagName('style:master-page'));
-  const mp = master.find((m) => a(m, 'style:name') === 'Standard') ?? master[0];
   const layout = Array.from(stylesDoc.getElementsByTagName('style:page-layout')).find((l) => a(l, 'style:name') === a(mp, 'style:page-layout-name'));
   const lp = layout?.getElementsByTagName('style:page-layout-properties')[0];
-  const mmOf = (v: string | null, d: number) => { if (!v) return d; const n = parseFloat(v); return Math.round((v.endsWith('cm') ? n * 10 : v.endsWith('in') ? n * 25.4 : v.endsWith('pt') ? n * 0.3528 : n) * 10) / 10; };
   if (lp) {
     let w = mmOf(a(lp, 'fo:page-width'), 210), h = mmOf(a(lp, 'fo:page-height'), 297);
     const landscape = a(lp, 'style:print-orientation') === 'landscape' || w > h;
     if (w > h) [w, h] = [h, w];
     Object.assign(page, { width: w, height: h, landscape, paper: nearestPaper(w, h) });
     page.margins = { top: mmOf(a(lp, 'fo:margin-top'), 20), right: mmOf(a(lp, 'fo:margin-right'), 20), bottom: mmOf(a(lp, 'fo:margin-bottom'), 20), left: mmOf(a(lp, 'fo:margin-left'), 20) };
+    const bd = /^([\d.]+)(pt|cm|mm|in)\s+(\w+)\s+(#[0-9a-f]{6})/i.exec(a(lp, 'fo:border') ?? a(lp, 'fo:border-top') ?? '');
+    if (bd && bd[3] !== 'none') {
+      const all = mmOf(a(lp, 'fo:padding'), 0), w = mmOf(bd[1] + bd[2], 1) / 0.3528, double = bd[3] === 'double';
+      page.border = { style: double ? 'double' : bd[3] === 'dashed' ? 'dashed' : bd[3] === 'dotted' ? 'dotted' : 'single', width: Math.round((bd[2] === 'pt' ? Number(bd[1]) : w) / (double ? 3 : 1) * 100) / 100, color: bd[4], inset: page.margins.left };
+      for (const k of ['top', 'right', 'bottom', 'left'] as const) page.margins[k] = Math.round((page.margins[k] + mmOf(a(lp, `fo:padding-${k}`), all) + w * 0.3528) * 10) / 10;
+    }
+    // Hauteur prise par l'en-tête et le pied (les versions de Texte avant la 0.4 ne la retiraient pas de la marge).
+    if (!oldTexte) for (const [k, tag, gap] of [['top', 'header', 'fo:margin-bottom'], ['bottom', 'footer', 'fo:margin-top']] as const) {
+      if (!mp?.getElementsByTagName(`style:${tag}`)[0]?.textContent?.trim() && !mp?.getElementsByTagName(`style:${tag}`)[0]?.getElementsByTagName('text:page-number')[0]) continue;
+      const hp = layout?.getElementsByTagName(`style:${tag}-style`)[0]?.getElementsByTagName('style:header-footer-properties')[0];
+      page.margins[k] = Math.round((page.margins[k] + Math.max(5, mmOf(a(hp, 'fo:min-height') ?? a(hp, 'svg:height'), 5)) + mmOf(a(hp, gap), 0)) * 10) / 10;
+    }
     const cc = Number(a(lp.getElementsByTagName('style:columns')[0], 'fo:column-count') ?? 1);
     page.columns = Math.min(3, Math.max(1, cc)) as 1 | 2 | 3;
   }
+  return page;
+  };
+  const page = readLayout(mp);
+  // Changement de page maîtresse : une section si le format change, sinon un simple saut de page.
+  let before = sectionPage(page);
+  for (const n of doc.content!) {
+    if (n.type !== 'sectionBreak') continue;
+    const next = sectionPage(readLayout(master.find((m) => a(m, 'style:name') === n.attrs!['§master'])));
+    if (JSON.stringify(next) === JSON.stringify(before)) { n.type = 'pageBreak'; delete n.attrs; } else n.attrs = { page: next };
+    before = next;
+  }
+  if (doc.content!.some((n) => n.type === 'sectionBreak')) page.columns = 1;
+  if (found.length) page.sources = found;
+  const own = metaDoc ? Array.from(metaDoc.getElementsByTagName('meta:user-defined')).find((m) => a(m, 'meta:name') === 'texte')?.textContent : null;
+  if (own) try { const o = JSON.parse(own) as Partial<PageSettings>; if (o.watermark?.text) page.watermark = o.watermark; if (Array.isArray(o.sources)) { page.sources = o.sources; page.citeStyle = o.citeStyle; } } catch { /* propriété modifiée ailleurs */ }
   const hf = (tag: string): HeaderFooter => {
     const el = mp?.getElementsByTagName(tag)[0];
     const p = el?.getElementsByTagName('text:p')[0];

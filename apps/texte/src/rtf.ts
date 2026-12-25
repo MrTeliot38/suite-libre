@@ -3,6 +3,7 @@
 import { $L, locale } from '@suite/ui/i18n';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, firstFont, nearestPaper, type HeaderFooter, type PageSettings } from './page';
+import { sectionPage, type SectionPage } from './sections';
 import { parseTabs, type TabStop, type TocEntry } from './editor';
 const twip = (mm: number) => Math.round(mm * 1440 / 25.4);
 const mmOf = (tw: number) => Math.round(tw * 2540 / 1440 / 5) * 5 / 100; // au 0,05 mm près
@@ -20,7 +21,7 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
   const colors = ['#000000', theme.color, '#555555'];
   const fi = (f: string) => { let i = fonts.indexOf(f); if (i < 0) { fonts.push(f); i = fonts.length - 1; } return i; };
   const ci = (c: string) => { const k = c.toLowerCase(); let i = colors.indexOf(k); if (i < 0) { colors.push(k); i = colors.length - 1; } return i + 1; };
-  const textW = ((page.landscape ? page.height : page.width) - page.margins.left - page.margins.right) * 96 / 25.4;
+  let textW = ((page.landscape ? page.height : page.width) - page.margins.left - page.margins.right) * 96 / 25.4;
   const esc = (s: string) => {
     let o = '';
     for (const ch of s) {
@@ -44,7 +45,7 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
     let o = '';
     for (const n of nodes) {
       if (n.type === 'hardBreak') { o += '\\line '; continue; }
-      if (n.type === 'footnote') { o += `{\\super\\chftn}{\\footnote\\pard\\plain\\fs18{\\super\\chftn} ${esc(n.attrs?.text ?? '')}}`; continue; }
+      if (n.type === 'footnote') { o += `{\\super\\chftn}{\\footnote${n.attrs?.end ? '\\ftnalt' : ''}\\pard\\plain\\fs18{\\super\\chftn} ${esc(n.attrs?.text ?? '')}}`; continue; }
       if (n.type === 'shape') { const a = n.attrs as ShapeAttrs; o += await pict(await shapeToPng(a), a.width, a.height); continue; }
       const field = n.type === 'mergeField' ? String(n.attrs?.name ?? '') : null, plain = field !== null ? `«${field}»` : n.text;
       if (field === null && n.type !== 'text' || !plain) continue;
@@ -139,6 +140,12 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
           o += `\\pard\\plain ${await pict(await inkToPng(n.attrs?.strokes ?? '[]', textW, h), textW, h)}\\par\n`;
           break;
         }
+        case 'sectionBreak': {
+          const s = { ...page, ...(n.attrs?.page as SectionPage | null ?? {}) }, [sw, sh] = s.landscape ? [s.height, s.width] : [s.width, s.height], t = (v: number) => Math.round(v * TW);
+          textW = (sw - s.margins.left - s.margins.right) * 96 / 25.4;
+          o += `\\sect\\sectd\\sbkpage\\pgwsxn${t(sw)}\\pghsxn${t(sh)}\\marglsxn${t(s.margins.left)}\\margrsxn${t(s.margins.right)}\\margtsxn${t(s.margins.top)}\\margbsxn${t(s.margins.bottom)}${s.landscape ? '\\lndscpsxn' : ''}\n`;
+          break;
+        }
         case 'pageBreak': o += '\\page\n'; break;
         case 'horizontalRule': o += '\\pard\\brdrb\\brdrs\\brdrw10\\brsp20 \\par\n'; break;
         case 'tableOfContents':
@@ -163,7 +170,7 @@ export async function toRtf(json: JSONContent, page: PageSettings, toc: TocEntry
     `{\\colortbl;${colors.map((c) => `\\red${parseInt(c.slice(1, 3), 16)}\\green${parseInt(c.slice(3, 5), 16)}\\blue${parseInt(c.slice(5, 7), 16)};`).join('')}}` +
     `{\\stylesheet{\\s0 Normal;}{\\s1 heading 1;}{\\s2 heading 2;}{\\s3 heading 3;}}{\\info{\\title ${esc(title)}}}\n` +
     `\\paperw${Math.round(w * TW)}\\paperh${Math.round(h * TW)}\\margl${Math.round(m.left * TW)}\\margr${Math.round(m.right * TW)}\\margt${Math.round(m.top * TW)}\\margb${Math.round(m.bottom * TW)}` +
-    `${page.landscape ? '\\landscape' : ''}${page.columns > 1 ? `\\cols${page.columns}` : ''}${page.differentFirst ? '\\titlepg' : ''}\\viewkind1\n` +
+    `${page.landscape ? '\\landscape' : ''}${page.columns > 1 ? `\\cols${page.columns}` : ''}${page.differentFirst ? '\\titlepg' : ''}\\viewkind1\\fet2\\aenddoc\\aftnnrlc\n` +
     hf('header', page.header) + hf('footer', page.footer) + '\n';
   // Les tables de polices et couleurs sont complétées pendant la conversion du corps : on les écrit en dernier.
   return new Blob([`${head}${body}}`], { type: 'application/rtf' });
@@ -189,7 +196,9 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
   const styleNames = new Map<number, string>();
   const page = defaultPage();
   const out: JSONContent[] = [];
-  let header = '', footer = '';
+  let header = '', footer = '', noteEnd = false;
+  /** Réglages propres à chaque section (\\sectd, \\pgwsxn…). */
+  const sects: { w?: number; h?: number; l?: number; r?: number; t?: number; b?: number; land?: boolean; cont?: boolean }[] = [{}];
 
   const ch0 = (): CharState => ({ b: false, i: false, u: false, strike: false, sup: false, sub: false, fs: 22, f: 0, cf: 0, hl: 0, uc: 1 });
   let g: Group = { dest: null, ch: ch0(), skip: false };
@@ -292,7 +301,7 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
       g = stack.pop() ?? g;
       if (ended.dest !== g.dest) {
         if (ended.dest === 'mergefield') putMerge(marks(g.ch));
-        if (ended.dest === 'footnote') { inline.push({ type: 'footnote', attrs: { text: noteText.trim() } }); noteText = ''; }
+        if (ended.dest === 'footnote') { inline.push({ type: 'footnote', attrs: { text: noteText.trim(), ...(noteEnd ? { end: true } : {}) } }); noteText = ''; }
         if (ended.dest === 'header') { header = hfText; hfText = ''; }
         if (ended.dest === 'footer') { footer = hfText; hfText = ''; }
         if (ended.dest === 'pict' && pictHex) {
@@ -349,7 +358,8 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
         case 'fonttbl': g.dest = 'fonttbl'; break;
         case 'colortbl': g.dest = 'colortbl'; colorBuf = { r: 0, g: 0, b: 0 }; break;
         case 'stylesheet': g.dest = 'stylesheet'; break;
-        case 'footnote': g.dest = 'footnote'; noteText = ''; break;
+        case 'footnote': g.dest = 'footnote'; noteText = ''; noteEnd = false; break;
+        case 'ftnalt': noteEnd = true; break;
         case 'header': case 'footer': g.dest = word; hfText = ''; break;
         case 'pict': g.dest = 'pict'; g.skip = false; pictHex = ''; break;
         case 'pngblip': pictType = 'image/png'; break;
@@ -421,6 +431,15 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
           break;
         }
         case 'row': if (row.length) rows.push({ type: 'tableRow', content: row }); row = []; break;
+        case 'sect': if (g.dest === null) { if (inline.length) endPara(); flushTable(); out.push({ type: 'sectionBreak' }); sects.push({}); } break;
+        case 'pgwsxn': sects.at(-1)!.w = param ?? undefined; break;
+        case 'pghsxn': sects.at(-1)!.h = param ?? undefined; break;
+        case 'marglsxn': sects.at(-1)!.l = param ?? undefined; break;
+        case 'margrsxn': sects.at(-1)!.r = param ?? undefined; break;
+        case 'margtsxn': sects.at(-1)!.t = param ?? undefined; break;
+        case 'margbsxn': sects.at(-1)!.b = param ?? undefined; break;
+        case 'lndscpsxn': sects.at(-1)!.land = true; break;
+        case 'sbknone': sects.at(-1)!.cont = true; break;
         case 'paperw': page.width = Math.round((param ?? 11906) / TW * 10) / 10; break;
         case 'paperh': page.height = Math.round((param ?? 16838) / TW * 10) / 10; break;
         case 'margl': page.margins.left = Math.round((param ?? 1417) / TW * 10) / 10; break;
@@ -467,6 +486,22 @@ export function readRtf(data: ArrayBuffer): { doc: JSONContent; page: PageSettin
   const w = page.width, h = page.height;
   if (w > h) { page.width = h; page.height = w; page.landscape = true; }
   page.paper = nearestPaper(page.width, page.height);
+  // Sections : chaque saut porte la mise en page de la section qui le suit.
+  const sized = (s: (typeof sects)[number]): SectionPage => {
+    const mm = (v: number | undefined, d: number) => (v === undefined ? d : Math.round(v / TW * 10) / 10), m = page.margins;
+    let sw = mm(s.w, page.landscape ? page.height : page.width), sh = mm(s.h, page.landscape ? page.width : page.height);
+    const landscape = !!s.land || sw > sh;
+    if (sw > sh) [sw, sh] = [sh, sw];
+    return { width: sw, height: sh, landscape, paper: nearestPaper(sw, sh), margins: { top: mm(s.t, m.top), right: mm(s.r, m.right), bottom: mm(s.b, m.bottom), left: mm(s.l, m.left) } };
+  };
+  Object.assign(page, sized(sects[0]));
+  let before = sectionPage(page), k = 0;
+  for (let i = 0; i < out.length; i++) {
+    if (out[i].type !== 'sectionBreak') continue;
+    const next = sized(sects[++k]), same = JSON.stringify(next) === JSON.stringify(before);
+    before = next;
+    if (same && sects[k].cont) out.splice(i--, 1); else if (same) out[i] = { type: 'pageBreak' }; else out[i].attrs = { page: next };
+  }
   const hfOf = (s: string): HeaderFooter => {
     const parts = s.replace(/\s+$/, '').split('\t');
     return parts.length >= 2 ? { left: parts[0].trim(), center: parts[1].trim(), right: parts.slice(2).join(' ').trim() } : { ...emptyHF(), left: s.trim() };

@@ -8,7 +8,7 @@ import { accessibilityDialog, Shell, Ribbon, h, icon, openBackstage, openDialog,
   createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode, langButtons, createFileKit } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
-import { generateHTML, getText, type JSONContent } from '@tiptap/core';
+import { generateHTML, generateJSON, getText, type JSONContent } from '@tiptap/core';
 import { EditorState, NodeSelection } from '@tiptap/pm/state';
 import { DocTabs } from '@suite/ui';
 import { createEditor, formatPainter, headings } from './editor';
@@ -40,6 +40,14 @@ import { NavPane, SearchHighlight } from './navpane';
 import { installShortcuts, shortcutsDialog } from './keyboard';
 import { TabLayout, relayoutTabs } from './tabs';
 import { Rulers } from './ruler';
+import { sectionPage } from './sections';
+import { CAPTIONS, computeFields, flattenFields, setFieldsHost } from './fields';
+import { editEquation, insertEquation, renderEquations, setEquationHandler } from './equation';
+import { AutoCorrect, autocorrectDialog } from './autocorrect';
+import { compareDocs } from './compare';
+import { stampNow } from './review';
+import { buildPrintPages, clearPrintPages } from './print-pages';
+import { borderDialog, citationDialog, compareDialog, crossRefDialog, sourcesDialog, watermarkDialog, type Version } from './references';
 import { paragraphDialog, tabsDialog, paperSizeDialog } from './paragraph-dialogs';
 
 // ---------- Formats ----------
@@ -87,7 +95,7 @@ const scroller = h('div', { class: 'page-scroller' }, pageEl);
 shell.workspace.append(scroller);
 const spell = new SpellChecker();
 const authorName = () => localStorage.getItem('suite.author')?.trim() ?? '';
-const editor = createEditor(pageEl, { tracking: () => state.track, author: () => authorName() || $L('Auteur') }, [spell.extension, SearchHighlight, TabLayout.configure({ onLayout: () => paginator.schedule() })]);
+const editor = createEditor(pageEl, { tracking: () => state.track, author: () => authorName() || $L('Auteur') }, [spell.extension, SearchHighlight, AutoCorrect.configure({ lang: () => state.lang }), TabLayout.configure({ onLayout: () => paginator.schedule() })]);
 const run = () => editor.chain().focus();
 const paginator = new Paginator(editor, pageEl, {
   settings: () => state.page,
@@ -106,7 +114,12 @@ const paginator = new Paginator(editor, pageEl, {
   },
   editHeaderFooter: (which) => editHF(which),
   editFootnote: (pos) => editFootnote(pos),
+  onPrint: (boxes) => { if (boxes) buildPrintPages(pageEl, boxes); else clearPrintPages(); },
 });
+setFieldsHost({ page: () => state.page, editNote: (pos) => editFootnote(pos) });
+setEquationHandler((pos) => editEquation(editor, pos));
+/** Mise en page de la section où se trouve le curseur. */
+const secPage = (): PageSettings => paginator.sectionAt(editor.state.selection.from).page;
 setFootnoteHandler((pos) => editFootnote(pos));
 spell.attach(editor);
 const miniBar = createMiniBar(editor, shell.workspace);
@@ -116,8 +129,8 @@ const openTabs = () => tabsDialog(editor);
 // eslint-disable-next-line prefer-const
 var rulers: Rulers | undefined = new Rulers({
   editor, workspace: shell.workspace, pageEl, root: shell.root,
-  settings: () => state.page,
-  geometry: () => paginator.geometry,
+  settings: () => secPage(),
+  geometry: (k) => paginator.boxes[k]?.g ?? paginator.geometry,
   active: () => state.mode !== 'mobile' && !phone(),
   setMargins: (m) => setPage({ margins: m }),
   openParagraph, openTabs,
@@ -221,6 +234,14 @@ const setStyle = (v: string) => {
   else c.setHeading({ level: Number(v[1]) as 1 | 2 | 3 }).run();
 };
 function setPage(patch: Partial<PageSettings>): void {
+  // Format, orientation et marges valent pour la section du curseur ; le reste pour tout le document.
+  const sec = paginator.sectionAt(editor.state.selection.from), own = ['paper', 'width', 'height', 'landscape', 'margins'] as const;
+  if (sec.at >= 0 && own.some((k) => k in patch)) {
+    const next = sectionPage({ ...sec.page, ...patch });
+    patch = Object.fromEntries(Object.entries(patch).filter(([k]) => !(own as readonly string[]).includes(k)));
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(sec.at, 'page', next));
+  }
+  if (patch.columns && patch.columns > 1 && editor.state.doc.content.content.some((n) => n.type.name === 'sectionBreak')) { toast($L('Les colonnes ne sont pas possibles dans un document à plusieurs sections.'), 5000); delete patch.columns; }
   state.page = { ...state.page, ...patch };
   applyTheme(pageEl, state.page);
   markDirty();
@@ -264,18 +285,61 @@ function editHF(which: 'header' | 'footer'): void {
 function editFootnote(pos: number): void {
   const node = editor.state.doc.nodeAt(pos);
   if (node?.type.name !== 'footnote') return;
-  footnoteDialog(node.attrs.text, (text) => {
+  footnoteDialog(node.attrs.text, !!node.attrs.end, (text) => {
     if (text === null) editor.chain().focus().deleteRange({ from: pos, to: pos + 1 }).run();
-    else editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { text }));
+    else editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, text }, node.marks));
   });
 }
-const insertFootnote = () => {
-  footnoteDialog('', (text) => { if (text) run().insertFootnote(text).run(); });
+const insertFootnote = (end = false) => {
+  footnoteDialog('', end, (text) => { if (text) run().insertFootnote(text, end).run(); });
 };
+/** Nouvelle page dans une nouvelle section, avec une autre orientation si demandé. */
+const sectionBreak = (landscape?: boolean) => {
+  if (state.page.columns > 1) { toast($L('Repassez d’abord le document sur une seule colonne (Mise en page › Colonnes).'), 5000); return; }
+  const p = sectionPage(secPage());
+  run().setSectionBreak({ ...p, landscape: landscape ?? p.landscape }).run();
+  requestAnimationFrame(() => fitIfNeeded());
+};
+// ---------- Comparer deux versions ----------
+const asVersion = (d: DocRec): Version => ({ name: d === current ? state.name : d.name, load: async () => ({ json: finalDoc(d === current ? editor.state : d.pm!).toJSON() as JSONContent, page: d === current ? state.page : d.page }) });
+async function pickVersion(): Promise<Version | null> {
+  const f = await openFile(OPENABLE), open = f && await files.unlock(f.name, f.data);
+  if (!f || !open) return null;
+  try {
+    const r = await readVersion(f.name, open.data);
+    return { name: f.name, load: async () => r };
+  } catch (e) { console.error(e); toast($L('« {0} » n’a pas pu être lu.', f.name)); return null; }
+}
+async function readAny(name: string, data: ArrayBuffer): Promise<{ doc: JSONContent; page: PageSettings }> {
+  const ext = name.toLowerCase().split('.').pop();
+  if (ext === 'docx') return readDocx(data);
+  if (ext === 'odt') return readOdt(data);
+  if (ext === 'rtf') return readRtf(data);
+  return { doc: generateJSON((await importToHtml(name, data)).html, editor.extensionManager.extensions) as JSONContent, page: defaultPage() };
+}
+async function readVersion(name: string, data: ArrayBuffer): Promise<{ json: JSONContent; page: PageSettings }> {
+  const r = await readAny(name, data);
+  return { json: finalDoc({ doc: editor.schema.nodeFromJSON(r.doc), schema: editor.schema }).toJSON() as JSONContent, page: r.page };
+}
+/** Versions gardées du document en cours ; une version chiffrée demande son mot de passe au moment de la comparer. */
+const keptVersions = async (): Promise<Version[]> => (await files.history(state.rid)).map((v) => ({
+  name: $L('Version du {0}', v.label),
+  load: async () => { const data = await v.load(), open = data && await files.unlock(v.name, data); if (!open) throw new Error('version'); return readVersion(v.name, open.data); },
+}));
+const compareVersions = async () => compareDialog([asVersion(current), ...docs.filter((d) => d !== current && d.pm).map(asVersion), ...await keptVersions()], pickVersion, async (before, after) => {
+  let a: Awaited<ReturnType<Version['load']>>, b: typeof a;
+  try { a = await before.load(); b = await after.load(); } catch (e) { console.error(e); toast($L('Une des deux versions n’a pas pu être lue.')); return; }
+  const r = compareDocs(a.json, b.json, { author: $L('Comparaison'), date: stampNow() });
+  if (!r.changes) { toast($L('Aucune différence de texte entre les deux versions.'), 5000); return; }
+  targetTab();
+  load($L('Comparaison - {0}', baseName(after.name)), r.doc, b.page);
+  markDirty();
+  if (!phone()) review.open('changes');
+});
 const pageNumbers = (where: 'footer' | 'header', part: 'left' | 'center' | 'right', text = '{PAGE}') =>
   setPage({ [where]: { ...state.page[where], left: '', center: '', right: '', [part]: text } });
 function customMargins(): void {
-  const m = state.page.margins;
+  const m = secPage().margins;
   const fields = (['top', 'bottom', 'left', 'right'] as const).map((k) => h('input', { class: 'ui-input', type: 'number', step: '0.1', min: '0', value: String(Math.round(m[k]) / 10) }));
   openDialog($L('Marges personnalisées'), h('div', { class: 'hf-row margins-row' },
     ...[$L('Haut'), $L('Bas'), $L('Gauche'), $L('Droite')].map((l, i) => h('label', { class: 'ui-field' }, `${l} (cm)`, fields[i]))), [
@@ -409,6 +473,9 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: $L('Lien'), icon: I.Link, size: 'large', shortcut: 'Ctrl+K', action: setLink, isActive: () => editor.isActive('link') },
     ] },
     { label: $L('Texte'), controls: [
+      { type: 'button', label: $L('Équation'), icon: I.Sigma, size: 'large', shortcut: 'Alt+=', action: () => insertEquation(editor) },
+      { type: 'menu', label: $L('Lettrine'), icon: I.TypeOutline, items: [0, 2, 3, 4].map((n) => ({ label: n ? $L('Sur {0} lignes', n) : $L('Aucune'),
+        action: () => { if (!run().updateAttributes('paragraph', { dropCap: n || null }).run() || !editor.isActive('paragraph')) toast($L('Placez le curseur dans un paragraphe de texte.')); }, isActive: () => (editor.getAttributes('paragraph').dropCap ?? 0) === n })) },
       { type: 'button', label: $L('Ligne horizontale'), icon: I.Minus, size: 'large', action: () => run().setHorizontalRule().run() },
     ] },
   ] },
@@ -432,19 +499,30 @@ const tabs: RibbonTab[] = [
     { label: $L('Mise en page'), controls: [
       { type: 'menu', label: $L('Marges'), icon: I.Frame, size: 'large', items: [
         ...MARGIN_PRESETS.map((p) => ({ label: p.label, action: () => setPage({ margins: uniformMargins(p.mm) }),
-          isActive: () => Object.values(state.page.margins).every((v) => v === p.mm) })),
+          isActive: () => Object.values(secPage().margins).every((v) => v === p.mm) })),
         { label: $L('Marges personnalisées…'), action: customMargins }] },
       { type: 'menu', label: 'Orientation', icon: I.RectangleVertical, size: 'large', items: [
-        { label: 'Portrait', action: () => setPage({ landscape: false }), isActive: () => !state.page.landscape },
-        { label: $L('Paysage'), action: () => setPage({ landscape: true }), isActive: () => state.page.landscape }] },
+        { label: 'Portrait', action: () => setPage({ landscape: false }), isActive: () => !secPage().landscape },
+        { label: $L('Paysage'), action: () => setPage({ landscape: true }), isActive: () => secPage().landscape }] },
       { type: 'menu', label: $L('Taille'), icon: I.FileText, size: 'large', items: [
         ...(Object.keys(PAPER) as PaperKey[]).map((k) => ({
-          label: PAPER[k].label, action: () => setPage({ paper: k, width: PAPER[k].w, height: PAPER[k].h }), isActive: () => state.page.paper === k })),
-        { label: $L('Autres tailles de papier…'), isActive: () => state.page.paper === 'custom',
-          action: () => paperSizeDialog(state.page.width, state.page.height, (w, hh) => setPage({ paper: 'custom', width: w, height: hh })) }] },
+          label: PAPER[k].label, action: () => setPage({ paper: k, width: PAPER[k].w, height: PAPER[k].h }), isActive: () => secPage().paper === k })),
+        { label: $L('Autres tailles de papier…'), isActive: () => secPage().paper === 'custom',
+          action: () => paperSizeDialog(secPage().width, secPage().height, (w, hh) => setPage({ paper: 'custom', width: w, height: hh })) }] },
       { type: 'menu', label: $L('Colonnes'), icon: I.Columns2, size: 'large', items: ([1, 2, 3] as const).map((n) => ({
         label: n === 1 ? $L('Une') : n === 2 ? $L('Deux') : $L('Trois'), action: () => setPage({ columns: n }), isActive: () => state.page.columns === n })) },
-      { type: 'button', label: $L('Saut de page'), icon: I.SeparatorHorizontal, size: 'large', action: () => run().setPageBreak().run() },
+      { type: 'menu', label: $L('Sauts'), icon: I.SeparatorHorizontal, size: 'large', items: [
+        { label: $L('Saut de page (Ctrl+Entrée)'), action: () => run().setPageBreak().run() },
+        { label: $L('Saut de section, même format'), action: () => sectionBreak() },
+        { label: $L('Page suivante en paysage'), action: () => sectionBreak(true) },
+        { label: $L('Page suivante en portrait'), action: () => sectionBreak(false) }] },
+    ] },
+    { label: $L('Fond de page'), icon: I.Stamp, controls: [
+      { type: 'menu', label: $L('Filigrane'), icon: I.Stamp, size: 'large', items: [
+        ...[$L('BROUILLON'), $L('CONFIDENTIEL'), $L('COPIE'), $L('NE PAS DIFFUSER')].map((t) => ({ label: t, action: () => setPage({ watermark: { text: t, color: '#c0c0c0', diagonal: true } }), isActive: () => state.page.watermark?.text === t })),
+        { label: $L('Personnalisé…'), action: () => watermarkDialog(state.page.watermark, (watermark) => setPage({ watermark })) },
+        { label: $L('Supprimer le filigrane'), action: () => setPage({ watermark: undefined }) }] },
+      { type: 'button', label: $L('Bordure de page'), icon: I.SquareDashed, size: 'large', isActive: () => !!state.page.border, action: () => borderDialog(state.page.border, (border) => setPage({ border })) },
     ] },
     { label: $L('Paragraphe'), icon: I.SlidersHorizontal, controls: [
       { type: 'button', label: $L('Retraits et espacement'), icon: I.IndentIncrease, size: 'large', action: openParagraph },
@@ -462,8 +540,18 @@ const tabs: RibbonTab[] = [
         run().insertTableOfContents().run();
       } },
     ] },
-    { label: $L('Notes de bas de page'), controls: [
-      { type: 'button', label: $L('Insérer une note de bas de page'), icon: I.TextQuote, size: 'large', shortcut: 'Ctrl+Alt+F', action: insertFootnote },
+    { label: $L('Notes'), controls: [
+      { type: 'button', label: $L('Insérer une note de bas de page'), icon: I.TextQuote, size: 'large', shortcut: 'Ctrl+Alt+F', action: () => insertFootnote() },
+      { type: 'button', label: $L('Insérer une note de fin'), icon: I.ScrollText, size: 'large', shortcut: 'Ctrl+Alt+D', action: () => insertFootnote(true) },
+    ] },
+    { label: $L('Légendes et renvois'), icon: I.Captions, controls: [
+      { type: 'menu', label: $L('Insérer une légende'), icon: I.Captions, size: 'large', items: CAPTIONS.map((c) => ({ label: c.label, action: () => run().insertCaption(c.label).run() })) },
+      { type: 'button', label: $L('Renvoi'), icon: I.Milestone, size: 'large', action: () => crossRefDialog(editor, state.page) },
+    ] },
+    { label: $L('Citations et bibliographie'), icon: I.Quote, controls: [
+      { type: 'button', label: $L('Insérer une citation'), icon: I.Quote, size: 'large', action: () => citationDialog(editor, () => state.page, setPage) },
+      { type: 'button', label: $L('Gérer les sources'), icon: I.LibraryBig, size: 'large', action: () => sourcesDialog(() => state.page, setPage, () => computeFields(editor.state.doc, state.page).cited) },
+      { type: 'button', label: $L('Bibliographie'), icon: I.BookMarked, size: 'large', action: () => { if (!state.page.sources?.length) toast($L('Ajoutez des sources avec « Insérer une citation » : la bibliographie se remplira toute seule.'), 5000); run().insertContent({ type: 'bibliography' }).run(); } },
     ] },
   ] },
   { id: 'mailings', label: $L('Publipostage'), groups: [
@@ -507,10 +595,14 @@ const tabs: RibbonTab[] = [
       { type: 'menu', label: $L('Tout accepter ou refuser'), icon: I.ListChecks, items: [
         { label: $L('Accepter toutes les modifications'), action: () => review.resolveAll(true) }, { label: $L('Refuser toutes les modifications'), action: () => review.resolveAll(false) }] },
     ] },
+    { label: $L('Comparer'), controls: [
+      { type: 'button', label: $L('Comparer deux versions'), icon: I.GitCompare, size: 'large', action: () => void compareVersions() },
+    ] },
     { label: $L('Vérification'), controls: [
       { type: 'button', label: $L('Faute suivante'), icon: I.SpellCheck2, size: 'large', shortcut: 'F7', action: spelling },
       { type: 'button', label: $L('Vérification automatique'), icon: I.SpellCheck, size: 'large', isActive: () => spell.enabled,
         action: () => { spell.setEnabled(!spell.enabled); toast(spell.enabled ? $L('Vérification orthographique activée.') : $L('Vérification orthographique désactivée.')); ribbon.update(); } },
+      { type: 'button', label: $L('Correction automatique'), icon: I.WandSparkles, size: 'large', action: autocorrectDialog },
       { type: 'menu', label: $L('Langue'), icon: I.Languages, size: 'large', items: [
         { label: $L('Français'), action: () => setLang('fr'), isActive: () => state.lang === 'fr' },
         { label: $L('Anglais'), action: () => setLang('en'), isActive: () => state.lang === 'en' }] },
@@ -585,7 +677,7 @@ function setZoom(z: number): void {
 function fit(): void {
   const g = paginator.geometry;
   const pad = parseFloat(getComputedStyle(scroller).paddingLeft) * 2 + 4;
-  const width = state.mode === 'side' ? Math.min(2, state.pages) * (g.pageW + g.gap) - g.gap : g.pageW;
+  const w = paginator.widest, width = state.mode === 'side' ? Math.min(2, state.pages) * (w + g.gap) - g.gap : w;
   setZoom((scroller.clientWidth - pad) / width);
 }
 /** Recadre la page si elle ne tient plus en largeur (volet ouvert, fenêtre réduite), sans dépasser 100 %. */
@@ -593,9 +685,8 @@ function fitIfNeeded(): void {
   if (state.mode === 'side') { fit(); return; }
   // Un zoom choisi au-delà de 100 % est respecté.
   if (state.mode !== 'page' || state.zoom > 1) return;
-  const g = paginator.geometry;
   const pad = parseFloat(getComputedStyle(scroller).paddingLeft) * 2 + 4;
-  const best = Math.min(1, (scroller.clientWidth - pad) / g.pageW);
+  const best = Math.min(1, (scroller.clientWidth - pad) / paginator.widest);
   if (Math.abs(best - state.zoom) > 0.01 && (state.zoom > best || state.zoom < 1)) setZoom(best);
 }
 function setMode(mode: ViewMode): void {
@@ -611,13 +702,11 @@ function setMode(mode: ViewMode): void {
 }
 function currentPage(): number {
   if (state.mode === 'mobile') return 1;
-  const g = paginator.geometry;
   try {
     const c = editor.view.coordsAtPos(editor.state.selection.from);
-    const r = pageEl.getBoundingClientRect();
-    const z = state.zoom;
-    const k = state.mode === 'side' ? (c.left - r.left) / z / (g.pageW + g.gap) : (c.top - r.top) / z / (g.pageH + g.gap);
-    return Math.min(state.pages, Math.max(1, Math.floor(k) + 1));
+    const r = pageEl.getBoundingClientRect(), z = state.zoom, x = (c.left - r.left) / z, y = (c.top - r.top) / z;
+    const k = paginator.boxes.findIndex((b) => y >= b.py - 2 && y <= b.py + b.g.pageH + 2 && x >= b.px - 2 && x <= b.px + b.g.pageW + 2);
+    return k < 0 ? 1 : k + 1;
   } catch { return 1; }
 }
 function updateStatus(): void {
@@ -806,9 +895,9 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
   try {
     if (format === 'docx') blob = await toDocx(json, state.page, toc, state.name, state.track);
     else if (format === 'odt') blob = await toOdt(json, state.page, toc, state.name, state.track);
-    else if (format === 'rtf') blob = await toRtf(await flattenDocImages(json, textWidthPx()), state.page, toc, state.name);
-    else if (format === 'txt') blob = new Blob([getText(doc, { blockSeparator: '\n' })], { type: 'text/plain;charset=utf-8' });
-    else blob = new Blob([htmlDocument(state.name, generateHTML(await flattenDocImages(json, textWidthPx()), editor.extensionManager.extensions), docCss())], { type: 'text/html;charset=utf-8' });
+    else if (format === 'rtf') blob = await toRtf(await flattenDocImages(flattenFields(json, state.page), textWidthPx()), state.page, toc, state.name);
+    else if (format === 'txt') blob = new Blob([getText(editor.schema.nodeFromJSON(flattenFields(json, state.page, { notes: true })), { blockSeparator: '\n' })], { type: 'text/plain;charset=utf-8' });
+    else blob = new Blob([htmlDocument(state.name, renderEquations(generateHTML(await flattenDocImages(flattenFields(json, state.page, { notes: true, math: true }), textWidthPx()), editor.extensionManager.extensions)), docCss())], { type: 'text/html;charset=utf-8' });
     if (format === 'docx' || format === 'odt') blob = await files.lock(blob, state.password);
   } catch (e) {
     console.error(e);
@@ -880,8 +969,7 @@ async function exportImages(format: 'png' | 'jpeg'): Promise<void> {
   state.zoom = 1;
   paginator.run();
   try {
-    const g = paginator.geometry;
-    const { blob, ext, multiple } = await pagesToImages(pageEl, g.pageW, g.pageH, g.gap, state.pages, format);
+    const { blob, ext, multiple } = await pagesToImages(pageEl, paginator.boxes, format);
     await saveFile(`${state.name}${multiple ? ' - pages' : ''}.${ext}`, blob,
       { description: multiple ? $L('Archive ZIP') : 'Image', mime: multiple ? 'application/zip' : `image/${format}`, extensions: [`.${ext}`] });
   } finally {
@@ -953,6 +1041,7 @@ function backstage(): void {
       ...([['auto', $L('Automatique (comme le système)')], ['light', $L('Clair')], ['dark', $L('Sombre')]] as const).map(([v, l]) =>
         h('button', { class: getTheme() === v ? 'active' : '', 'aria-pressed': String(getTheme() === v), onclick: () => { applyUiTheme(v); close(); } }, icon(I.SunMoon, 22), h('div', {}, $L('Thème : {0}', l)))),
       ...langButtons(keepWork),
+      formatBtn($L('Correction automatique'), $L('Guillemets, espaces insécables, majuscules, vos remplacements'), I.WandSparkles, autocorrectDialog),
       formatBtn($L('Votre nom'), authorName() ? $L('{0} (commentaires et modifications suivies)', authorName()) : $L('Pour les commentaires et les modifications suivies'), I.UserPen, () => void askAuthor(true))) },
     { label: $L('Aide'), icon: I.Keyboard, panel: () => h('div', { class: 'bs-list' },
       formatBtn($L('Raccourcis clavier'), $L('Les mêmes que Word (F1) ; ⌘ à la place de Ctrl sur iPad'), I.Keyboard, shortcutsDialog),
@@ -1017,7 +1106,7 @@ window.addEventListener('app-viewport', () => { if (editor.isFocused) requestAni
 }
 installShortcuts({
   editor, newDoc: () => newDoc(), open, save: () => save(), closeDoc: () => void closeDoc(), nextDoc: (step) => cycleDoc(step), saveAs: () => save(true), print,
-  find: () => nav.open(), replace: () => findReplaceDialog(editor, true), link: setLink, footnote: insertFootnote,
+  find: () => nav.open(), replace: () => findReplaceDialog(editor, true), link: setLink, footnote: () => insertFootnote(), endnote: () => insertFootnote(true), equation: () => insertEquation(editor),
   stepSize, stepPoint, spelling, toggleRibbon, commandSearch: () => cmdSearch.focus(), fontBox: focusFontBox, comment: () => void review.newComment(), toggleTrack: () => void toggleTrack(),
   closePanes: () => {
     if (document.querySelector('.ui-menu, .ribbon-popover, .ui-overlay')) return false;

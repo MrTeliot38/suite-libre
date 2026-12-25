@@ -6,7 +6,7 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 
 declare module '@tiptap/core' {
   interface Commands<ReturnType> {
-    footnote: { insertFootnote: (text: string) => ReturnType };
+    footnote: { insertFootnote: (text: string, end?: boolean) => ReturnType };
     shape: { insertShape: (kind: ShapeKind) => ReturnType };
     ink: { insertInk: () => ReturnType };
   }
@@ -23,18 +23,19 @@ export const Footnote = Node.create({
   inline: true,
   atom: true,
   selectable: true,
-  addAttributes: () => ({ text: { default: '' } }),
+  // `end` : note de fin, affichée après le texte et numérotée i, ii, iii…
+  addAttributes: () => ({ text: { default: '', rendered: false }, end: { default: false, parseHTML: (el) => el.hasAttribute('data-end'), renderHTML: (a) => (a.end ? { 'data-end': '' } : {}) } }),
   parseHTML: () => [{ tag: 'sup[data-footnote]', getAttrs: (el) => ({ text: (el as HTMLElement).getAttribute('data-footnote') ?? '' }) }],
   renderHTML: ({ HTMLAttributes, node }) => ['sup', mergeAttributes(HTMLAttributes, { 'data-footnote': node.attrs.text, class: 'fn-ref' }), '*'],
   addCommands() {
-    return { insertFootnote: (text) => ({ commands }) => commands.insertContent({ type: this.name, attrs: { text } }) };
+    return { insertFootnote: (text, end = false) => ({ commands }) => commands.insertContent({ type: this.name, attrs: { text, end } }) };
   },
   addNodeView() {
-    return ({ getPos }) => {
+    return ({ getPos, node }) => {
       const dom = document.createElement('sup');
       dom.className = 'fn-ref';
       dom.textContent = '•';
-      dom.title = $L('Note de bas de page (cliquez pour modifier)');
+      dom.title = node.attrs.end ? $L('Note de fin (cliquez pour modifier)') : $L('Note de bas de page (cliquez pour modifier)');
       dom.addEventListener('click', () => { const p = getPos(); if (typeof p === 'number') onFootnoteClick(p); });
       return { dom, ignoreMutation: () => true };
     };

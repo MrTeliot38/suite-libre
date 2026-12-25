@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { $L, locale } from '@suite/ui/i18n';
+import type { CiteStyle, Source } from './sources';
 export const PAPER = {
   A4: { label: $L('A4 (21 × 29,7 cm)'), w: 210, h: 297 },
   A5: { label: $L('A5 (14,8 × 21 cm)'), w: 148, h: 210 },
@@ -33,6 +34,10 @@ export const emptyHF = (): HeaderFooter => ({ left: '', center: '', right: '' })
 export const hfIsEmpty = (h: HeaderFooter) => !h.left && !h.center && !h.right;
 
 export interface Margins { top: number; right: number; bottom: number; left: number }
+/** Filigrane : un mot en travers de chaque page. */
+export interface Watermark { text: string; color: string; diagonal: boolean }
+/** Bordure de page ; `inset` : distance au bord de la feuille, en mm. */
+export interface PageBorder { style: 'single' | 'double' | 'dashed' | 'dotted'; width: number; color: string; inset: number }
 export interface PageSettings {
   /** Format prédéfini, ou « custom » pour une taille saisie à la main. */
   paper: PaperKey | 'custom';
@@ -46,6 +51,11 @@ export interface PageSettings {
   header: HeaderFooter;
   footer: HeaderFooter;
   differentFirst: boolean;
+  watermark?: Watermark;
+  border?: PageBorder;
+  /** Sources bibliographiques du document et style des citations. */
+  sources?: Source[];
+  citeStyle?: CiteStyle;
 }
 export const uniformMargins = (mm: number): Margins => ({ top: mm, right: mm, bottom: mm, left: mm });
 export const defaultPage = (): PageSettings => ({
@@ -109,6 +119,34 @@ export function geometry(s: PageSettings, gap: number): PageGeometry {
   g.textW = g.pageW - g.mLeft - g.mRight;
   g.contentH = g.pageH - g.mTop - g.mBottom;
   return g;
+}
+
+/** Taille des lettres du filigrane (px) : le texte occupe les trois quarts de la largeur (ou de la diagonale). */
+export function watermarkSize(w: Watermark, pageW: number, pageH: number): number {
+  const c = document.createElement('canvas').getContext('2d');
+  let len = w.text.length * 60;
+  if (c) { c.font = '700 100px Calibri, Carlito, Arial, sans-serif'; len = c.measureText(w.text).width || len; }
+  const room = w.diagonal ? Math.min(pageW, pageH) * Math.SQRT2 * 0.72 : pageW * 0.78;
+  return Math.min(pageH / 4, (room / len) * 100);
+}
+/** Filigrane et bordure, dessinés sur la feuille derrière le texte. */
+export function decorateSheet(sheet: HTMLElement, s: PageSettings, g: PageGeometry): void {
+  if (s.watermark?.text) {
+    const d = document.createElement('div');
+    d.className = 'pg-watermark';
+    const t = document.createElement('span');
+    t.textContent = s.watermark.text;
+    t.style.cssText = `color:${s.watermark.color};font-size:${watermarkSize(s.watermark, g.pageW, g.pageH)}px;transform:rotate(${s.watermark.diagonal ? -45 : 0}deg)`;
+    d.append(t);
+    sheet.append(d);
+  }
+  if (s.border) {
+    const b = s.border, d = document.createElement('div');
+    d.className = 'pg-border';
+    // Le trait double de Word compte l'épaisseur de chaque trait.
+    d.style.cssText = `inset:${b.inset}mm;border:${b.style === 'double' ? b.width * 3 : b.width}pt ${b.style === 'single' ? 'solid' : b.style} ${b.color}`;
+    sheet.append(d);
+  }
 }
 
 /** Variables CSS du document (polices et couleurs du thème) et règle d'impression. */

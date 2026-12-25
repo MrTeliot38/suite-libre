@@ -8,6 +8,10 @@ import { anchorWrap, attrsFromMeta, drawingMlFx, readMeta } from './picture-io';
 import type { JSONContent } from '@tiptap/core';
 import { DOC_THEMES, defaultPage, emptyHF, fontStack, nearestPaper, type HeaderFooter, type PageSettings, type ThemeKey } from './page';
 import type { TabStop } from './editor';
+import { fromOmml, toTex } from './math';
+import { readSources, readWatermark } from './docx-extra';
+import { finishRefs, readField } from './field-import';
+import { sectionPage } from './sections';
 import { newCommentId, type CommentData, type ParaMark, type Reply, type Stamp } from './review';
 /** twips (1/20 pt) → mm, arrondi au centième. */
 const mmOf = (tw: number) => Math.round(tw * 2540 / 1440 / 5) * 5 / 100; // au 0,05 mm près
@@ -112,10 +116,17 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
   const baseSize = base.sz ?? 11;
   const theme = (Object.keys(DOC_THEMES) as ThemeKey[]).find((k) => DOC_THEMES[k].body === baseFont);
 
-  const footnotes = new Map<string, string>();
-  const fnXml = await text('word/footnotes.xml');
-  if (fnXml) for (const f of kids(parseXml(fnXml).documentElement, 'footnote'))
-    if (!attr(f, 'type')) footnotes.set(attr(f, 'id')!, Array.from(f.getElementsByTagName('w:t')).map((t) => t.textContent).join('').trim());
+  const readNotes = async (which: 'footnote' | 'endnote') => {
+    const map = new Map<string, string>(), xml = await text(`word/${which}s.xml`);
+    if (xml) for (const f of kids(parseXml(xml).documentElement, which))
+      if (!attr(f, 'type')) map.set(attr(f, 'id')!, Array.from(f.getElementsByTagName('w:t')).map((t) => t.textContent).join('').trim());
+    return map;
+  };
+  const footnotes = await readNotes('footnote'), endnotes = await readNotes('endnote');
+  /** Repères visés par un renvoi (les autres signets de Word ne servent pas ici). */
+  const wanted = new Set(Array.from(docXml.matchAll(/(?:PAGE)?REF\s+([\w.]+)/g)).map((m) => m[1]));
+  /** Lettrine lue, en attente du paragraphe qu'elle ouvre. */
+  let drop: { lines: number; text: string } | null = null;
 
   // ---------- Commentaires : fil, réponses, état résolu ----------
   const stampOf = (el: El): Stamp => ({ author: attr(el, 'author') ?? '', date: (attr(el, 'date') ?? '').replace(/\.\d+Z$/, 'Z') });
@@ -144,6 +155,8 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
       threads.set(c.id, { id: newCommentId(), data: { ...c.reply, ...(e?.done ? { done: true } : {}) } });
     }
   }
+  /** Repères des renvois : début lu, et ceux qui ne couvrent que le numéro d'une légende. */
+  const marks = new Map<string, { name: string; at: number }>(), labels = new Set<string>();
   const openComments = new Set<string>(), seenComments = new Set<string>();
   const reviewMarks = (rev: Rev): NonNullable<JSONContent['marks']> => [
     ...(rev.ins ? [{ type: 'insertion', attrs: rev.ins }] : []), ...(rev.del ? [{ type: 'deletion', attrs: rev.del }] : []),
@@ -178,6 +191,7 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     return 0;
   };
   const isQuote = (styleId: string | null) => styleChain(styleId).some((s) => /quote|citation/.test(s.name));
+  const isCaption = (styleId: string | null) => styleChain(styleId).some((s) => /^(caption|légende)$/.test(s.name));
   const isToc = (styleId: string | null) => /^(toc|tm|tdm)\s*\d|toc heading|en-tête de table des matières/.test(styleChain(styleId).at(-1)?.name ?? '');
 
   const paraProps = (pPr: El | undefined, styleId: string | null): ParaProps => {
@@ -240,9 +254,15 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     const styleId = attr(kid(pPr, 'pStyle'), 'val');
     const level = headingLevel(styleId);
     const pp = paraProps(pPr, styleId);
-    const styleRun: RunProps = { ...base };
-    for (const s of styleChain(styleId)) parseRPr(s.rPr, styleRun);
+    const styleRun: RunProps = { ...base }, caption = !level && isCaption(styleId);
+    if (!caption) for (const s of styleChain(styleId)) parseRPr(s.rPr, styleRun);
     const attrs: Record<string, unknown> = {};
+    const frame = kid(pPr, 'framePr');
+    if (frame && ['drop', 'margin'].includes(attr(frame, 'dropCap') ?? '')) {
+      drop = { lines: Math.min(10, Math.max(2, Number(attr(frame, 'lines') ?? 3))), text: Array.from(p.getElementsByTagName('w:t')).map((t) => t.textContent).join('') };
+      return { blocks: [], pp: {} as ParaProps, quote: false, toc: false, level: 0 };
+    }
+    if (caption) attrs.caption = true;
     const align = ({ center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' } as Record<string, string>)[pp.jc ?? ''];
     if (align) attrs.textAlign = align;
     if (pp.line && Math.abs(pp.line - 1.15) > 0.02) attrs.lineSpacing = String(Math.round(pp.line * 100) / 100);
@@ -258,9 +278,9 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     const blocks: JSONContent[] = [cur];
     if (pp.pageBreakBefore) out.push({ type: 'pageBreak' });
     let fieldDepth = 0;
-    /** Champ de fusion en cours de lecture : son code, puis sa valeur affichée (ignorée, sauf sa mise en forme). */
-    let instr = '', merge: { name: string; rp?: RunProps } | null = null;
-    const mergeName = (s: string) => { const m = /^\s*MERGEFIELD\s+(?:"([^"]+)"|(\S+))/i.exec(s); return m ? (m[1] ?? m[2]) : null; };
+    /** Champ en cours de lecture : son code, puis sa valeur affichée (gardée seulement si le champ n'est pas reconnu). */
+    let instr = '', taken: { node: JSONContent; depth: number; rp?: RunProps } | null = null, shown = '';
+    if (drop) { const d: { lines: number; text: string } = drop; drop = null; if (d.text && !level) { attrs.dropCap = d.lines; cur.content!.push({ type: 'text', text: d.text }); } }
 
     /** Ajoute un élément au paragraphe, avec ses marques de révision et ses commentaires. */
     const push = (n: JSONContent, rev: Rev) => {
@@ -272,23 +292,43 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
       for (const node of kids(parent)) {
         if (commentEdge(node)) continue;
         switch (node.localName) {
+          case 'bookmarkStart': {
+            const name = attr(node, 'name') ?? '';
+            if (wanted.has(name)) { marks.set(attr(node, 'id') ?? '', { name, at: cur.content!.length }); (cur.attrs ??= {}); cur.attrs['§marks'] = [...((cur.attrs['§marks'] as string[] | undefined) ?? []), name]; }
+            break;
+          }
+          case 'bookmarkEnd': {
+            const b = marks.get(attr(node, 'id') ?? '');
+            // Le repère s'arrête après le numéro d'une légende : c'est « Figure 1 », pas le texte entier.
+            if (b && cur.content!.at(-1)?.type === 'seqField') labels.add(b.name);
+            break;
+          }
+          case 'oMath': push({ type: 'equation', attrs: { tex: toTex(fromOmml(node)), display: false } }, rev); break;
+          case 'oMathPara':
+            for (const m of kids(node, 'oMath')) push({ type: 'equation', attrs: { tex: toTex(fromOmml(m)), display: true } }, rev);
+            if (!cur.attrs?.textAlign) cur.attrs = { ...cur.attrs, textAlign: 'center' };
+            break;
           case 'r': {
             const rp = parseRPr(kid(node, 'rPr'), { ...styleRun, ...parseRPr(styles.get(attr(kid(kid(node, 'rPr'), 'rStyle'), 'val') ?? '')?.rPr) });
             for (const c of kids(node)) {
               if (c.localName === 'fldChar') {
                 const t = attr(c, 'fldCharType');
-                if (t === 'begin') { fieldDepth++; instr = ''; }
-                else if (t === 'separate') { const name = mergeName(instr); if (name) merge = { name }; }
+                if (t === 'begin') { fieldDepth++; if (!taken) instr = ''; }
+                else if (t === 'separate') { if (!taken) { const node = readField(instr); if (node) { taken = { node, depth: fieldDepth }; shown = ''; } } }
                 else if (t === 'end') {
+                  const node = !taken ? readField(instr) : fieldDepth <= taken.depth ? taken.node : null;
+                  if (node) {
+                    if (node.type === 'crossRef') node.attrs!['§text'] = shown;
+                    push({ ...node, marks: marksFor(taken?.rp ?? rp, !!level, link) }, rev);
+                    taken = null;
+                  }
                   fieldDepth = Math.max(0, fieldDepth - 1);
-                  const name = merge?.name ?? mergeName(instr);
-                  if (name) push({ type: 'mergeField', attrs: { name }, marks: marksFor(merge?.rp ?? rp, !!level, link) }, rev);
-                  merge = null; instr = '';
+                  if (!taken) instr = '';
                 }
                 continue;
               }
-              if (c.localName === 'instrText' || c.localName === 'delInstrText') { instr += c.textContent ?? ''; continue; }
-              if (merge) { if (c.localName !== 'rPr') merge.rp ??= rp; continue; }
+              if (c.localName === 'instrText' || c.localName === 'delInstrText') { if (!taken) instr += c.textContent ?? ''; continue; }
+              if (taken) { if (c.localName !== 'rPr') { taken.rp ??= rp; if (c.localName === 't') shown += c.textContent ?? ''; } continue; }
               let t = '';
               if (c.localName === 't' || c.localName === 'delText') t = c.textContent ?? '';
               else if (c.localName === 'commentReference') {
@@ -307,6 +347,9 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
               } else if (c.localName === 'footnoteReference') {
                 push({ type: 'footnote', attrs: { text: footnotes.get(attr(c, 'id')!) ?? '' } }, rev);
                 continue;
+              } else if (c.localName === 'endnoteReference') {
+                push({ type: 'footnote', attrs: { text: endnotes.get(attr(c, 'id')!) ?? '', end: true } }, rev);
+                continue;
               } else if (c.localName === 'drawing' || c.localName === 'pict') {
                 await drawing(c, rev);
                 continue;
@@ -323,9 +366,10 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
           case 'ins': case 'moveTo': await runs(node, link, { ...rev, ins: stampOf(node) }); break;
           case 'del': case 'moveFrom': await runs(node, link, { ...rev, del: stampOf(node) }); break;
           case 'fldSimple': {
-            const name = mergeName(attr(node, 'instr') ?? '');
-            if (!name) { await runs(node, link, rev); break; }
-            push({ type: 'mergeField', attrs: { name }, marks: marksFor(parseRPr(kid(kid(node, 'r'), 'rPr'), { ...styleRun }), !!level, link) }, rev);
+            const f = readField(attr(node, 'instr') ?? '');
+            if (!f) { await runs(node, link, rev); break; }
+            if (f.type === 'crossRef') f.attrs!['§text'] = Array.from(node.getElementsByTagName('w:t')).map((t) => t.textContent).join('');
+            push({ ...f, marks: marksFor(parseRPr(kid(kid(node, 'r'), 'rPr'), { ...styleRun }), !!level, link) }, rev);
             break;
           }
           case 'smartTag': case 'customXml': await runs(node, link, rev); break;
@@ -410,6 +454,7 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
   };
 
   // ---------- Blocs (corps, cellules) ----------
+  const ends: El[] = [];
   async function blocks(parent: El): Promise<JSONContent[]> {
     const out: JSONContent[] = [];
     type Lvl = { level: number; ordered: boolean; list: JSONContent; lastItem?: JSONContent };
@@ -419,7 +464,16 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     const visit = async (nodes: El[]) => {
       for (const n of nodes) {
         if (n.localName === 'p') {
-          const r = await paragraph(n, out);
+          const r = await paragraph(n, out), sect = kid(kid(n, 'pPr'), 'sectPr');
+          // Fin de section : Word range les réglages de la section qui se termine dans son dernier paragraphe.
+          if (sect && parent.localName === 'body') {
+            if (!(r.blocks.length === 1 && r.blocks[0].type === 'paragraph' && !r.blocks[0].content)) out.push(...r.blocks);
+            stack = []; quote = null; tocOpen = false;
+            ends.push(sect);
+            out.push({ type: 'sectionBreak', attrs: { page: null } });
+            continue;
+          }
+          if (!r.blocks.length) continue;
           if (r.toc) {
             if (!tocOpen) { out.push({ type: 'tableOfContents' }); tocOpen = true; }
             continue;
@@ -458,6 +512,7 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
         } else if (n.localName === 'sdt') {
           const gallery = n.getElementsByTagName('w:docPartGallery')[0]?.getAttribute('w:val') ?? '';
           if (/table of contents/i.test(gallery)) { out.push({ type: 'tableOfContents' }); continue; }
+          if (/bibliograph/i.test(gallery) || kid(kid(n, 'sdtPr'), 'bibliography')) { out.push({ type: 'bibliography' }); continue; }
           await visit(kids(kid(n, 'sdtContent')));
         } else if (n.localName === 'customXml') {
           await visit(kids(n));
@@ -471,11 +526,12 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
   const body = kid(parseXml(docXml).documentElement, 'body')!;
   const content = await blocks(body);
 
-  // ---------- Page, en-têtes et pieds de page ----------
-  const page = defaultPage();
-  if (theme) page.theme = theme;
-  const sect = kid(body, 'sectPr') ?? body.getElementsByTagName('w:sectPr')[0];
-  if (sect) {
+  finishRefs(content, labels);
+
+  // ---------- Pages (une par section), en-têtes et pieds de page ----------
+  const readSect = (sect: El): PageSettings => {
+    const page = defaultPage();
+    if (theme) page.theme = theme;
     const sz = kid(sect, 'pgSz');
     if (sz) {
       let w = Number(attr(sz, 'w')) / 56.6929, h = Number(attr(sz, 'h')) / 56.6929;
@@ -491,14 +547,48 @@ export async function readDocx(data: ArrayBuffer): Promise<DocxResult> {
     const cols = Number(attr(kid(sect, 'cols'), 'num') ?? 1);
     page.columns = (Math.min(3, Math.max(1, cols)) as 1 | 2 | 3);
     page.differentFirst = !!kid(sect, 'titlePg') && on(kid(sect, 'titlePg'));
+    const top = kids(kid(sect, 'pgBorders')).find((b) => !['nil', 'none'].includes(attr(b, 'val') ?? 'none'));
+    if (top) {
+      const v = attr(top, 'val') ?? 'single', sp = Number(attr(top, 'space') ?? 24) * 25.4 / 72, c = attr(top, 'color');
+      page.border = { style: v === 'double' ? 'double' : /dash/i.test(v) ? 'dashed' : v === 'dotted' ? 'dotted' : 'single', width: Math.max(0.25, Number(attr(top, 'sz') ?? 4) / 8), color: c && c !== 'auto' ? `#${c}` : '#000000',
+        inset: Math.round((attr(kid(sect, 'pgBorders'), 'offsetFrom') === 'page' ? sp : Math.max(0, page.margins.left - sp)) * 10) / 10 };
+    }
+    return page;
+  };
+  const last = kid(body, 'sectPr') ?? body.getElementsByTagName('w:sectPr')[0], sects = [...ends, ...(last && !ends.includes(last) ? [last] : [])];
+  const all = sects.map(readSect), page = all[0] ?? defaultPage();
+  if (!all.length && theme) page.theme = theme;
+  if (sects.length) {
     const hf = async (tag: 'headerReference' | 'footerReference'): Promise<HeaderFooter> => {
-      const ref = kids(sect, tag).find((r) => attr(r, 'type') === 'default') ?? kids(sect, tag)[0];
-      const target = ref ? docRels.get(ref.getAttribute('r:id')!) : undefined;
-      const xml = target ? await text(`word/${target}`) : null;
-      return xml ? readHeaderFooter(parseXml(xml).documentElement) : emptyHF();
+      for (const sect of sects) {
+        const ref = kids(sect, tag).find((r) => attr(r, 'type') === 'default') ?? kids(sect, tag)[0];
+        const target = ref ? docRels.get(ref.getAttribute('r:id')!) : undefined, xml = target ? await text(`word/${target}`) : null;
+        if (!xml) continue;
+        const root = parseXml(xml).documentElement;
+        page.watermark ??= readWatermark(root);
+        const r = readHeaderFooter(root);
+        if (r.left || r.center || r.right) return r;
+      }
+      return emptyHF();
     };
     page.header = await hf('headerReference');
     page.footer = await hf('footerReference');
+  }
+  // Chaque saut porte la mise en page de la section qui le suit ; une section « continue » de même format est ignorée.
+  let sectionN = 0;
+  for (let i = 0; i < content.length; i++) {
+    if (content[i].type !== 'sectionBreak') continue;
+    const prev = all[sectionN], next = all[++sectionN], same = !!next && JSON.stringify(sectionPage(prev)) === JSON.stringify(sectionPage(next));
+    if (!next || (same && attr(kid(sects[sectionN], 'type'), 'val') === 'continuous')) { content.splice(i--, 1); continue; }
+    if (next.columns !== page.columns) warnings.add($L('Les colonnes sont les mêmes dans tout le document'));
+    content[i].attrs = { page: sectionPage(next) };
+  }
+  if (content.at(-1)?.type === 'sectionBreak') content.push({ type: 'paragraph' });
+  if (content.some((c) => c.type === 'sectionBreak')) page.columns = 1;
+  // Sources bibliographiques.
+  for (const f of zip.file(/^customXml\/item\d+\.xml$/)) {
+    const r = readSources(parseXml(await f.async('string')).documentElement);
+    if (r) { if (r.sources.length) { page.sources = r.sources; page.citeStyle = r.style; } break; }
   }
   if (!content.length) content.push({ type: 'paragraph' });
   const setXml = await text('word/settings.xml');

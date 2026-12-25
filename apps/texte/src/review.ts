@@ -409,7 +409,7 @@ export function resolveChanges(tr: Transaction, accept: boolean, range?: { from:
   return tr.setMeta(SKIP, true);
 }
 /** Le document tel qu'il serait une fois tout accepté, sans commentaires (formats qui ne gardent pas la révision). */
-export function finalDoc(state: EditorState): PMNode {
+export function finalDoc(state: Pick<EditorState, 'doc' | 'schema'>): PMNode {
   const tr = resolveChanges(EditorState.create({ doc: state.doc }).tr, true);
   tr.removeMark(0, tr.doc.content.size, state.schema.marks.comment);
   return tr.doc;

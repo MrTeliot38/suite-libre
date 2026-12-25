@@ -284,7 +284,10 @@ export function createFileKit(o: FileKitOptions) {
     return out;
   }
 
-  return { putLibrary, note, unlock, lock, lockNotice, items, sealDraft, openDrafts };
+  /** Versions gardées d'un document, de la plus récente à la plus ancienne (pour « Comparer »). */
+  const history = async (rid: string | undefined) => (await versionsOf(rid)).map((v) => ({ name: v.name, label: `${formatDate(v.date)} (${WHY[v.why]()})`, load: () => store.get<ArrayBuffer>(verKey(v.id)) }));
+
+  return { history, putLibrary, note, unlock, lock, lockNotice, items, sealDraft, openDrafts };
 }
 export type FileKit = ReturnType<typeof createFileKit>;
 

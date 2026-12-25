@@ -151,10 +151,10 @@ export function headerFooterDialog(which: 'header' | 'footer', current: HeaderFo
 }
 
 // ---------- Note de bas de page ----------
-export function footnoteDialog(initial: string, onSave: (text: string | null) => void): void {
+export function footnoteDialog(initial: string, end: boolean, onSave: (text: string | null) => void): void {
   const ta = h('textarea', { class: 'ui-input fn-text', rows: '4' });
   ta.value = initial;
-  openDialog($L('Note de bas de page'), h('label', { class: 'ui-field' }, $L('Texte de la note'), ta), [
+  openDialog(end ? $L('Note de fin') : $L('Note de bas de page'), h('label', { class: 'ui-field' }, $L('Texte de la note'), ta), [
     { label: $L('Supprimer la note'), action: () => onSave(null) },
     { label: $L('Annuler') },
     { label: 'OK', primary: true, action: () => onSave(ta.value.trim()) },

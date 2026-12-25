@@ -17,7 +17,8 @@ export interface RulerHost {
   pageEl: HTMLElement;
   root: HTMLElement;
   settings(): PageSettings;
-  geometry(): PageGeometry;
+  /** Géométrie de la page affichée (la première est 0). */
+  geometry(page: number): PageGeometry;
   active(): boolean;
   setMargins(m: Margins): void;
   openParagraph(): void;
@@ -105,7 +106,6 @@ export class Rulers {
     const { editor, pageEl, workspace } = this.host;
     const sheets = [...pageEl.querySelectorAll<HTMLElement>('.pg-sheet')];
     if (!sheets.length) return null;
-    const g = this.host.geometry();
     let point: { x: number; y: number } | null = null;
     try {
       const c = editor.view.coordsAtPos(editor.state.selection.head);
@@ -123,7 +123,7 @@ export class Rulers {
       });
       if (i < 0) i = 0;
     }
-    const sheet = rects[i];
+    const sheet = rects[i], g = this.host.geometry(i);
     const scale = sheet.width / g.pageW;
     let originX = sheet.left + g.mLeft * scale, rightX = sheet.right - g.mRight * scale;
     let block: Frame['block'] = null;
