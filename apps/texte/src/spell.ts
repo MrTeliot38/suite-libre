@@ -68,6 +68,8 @@ export class SpellChecker {
   }
 
   private async check(): Promise<void> {
+    // Mot en cours de composition (clavier à prédiction d'Android ou d'iPad) : y toucher le ferait répéter.
+    if (this.editor.view.composing) { this.schedule(300); return; }
     const { state } = this.editor;
     if (!this.enabled) { this.editor.view.dispatch(state.tr.setMeta(key, DecorationSet.empty).setMeta('addToHistory', false)); return; }
     const words: { from: number; to: number; w: string }[] = [];
@@ -88,7 +90,7 @@ export class SpellChecker {
       const badSet = new Set(bad);
       for (const w of unknown) this.cache.set(`${lang}:${w}`, !badSet.has(w));
     }
-    if (this.editor.state.doc !== state.doc) { this.schedule(100); return; }
+    if (this.editor.state.doc !== state.doc || this.editor.view.composing) { this.schedule(200); return; }
     const decos = words.filter((x) => this.cache.get(`${lang}:${x.w}`) === false && !this.ignored.has(x.w) && !this.custom.includes(x.w))
       .map((x) => Decoration.inline(x.from, x.to, { class: 'spell-error', 'data-word': x.w }));
     this.editor.view.dispatch(state.tr.setMeta(key, DecorationSet.create(state.doc, decos)).setMeta('addToHistory', false));

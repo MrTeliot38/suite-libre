@@ -240,6 +240,12 @@ button, select, input { font: inherit; color: inherit; }
 .bs-list .lib-row button:hover { background: transparent; }
 .bs-list .lib-del { flex: none; width: var(--touch); height: var(--touch); justify-content: center; padding: 0; color: var(--text-muted); }
 .bs-list .lib-del:hover { color: #c92a2a; }
+.bs-list .lib-pin { flex: none; width: var(--touch); height: var(--touch); justify-content: center; padding: 0; color: var(--text-muted); }
+.bs-list .lib-pin:hover, .bs-list .lib-pin[aria-pressed="true"] { color: var(--accent-line); }
+.ui-check { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; }
+.ui-check input { width: 18px; height: 18px; accent-color: var(--accent-line); }
+.ui-error { color: var(--danger, #c92a2a); margin: 6px 0; min-height: 1.3em; }
+.bs-open > .ui-check { margin: 14px 4px; }
 
 /* ---------- Invitation à installer ---------- */
 .install-card { position: fixed; z-index: 80; right: 12px; bottom: calc(40px + env(safe-area-inset-bottom)); width: min(380px, calc(100vw - 24px));

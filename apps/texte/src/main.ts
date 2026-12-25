@@ -5,9 +5,8 @@ import '@suite/ui';
 import './fonts';
 import './document.css';
 import { accessibilityDialog, Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme as applyUiTheme, getTheme, APP_COLORS,
-  createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode, langButtons } from '@suite/ui';
+  createCommandSearch, offerInstall, offerUpdates, quitApp, type RibbonTab, type BackstageItem, type IconNode, langButtons, createFileKit } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, toDataUrl, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
-import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 import * as I from 'lucide';
 import { generateHTML, getText, type JSONContent } from '@tiptap/core';
 import { EditorState, NodeSelection } from '@tiptap/pm/state';
@@ -60,6 +59,9 @@ const state = {
   handle: undefined as unknown,
   /** Copie conservée dans l'application (« Sur cet appareil »), quand l'enregistrement direct n'existe pas. */
   libId: undefined as string | undefined,
+  /** Suivi dans les récents et les versions précédentes. */
+  rid: undefined as string | undefined,
+  password: undefined as string | undefined,
   format: 'docx' as SaveFormat,
   dirty: false,
   page: defaultPage(),
@@ -641,8 +643,10 @@ async function confirmDiscard(): Promise<boolean> {
     { label: $L('Enregistrer'), primary: true, action: () => { save().then((ok) => resolve(ok)); } },
   ]));
 }
-function load(name: string, content: string | JSONContent, page: PageSettings = defaultPage(), handle?: unknown, format: SaveFormat = 'docx', libId?: string, track = false): void {
+function load(name: string, content: string | JSONContent, page: PageSettings = defaultPage(), handle?: unknown, format: SaveFormat = 'docx', libId?: string, track = false, rid?: string, password?: string): void {
   state.track = track;
+  state.rid = rid;
+  state.password = password;
   state.merge = undefined;
   state.name = name;
   state.handle = handle;
@@ -678,7 +682,7 @@ let docCounter = 1;
 // ---------- Onglets : plusieurs documents ouverts ----------
 // Le document affiché vit dans l'éditeur et dans `state` ; les autres gardent leur état complet
 // (texte, historique d'annulation, sélection, mise en page), restauré tel quel au retour sur leur onglet.
-interface DocRec { id: number; name: string; handle: unknown; libId?: string; format: SaveFormat; dirty: boolean; page: PageSettings; lang: Lang; track?: boolean; merge?: MergeSource; pm?: EditorState; scroll: number }
+interface DocRec { id: number; name: string; handle: unknown; libId?: string; rid?: string; password?: string; format: SaveFormat; dirty: boolean; page: PageSettings; lang: Lang; track?: boolean; merge?: MergeSource; pm?: EditorState; scroll: number }
 let nextDocId = 1;
 const docs: DocRec[] = [];
 let current: DocRec = { id: nextDocId++, name: state.name, handle: undefined, format: 'docx', dirty: false, page: state.page, lang: state.lang, scroll: 0 };
@@ -692,7 +696,7 @@ const docTabs = new DocTabs({
 shell.tabsSlot.append(docTabs.el);
 shell.root.classList.add('has-tabs');
 function stash(): void {
-  Object.assign(current, { name: state.name, handle: state.handle, libId: state.libId, format: state.format, dirty: state.dirty,
+  Object.assign(current, { name: state.name, handle: state.handle, libId: state.libId, rid: state.rid, password: state.password, format: state.format, dirty: state.dirty,
     page: state.page, lang: state.lang, track: state.track, merge: state.merge, pm: editor.state, scroll: scroller.scrollTop });
 }
 /** Affiche un autre document ouvert. */
@@ -700,7 +704,7 @@ function activate(d: DocRec, keepCurrent = true): void {
   if (d === current && keepCurrent) return;
   if (keepCurrent) stash();
   current = d;
-  Object.assign(state, { name: d.name, handle: d.handle, libId: d.libId, format: d.format, dirty: d.dirty, page: d.page, track: !!d.track, merge: d.merge });
+  Object.assign(state, { name: d.name, handle: d.handle, libId: d.libId, rid: d.rid, password: d.password, format: d.format, dirty: d.dirty, page: d.page, track: !!d.track, merge: d.merge });
   if (d.lang !== state.lang) { state.lang = d.lang; spell.setLang(d.lang); (editor.view.dom as HTMLElement).lang = d.lang; }
   applyTheme(pageEl, state.page);
   if (d.pm) editor.view.updateState(d.pm);
@@ -754,18 +758,21 @@ async function open(): Promise<void> {
   const f = await openFile(OPENABLE);
   if (f) await openData(f.name, f.data, f.handle);
 }
-async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId?: string): Promise<void> {
+async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId?: string, rid?: string): Promise<void> {
   const ext = name.toLowerCase().split('.').pop();
   // Déjà ouvert dans un onglet : on y va.
-  const already = libId && docs.find((d) => (d === current ? state.libId : d.libId) === libId);
+  const already = docs.find((d) => { const x = d === current ? state : d; return (libId && x.libId === libId) || (rid && x.rid === rid); });
   if (already) { activate(already); return; }
+  const original = data, open = await files.unlock(name, data);
+  if (!open) return;
+  data = open.data;
   try {
     let warnings: string[] = [];
     if (ext === 'docx' || ext === 'odt' || ext === 'rtf') {
       const r = ext === 'docx' ? await readDocx(data) : ext === 'odt' ? await readOdt(data) : readRtf(data);
       warnings = r.warnings;
       targetTab();
-      load(baseName(name), r.doc, r.page, handle, ext, libId, 'track' in r && !!r.track);
+      load(baseName(name), r.doc, r.page, handle, ext, libId, 'track' in r && !!r.track, rid || undefined, open.password);
       // Document relu à plusieurs : le volet s'ouvre sur ce qu'il y a à voir.
       if (hasReview(editor.state.doc) && !phone()) review.open(comments(editor.state.doc).length ? 'comments' : 'changes');
     } else {
@@ -774,6 +781,7 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
       load(baseName(name), r.html, defaultPage(), undefined, 'docx');
     }
     if (warnings.length) toast($L('Document ouvert. {0}.', warnings.join(' · ')), 6000);
+    if (rid !== '') { const rec = current; void files.note({ name, handle, libId, rid }, original, 'open').then((r) => setRid(rec, r)); }
   } catch (e) {
     console.error(e);
     openDialog($L('Impossible d’ouvrir le fichier'), h('p', {}, $L('« {0} » n’a pas pu être lu. Il est peut-être endommagé ou protégé par un mot de passe.', name)));
@@ -785,6 +793,8 @@ const docCss = () => `body{font-family:${FONT_STACKS[DOC_THEMES[state.page.theme
 /** Largeur du texte (px) d'après la page et les marges. */
 const textWidthPx = () => ((state.page.landscape ? state.page.height : state.page.width) - state.page.margins.left - state.page.margins.right) * 96 / 25.4;
 
+/** Suivi d'un document dans les récents, qu'il soit affiché ou dans un autre onglet. */
+function setRid(rec: DocRec, rid: string | undefined): void { if (rec === current) state.rid = rid; else rec.rid = rid; }
 async function save(saveAs = false, format: SaveFormat = state.format): Promise<boolean> {
   // RTF, HTML et texte brut ne gardent pas la révision : ils reçoivent le texte final.
   const flat = format !== 'docx' && format !== 'odt' && hasReview(editor.state.doc);
@@ -798,41 +808,48 @@ async function save(saveAs = false, format: SaveFormat = state.format): Promise<
     else if (format === 'rtf') blob = await toRtf(await flattenDocImages(json, textWidthPx()), state.page, toc, state.name);
     else if (format === 'txt') blob = new Blob([getText(doc, { blockSeparator: '\n' })], { type: 'text/plain;charset=utf-8' });
     else blob = new Blob([htmlDocument(state.name, generateHTML(await flattenDocImages(json, textWidthPx()), editor.extensionManager.extensions), docCss())], { type: 'text/html;charset=utf-8' });
+    if (format === 'docx' || format === 'odt') blob = await files.lock(blob, state.password);
   } catch (e) {
     console.error(e);
     toast($L('L’enregistrement a échoué.'));
     return false;
   }
-  const native = format === 'docx' || format === 'odt' || format === 'rtf';
+  const native = format === 'docx' || format === 'odt' || format === 'rtf', rec = current;
+  const track = (name: string, handle?: unknown) => { if (native) void files.note({ name, handle, libId: state.libId, rid: state.rid }, blob, 'save').then((r) => setRid(rec, r)); };
+  const notice = files.lockNotice(format, state.password) || (format === 'odt' && hasReview(editor.state.doc) ? $L('Word ne lit pas le suivi des modifications dans un fichier .odt (LibreOffice, si). Pour Word, choisissez .docx.') : '');
   // iPad, iPhone, Android : pas d'écriture directe dans un fichier. Le document est gardé dans l'application ;
   // Ctrl+S le met à jour sans rien demander, « Enregistrer sous » en envoie une copie vers Fichiers.
   if (native && !canSaveInPlace()) {
     const update = !saveAs && format === state.format && state.libId;
     try {
-      state.libId = await putLibrary(update ? state.libId : undefined, `${state.name}.${format}`, format, blob);
+      state.libId = await files.putLibrary(update ? state.libId : undefined, `${state.name}.${format}`, format, blob);
       state.format = format;
       state.dirty = false;
       scheduleDraft();
       docTabs.render();
     } catch (e) { console.error(e); }
-    if (update) { toast($L('Enregistré sur cet appareil : {0}.{1}', state.name, format)); return true; }
+    if (update) { track(`${state.name}.${format}`); toast(notice || $L('Enregistré sur cet appareil : {0}.{1}', state.name, format), notice ? 7000 : 3000); return true; }
   }
   const handle = native && !saveAs && format === state.format ? state.handle : undefined;
   const res = await saveFile(`${state.name}.${format}`, blob, TYPES[format], handle);
   if (!res) {
+    if (native && state.libId && !state.dirty) track(`${state.name}.${format}`);
     if (native && state.libId && !state.dirty) toast($L('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.'), 5000);
     return !!(native && state.libId && !state.dirty);
   }
   if (native) {
+    // « Enregistrer sous » : un autre fichier, donc un autre suivi.
+    if (saveAs && canSaveInPlace()) state.rid = undefined;
     state.handle = res.handle;
     state.format = format;
     state.name = baseName(res.name);
     shell.setTitle(state.name);
     state.dirty = false;
+    track(res.name, res.handle);
     scheduleDraft();
     docTabs.render();
   }
-  toast(flat ? $L('Enregistré : {0}. Ce format ne garde ni les commentaires ni le suivi : le fichier contient le texte final.', res.name) : $L('Enregistré : {0}', res.name), flat ? 7000 : 3000);
+  toast(notice ? $L('Enregistré : {0}. {1}', res.name, notice) : flat ? $L('Enregistré : {0}. Ce format ne garde ni les commentaires ni le suivi : le fichier contient le texte final.', res.name) : $L('Enregistré : {0}', res.name), flat || notice ? 7000 : 3000);
   return true;
 }
 /** Pont vers l'application Android (MainActivity.kt) ; absent ailleurs. */
@@ -881,12 +898,12 @@ function scheduleDraft(): void {
   draftTimer = window.setTimeout(() => void writeDraft(), 1500);
 }
 /** Enregistre tout de suite les brouillons (avant une mise à jour de l'application). */
-function writeDraft(): Promise<void> {
+async function writeDraft(): Promise<void> {
   clearTimeout(draftTimer);
   {
-    const list = docs.filter((d) => (d === current ? state.dirty : d.dirty)).map((d) => d === current
-      ? { name: state.name, json: editor.getJSON(), page: state.page, lang: state.lang, format: state.format, track: state.track }
-      : { name: d.name, json: d.pm!.doc.toJSON() as JSONContent, page: d.page, lang: d.lang, format: d.format, track: d.track });
+    const list = await Promise.all(docs.filter((d) => (d === current ? state.dirty : d.dirty)).map((d) => d === current
+      ? files.sealDraft({ name: state.name, json: editor.getJSON(), page: state.page, lang: state.lang, format: state.format, track: state.track }, state.name, state.password)
+      : files.sealDraft({ name: d.name, json: d.pm!.doc.toJSON() as JSONContent, page: d.page, lang: d.lang, format: d.format, track: d.track }, d.name, d.password)));
     return list.length ? store.set('texte.drafts', list) : store.remove('texte.drafts');
   }
 }
@@ -894,34 +911,19 @@ function writeDraft(): Promise<void> {
 let leaving = false;
 
 // ---------- Backstage (Fichier) ----------
-/** Fichier › Ouvrir : parcourir les fichiers, ou reprendre un document gardé sur l'appareil. */
-function openPanel(close: () => void): HTMLElement {
-  const list = h('div', { class: 'bs-list lib-list' });
-  const wrap = h('div', { class: 'bs-open' },
-    h('div', { class: 'bs-list' }, h('button', { onclick: () => { close(); open(); } }, icon(I.FolderOpen, 22),
-      h('div', {}, $L('Parcourir…'), h('small', {}, isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : $L('Word, OpenDocument, RTF, texte ou page web'))))),
-    list);
-  const fill = async () => {
-    const entries = await listLibrary();
-    list.replaceChildren(h('h3', { class: 'bs-h' }, $L('Sur cet appareil')),
-      ...(entries.length ? entries.map((e) => h('div', { class: 'lib-row' },
-        h('button', { class: 'lib-open', onclick: async () => {
-          const data = await readLibrary(e.id);
-          close();
-          if (data) await openData(e.name, data, undefined, e.id); else toast($L('Ce document n’est plus disponible.'));
-        } }, icon(I.FileText, 22), h('div', {}, e.name, h('small', {}, `${formatDate(e.date)} · ${formatSize(e.size)}`))),
-        h('button', { class: 'lib-del', title: $L('Retirer « {0} » de cet appareil', e.name), 'aria-label': $L('Retirer {0}', e.name),
-          onclick: () => openDialog($L('Retirer de cet appareil'), h('p', {}, $L('« {0} » sera retiré de la liste et effacé de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.', e.name)), [
-            { label: $L('Annuler') },
-            { label: $L('Retirer'), primary: true, action: () => { removeLibrary(e.id).then(fill); } },
-          ]) }, icon(I.Trash2, 18))))
-        : [h('p', { class: 'bs-empty' }, canSaveInPlace()
-          ? $L('Sur cet ordinateur, vos documents sont enregistrés directement dans vos dossiers.')
-          : $L('Les documents que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.'))]));
-  };
-  void fill();
-  return wrap;
-}
+const files = createFileKit({
+  app: 'texte', icon: I.FileText,
+  browseHint: isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : $L('Word, OpenDocument, RTF, texte ou page web'),
+  emptyHint: $L('Les documents que vous ouvrez ou enregistrez apparaîtront ici.'),
+  browse: () => void open(),
+  open: openData,
+  current: () => ({ name: state.name, rid: state.rid, password: state.password, dirty: state.dirty }),
+  setPassword: (p) => { state.password = p; markDirty(); },
+  snapshot: async () => {
+    const format = state.format === 'odt' ? 'odt' : 'docx', json = editor.getJSON();
+    return { format, blob: await (format === 'odt' ? toOdt : toDocx)(json, state.page, headings(editor), state.name, state.track) };
+  },
+});
 function backstage(): void {
   const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>
     h('button', { onclick: () => { close(); fn(); } }, icon(ic, 22), h('div', {}, label, h('small', {}, desc)));
@@ -929,7 +931,7 @@ function backstage(): void {
     { label: $L('Nouveau'), icon: I.FilePlus, panel: () => h('div', { class: 'bs-tiles' }, ...TEMPLATES.map((t) =>
       h('button', { class: 'bs-tile', onclick: () => { close(); newDoc(t.html); } },
         Object.assign(h('div', { class: 'bs-tile-preview' }), { innerHTML: t.html }), t.name))) },
-    { label: $L('Ouvrir'), icon: I.FolderOpen, panel: openPanel },
+    files.items.open,
     { label: $L('Enregistrer'), icon: I.Save, action: () => save() },
     { label: $L('Enregistrer sous'), icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
       formatBtn($L('Document Word (.docx)'), $L('Recommandé : Word, LibreOffice, Google Docs, Pages…'), I.FileDown, () => save(true, 'docx')),
@@ -941,6 +943,8 @@ function backstage(): void {
       formatBtn('PDF', $L('Choisissez « Enregistrer au format PDF » comme imprimante'), I.FileType, print),
       formatBtn($L('Images PNG'), $L('Une image par page (archive .zip s’il y a plusieurs pages)'), I.Image, () => exportImages('png')),
       formatBtn($L('Images JPEG'), $L('Plus légères, idéales pour partager sur les réseaux'), I.Image, () => exportImages('jpeg'))) },
+    files.items.protect,
+    files.items.versions,
     { label: $L('Imprimer'), icon: I.Printer, action: print },
     { label: $L('Fermer'), icon: I.X, action: () => void closeDoc() },
     { label: $L('Quitter Texte'), icon: I.Power, action: quit },
@@ -1083,13 +1087,13 @@ Object.assign(window as object, { __texteIncoming: () => void receiveAndroidFile
   applyTheme(pageEl, state.page);
   type Draft = { name: string; json?: JSONContent; html?: string; page: PageSettings; lang?: Lang; format?: SaveFormat; track?: boolean };
   const legacy = await store.get<Draft>('texte.draft');
-  const drafts = (await store.get<Draft[]>('texte.drafts')) ?? (legacy ? [legacy] : []);
+  const drafts = await files.openDrafts<Draft>((await store.get<Draft[]>('texte.drafts')) ?? (legacy ? [legacy] : []));
   if (legacy) store.remove('texte.draft');
   if (drafts.length) {
     // Documents non enregistrés lors de la dernière fermeture : chacun revient dans son onglet.
     drafts.forEach((draft, i) => {
       if (i) targetTab();
-      load(draft.name, draft.json ?? draft.html ?? '<p></p>', normalizePage(draft.page), undefined, draft.format ?? 'docx', undefined, !!draft.track);
+      load(draft.name, draft.json ?? draft.html ?? '<p></p>', normalizePage(draft.page), undefined, draft.format ?? 'docx', undefined, !!draft.track, undefined, draft.password);
       if (draft.lang && draft.lang !== state.lang) setLang(draft.lang);
       state.dirty = true;
     });

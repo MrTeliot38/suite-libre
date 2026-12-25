@@ -92,7 +92,8 @@ export class Paginator {
 
   schedule(delay = 150): void {
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => this.run(), delay);
+    // Pendant la composition d'un mot (claviers à prédiction), déplacer une coupure de page le ferait répéter.
+    this.timer = window.setTimeout(() => { if (this.editor.view.composing) this.schedule(250); else this.run(); }, delay);
   }
 
   /** Recalcule toute la mise en page. Tout se fait de manière synchrone, sans affichage intermédiaire. */

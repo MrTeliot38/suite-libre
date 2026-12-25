@@ -6,6 +6,7 @@
   "type": "module",
   "main": "src/index.ts",
   "dependencies": {
+    "@suite/platform": "*",
     "@tauri-apps/api": "^2"
   },
   "exports": {

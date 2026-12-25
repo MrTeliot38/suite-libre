@@ -5,7 +5,7 @@ import '@suite/ui';
 import './fonts';
 import './tableur.css';
 import { rove, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackstage, openDialog, askText, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
-  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode, langButtons } from '@suite/ui';
+  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode, langButtons, createFileKit } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
 import { Sheet, Workbook, nameProblem, norm, colName, cellName, parseCellName, rangeName, type Range, type Style, type Cell } from './model';
@@ -29,7 +29,6 @@ import { evalCond, type CondLook } from './cond';
 import { chartData, renderChart } from './charts';
 import { sparkSvg, sparkValues } from './sparks';
 import { defineNameDialog, namesDialog, namesFromSelection, protectDialog, sparkDialog, splitDialog } from './sheet-tools';
-import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 
 type SaveFormat = 'xlsx' | 'ods' | 'csv';
 const TYPES: Record<SaveFormat, FileType> = {
@@ -43,7 +42,7 @@ const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
 
 // ---------- Documents ouverts ----------
 interface DocRec {
-  id: number; name: string; handle?: unknown; libId?: string; format: SaveFormat; dirty: boolean; doc: SpreadDoc;
+  id: number; name: string; handle?: unknown; libId?: string; rid?: string; password?: string; format: SaveFormat; dirty: boolean; doc: SpreadDoc;
   views: WeakMap<Sheet, { sel: Selection; top: number; left: number }>; zoom: number;
 }
 let nextId = 1, counter = 1;
@@ -290,8 +289,8 @@ async function open(): Promise<void> {
   const f = await openFile(OPENABLE);
   if (f) await openData(f.name, f.data, f.handle);
 }
-async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId?: string): Promise<void> {
-  const already = libId && docs.find((d) => d.libId === libId);
+async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId?: string, rid?: string): Promise<void> {
+  const already = docs.find((d) => (libId && d.libId === libId) || (rid && d.rid === rid));
   if (already) { activate(already); return; }
   const ext = name.toLowerCase().split('.').pop() ?? '';
   try {
@@ -301,12 +300,18 @@ async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId
       openDialog($L('Format non pris en charge'), h('p', {}, $L('« {0} » est un ancien classeur Excel (.xls, avant 2007). Ouvrez-le dans Excel ou LibreOffice et enregistrez-le en .xlsx ou .ods.', name)));
       return;
     }
+    const original = data, open = await files.unlock(name, data);
+    if (!open) return;
+    data = open.data;
     if (ext === 'ods') { r = await readOds(data); format = 'ods'; }
     else if (ext === 'csv' || ext === 'tsv' || ext === 'txt') { r = readCsv(data, baseName(name)); format = 'csv'; }
     else r = await readXlsx(data);
     const rec = makeDoc(r.wb, baseName(name), format, format === 'csv' ? undefined : handle, libId);
     if (format === 'csv') rec.handle = handle;
+    rec.password = open.password;
+    rec.rid = rid || undefined;
     show(rec, r.active);
+    if (rid !== '') void files.note({ name, handle, libId, rid }, original, 'open').then((x) => { rec.rid = x; });
     const w = r.warnings.filter((x) => !x.startsWith($L('séparateur')));
     if (w.length) toast($L('Classeur ouvert : {0}.', w.join(' · ')), 6000);
   } catch (e) {
@@ -329,30 +334,37 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
       blob = writeCsv(d.doc.sheet, lang === 'fr' ? ';' : ',');
       if (d.doc.wb.sheets.length > 1) toast($L('Le format CSV ne garde que la feuille active, sans mise en forme ni formules.'), 5000);
     }
+    if (format !== 'csv') blob = await files.lock(blob, d.password);
   } catch (e) { console.error(e); toast($L('L’enregistrement a échoué.')); return false; }
+  const notice = files.lockNotice(format, d.password);
+  const track = (name: string, handle?: unknown) => void files.note({ name, handle, libId: d.libId, rid: d.rid }, blob, 'save').then((x) => { d.rid = x; });
+  if (notice) toast(notice, 7000);
   // iPad, iPhone, Android : le classeur est gardé dans l'application ; « Enregistrer sous » en envoie une copie vers Fichiers.
   if (!canSaveInPlace()) {
     const update = !saveAs && format === d.format && d.libId;
     try {
-      d.libId = await putLibrary(update ? d.libId : undefined, `${d.name}.${format}`, format, blob);
+      d.libId = await files.putLibrary(update ? d.libId : undefined, `${d.name}.${format}`, format, blob);
       d.format = format;
       d.dirty = false;
       scheduleDraft();
       docTabs.render();
     } catch (e) { console.error(e); }
-    if (update) { toast($L('Enregistré sur cet appareil : {0}.{1}', d.name, format)); return true; }
+    if (update) { track(`${d.name}.${format}`); toast(notice || $L('Enregistré sur cet appareil : {0}.{1}', d.name, format), notice ? 7000 : 3000); return true; }
   }
   const handle = !saveAs && format === d.format ? d.handle : undefined;
   const res = await saveFile(`${d.name}.${format}`, blob, TYPES[format], handle);
   if (!res) {
+    if (d.libId && !d.dirty) track(`${d.name}.${format}`);
     if (d.libId && !d.dirty) toast($L('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.'), 5000);
     return !!(d.libId && !d.dirty);
   }
+  if (saveAs && canSaveInPlace()) d.rid = undefined; // un autre fichier, donc un autre suivi
   d.handle = res.handle;
   d.format = format;
   d.name = baseName(res.name);
   shell.setTitle(d.name);
   d.dirty = false;
+  track(res.name, res.handle);
   scheduleDraft();
   docTabs.render();
   return true;
@@ -1270,40 +1282,24 @@ document.addEventListener('keydown', (e) => {
 let draftTimer: number | undefined;
 let leaving = false;
 function scheduleDraft(): void { clearTimeout(draftTimer); draftTimer = window.setTimeout(() => void writeDraft(), 1500); }
-function writeDraft(): Promise<void> {
+async function writeDraft(): Promise<void> {
   clearTimeout(draftTimer);
-  const list = docs.filter((d) => d.dirty).map((d) => ({ name: d.name, format: d.format, active: d.doc.active, data: toData(d.doc.wb) }));
+  const list = await Promise.all(docs.filter((d) => d.dirty).map((d) => files.sealDraft({ name: d.name, format: d.format, active: d.doc.active, data: toData(d.doc.wb) }, d.name, d.password)));
   return list.length ? store.set('tableur.drafts', list) : store.remove('tableur.drafts');
 }
 window.addEventListener('beforeunload', (e) => { if (!leaving && docs.some((d) => d.dirty)) e.preventDefault(); });
 
 // ---------- Backstage ----------
-function openPanel(close: () => void): HTMLElement {
-  const list = h('div', { class: 'bs-list lib-list' });
-  const wrap = h('div', { class: 'bs-open' },
-    h('div', { class: 'bs-list' }, h('button', { onclick: () => { close(); void open(); } }, icon(I.FolderOpen, 22),
-      h('div', {}, $L('Parcourir…'), h('small', {}, isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : 'Excel (.xlsx), OpenDocument (.ods), CSV')))),
-    list);
-  const fill = async () => {
-    const entries = await listLibrary();
-    list.replaceChildren(h('h3', { class: 'bs-h' }, $L('Sur cet appareil')),
-      ...(entries.length ? entries.map((en) => h('div', { class: 'lib-row' },
-        h('button', { class: 'lib-open', onclick: async () => {
-          const data = await readLibrary(en.id);
-          close();
-          if (data) await openData(en.name, data, undefined, en.id); else toast($L('Ce classeur n’est plus disponible.'));
-        } }, icon(I.Sheet, 22), h('div', {}, en.name, h('small', {}, `${formatDate(en.date)} · ${formatSize(en.size)}`))),
-        h('button', { class: 'lib-del', title: $L('Retirer « {0} » de cet appareil', en.name), 'aria-label': $L('Retirer {0}', en.name),
-          onclick: () => openDialog($L('Retirer de cet appareil'), h('p', {}, $L('« {0} » sera retiré de la liste et effacé de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.', en.name)), [
-            { label: $L('Annuler') }, { label: $L('Retirer'), primary: true, action: () => { removeLibrary(en.id).then(fill); } },
-          ]) }, icon(I.Trash2, 18))))
-        : [h('p', { class: 'bs-empty' }, canSaveInPlace()
-          ? $L('Sur cet ordinateur, vos classeurs sont enregistrés directement dans vos dossiers.')
-          : $L('Les classeurs que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.'))]));
-  };
-  void fill();
-  return wrap;
-}
+const files = createFileKit({
+  app: 'tableur', icon: I.Sheet,
+  browseHint: isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : 'Excel (.xlsx), OpenDocument (.ods), CSV',
+  emptyHint: $L('Les classeurs que vous ouvrez ou enregistrez apparaîtront ici.'),
+  browse: () => void open(),
+  open: openData,
+  current: () => ({ name: cur.name, rid: cur.rid, password: cur.password, dirty: cur.dirty }),
+  setPassword: (p) => { cur.password = p; markDirty(); },
+  snapshot: async () => (cur.format === 'ods' ? { format: 'ods', blob: await writeOds(cur.doc.wb) } : { format: 'xlsx', blob: await writeXlsx(cur.doc.wb, cur.doc.active) }),
+});
 function backstage(): void {
   if (grid.edit && !grid.commitEdit()) return;
   const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>
@@ -1311,7 +1307,7 @@ function backstage(): void {
   const items: BackstageItem[] = [
     { label: $L('Nouveau'), icon: I.FilePlus, panel: () => h('div', { class: 'bs-list' }, ...TEMPLATES.map((t) =>
       formatBtn(t.name, t.desc, I.Sheet, () => newDoc(t.make(), t.name === $L('Classeur vide') ? $L('Classeur{0}', counter++) : t.name)))) },
-    { label: $L('Ouvrir'), icon: I.FolderOpen, panel: openPanel },
+    files.items.open,
     { label: $L('Enregistrer'), icon: I.Save, action: () => void save() },
     { label: $L('Enregistrer sous'), icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
       formatBtn($L('Classeur Excel (.xlsx)'), $L('Recommandé : Excel, LibreOffice, Google Sheets, Numbers…'), I.FileDown, () => void save(true, 'xlsx')),
@@ -1319,6 +1315,8 @@ function backstage(): void {
       formatBtn($L('CSV, séparateur point-virgule (.csv)'), $L('Feuille active seulement, valeurs sans mise en forme'), I.FileText, () => void save(true, 'csv'))) },
     { label: $L('Exporter'), icon: I.FileOutput, panel: () => h('div', { class: 'bs-list' },
       formatBtn('PDF', $L('Choisissez « Enregistrer au format PDF » comme imprimante'), I.FileType, printDialog)) },
+    files.items.protect,
+    files.items.versions,
     { label: $L('Imprimer'), icon: I.Printer, action: printDialog },
     { label: $L('Fermer'), icon: I.X, action: () => void closeDoc() },
     { label: $L('Quitter Tableur'), icon: I.Power, action: quit },
@@ -1405,11 +1403,12 @@ window.addEventListener('app-viewport', () => requestAnimationFrame(() => { grid
 // ---------- Démarrage ----------
 (async () => {
   type Draft = { name: string; format: SaveFormat; active: number; data: WorkbookData };
-  const drafts = (await store.get<Draft[]>('tableur.drafts')) ?? [];
+  const drafts = await files.openDrafts<Draft>((await store.get<Draft[]>('tableur.drafts')) ?? []);
   if (drafts.length) {
     for (const d of drafts) {
       const rec = makeDoc(fromData(d.data), d.name, d.format);
       rec.dirty = true;
+      rec.password = d.password;
       show(rec, d.active);
     }
     toast(drafts.length > 1 ? $L('{0} classeurs non enregistrés ont été récupérés.', drafts.length) : $L('Votre dernier classeur non enregistré a été récupéré.'), 4000);

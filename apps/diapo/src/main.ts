@@ -5,7 +5,7 @@ import '@suite/ui';
 import './fonts';
 import './diapo.css';
 import { askText, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackstage, openDialog, toast, applyTheme, getTheme, APP_COLORS, createCommandSearch,
-  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode, type MenuControl, langButtons } from '@suite/ui';
+  offerInstall, offerUpdates, quitApp, DocTabs, openMenu, type RibbonTab, type BackstageItem, type IconNode, type MenuControl, langButtons, createFileKit } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
 import type { ChainedCommands } from '@tiptap/core';
@@ -27,7 +27,6 @@ import { buildPrint, slidesToImages, type PrintMode } from './export';
 import { readPptx, writePptx } from './pptx';
 import { readOdp, writeOdp } from './odp';
 import { checkDeck, describeObject, slideTitle } from './a11y-check';
-import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 
 type SaveFormat = 'pptx' | 'odp';
 const TYPES: Record<SaveFormat, FileType> = {
@@ -38,7 +37,7 @@ const OPENABLE: FileType[] = [{ description: $L('Présentations'), mime: 'applic
 const baseName = (n: string) => n.replace(/\.[^.]+$/, '');
 
 // ---------- Documents ouverts ----------
-interface DocRec { id: number; name: string; handle?: unknown; libId?: string; format: SaveFormat; saved: number; deck: Deck; off: () => void }
+interface DocRec { id: number; name: string; handle?: unknown; libId?: string; rid?: string; password?: string; format: SaveFormat; saved: number; deck: Deck; off: () => void }
 let nextId = 1, counter = 1;
 const docs: DocRec[] = [];
 let cur: DocRec;
@@ -1419,24 +1418,30 @@ async function open(): Promise<void> {
   const f = await openFile(OPENABLE);
   if (f) await openData(f.name, f.data, f.handle);
 }
-async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId?: string): Promise<void> {
-  const already = libId && docs.find((d) => d.libId === libId);
+async function openData(name: string, data: ArrayBuffer, handle?: unknown, libId?: string, rid?: string): Promise<void> {
+  const already = docs.find((d) => (libId && d.libId === libId) || (rid && d.rid === rid));
   if (already) { activate(already); return; }
   const ext = name.toLowerCase().split('.').pop() ?? '';
   if (ext === 'ppt') {
     openDialog($L('Format non pris en charge'), h('p', {}, $L('« {0} » est une ancienne présentation PowerPoint (.ppt, avant 2007). Ouvrez-la dans PowerPoint ou LibreOffice et enregistrez-la en .pptx ou .odp.', name)));
     return;
   }
+  const original = data, open = await files.unlock(name, data);
+  if (!open) return;
+  data = open.data;
   try {
     toast($L('Ouverture…'), 1200);
     const r = ext === 'odp' ? await readOdp(data) : await readPptx(data);
     const format: SaveFormat = ext === 'odp' ? 'odp' : 'pptx';
     // Un diaporama PowerPoint (.ppsx) s'ouvre et s'enregistre comme présentation .pptx.
     const rec = makeDoc(new Deck(r.pres), baseName(name), format, ext === 'ppsx' ? undefined : handle, libId);
+    rec.password = open.password;
+    rec.rid = rid || undefined;
     // Une présentation vierge non modifiée est remplacée par celle qu'on ouvre.
     const replace = docs.length === 1 && !dirty(cur) && cur.deck.pres.slides.length === 1 && cur.deck.version === 0 && !cur.handle && !cur.libId;
     if (replace) { const old = cur; old.off(); docs.splice(0, 1); }
     show(rec);
+    if (rid !== '') void files.note({ name, handle, libId, rid }, original, 'open').then((x) => { rec.rid = x; });
     if (r.warnings.length) toast($L('Présentation ouverte : {0}.', r.warnings.join(' · ')), 6000);
   } catch (e) {
     console.error(e);
@@ -1448,31 +1453,36 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
   const d = cur;
   d.deck.flush();
   let blob: Blob;
-  try { blob = format === 'odp' ? await writeOdp(d.deck.pres) : await writePptx(d.deck.pres); }
+  try { blob = await files.lock(format === 'odp' ? await writeOdp(d.deck.pres) : await writePptx(d.deck.pres), d.password); }
   catch (e) { console.error(e); toast($L('L’enregistrement a échoué.')); return false; }
-  const version = d.deck.version;
+  const version = d.deck.version, notice = files.lockNotice(format, d.password);
+  const track = (name: string, handle?: unknown) => void files.note({ name, handle, libId: d.libId, rid: d.rid }, blob, 'save').then((x) => { d.rid = x; });
+  if (notice) toast(notice, 7000);
   if (!canSaveInPlace()) {
     const update = !saveAs && format === d.format && d.libId;
     try {
-      d.libId = await putLibrary(update ? d.libId : undefined, `${d.name}.${format}`, format, blob);
+      d.libId = await files.putLibrary(update ? d.libId : undefined, `${d.name}.${format}`, format, blob);
       d.format = format;
       d.saved = version;
       scheduleDraft();
       updateUI();
     } catch (e) { console.error(e); }
-    if (update) { toast($L('Enregistré sur cet appareil : {0}.{1}', d.name, format)); return true; }
+    if (update) { track(`${d.name}.${format}`); toast(notice || $L('Enregistré sur cet appareil : {0}.{1}', d.name, format), notice ? 7000 : 3000); return true; }
   }
   const handle = !saveAs && format === d.format ? d.handle : undefined;
   const res = await saveFile(`${d.name}.${format}`, blob, TYPES[format], handle);
   if (!res) {
+    if (d.libId && !dirty(d)) track(`${d.name}.${format}`);
     if (d.libId && !dirty(d)) toast($L('Gardé sur cet appareil (Fichier › Ouvrir). Aucune copie envoyée vers Fichiers.'), 5000);
     return !!(d.libId && !dirty(d));
   }
+  if (saveAs && canSaveInPlace()) d.rid = undefined; // un autre fichier, donc un autre suivi
   d.handle = res.handle;
   d.format = format;
   d.name = baseName(res.name);
   shell.setTitle(d.name);
   d.saved = version;
+  track(res.name, res.handle);
   scheduleDraft();
   updateUI();
   return true;
@@ -1612,41 +1622,27 @@ document.addEventListener('keydown', (e) => {
 let draftTimer: number | undefined;
 let leaving = false;
 function scheduleDraft(): void { clearTimeout(draftTimer); draftTimer = window.setTimeout(() => void writeDraft(), 1500); }
-function writeDraft(): Promise<void> {
+async function writeDraft(): Promise<void> {
   clearTimeout(draftTimer);
-  const list = docs.filter(dirty).map((d) => ({ name: d.name, format: d.format, cur: d.deck.cur, pres: d.deck.pres }));
-  void saveDraftAv(list.map((d) => d.pres)).catch((e) => console.error(e));
+  const todo = docs.filter(dirty);
+  const list = await Promise.all(todo.map((d) => files.sealDraft({ name: d.name, format: d.format, cur: d.deck.cur, pres: d.deck.pres }, d.name, d.password)));
+  // Les sons et vidéos d'une présentation protégée ne sont pas gardés en clair : ils manqueront au brouillon.
+  void saveDraftAv(todo.filter((d) => !d.password).map((d) => d.deck.pres)).catch((e) => console.error(e));
   return list.length ? store.set('diapo.drafts', list) : store.remove('diapo.drafts');
 }
 window.addEventListener('beforeunload', (e) => { if (!leaving && docs.some(dirty)) e.preventDefault(); });
 
 // ---------- Backstage ----------
-function openPanel(close: () => void): HTMLElement {
-  const listEl = h('div', { class: 'bs-list lib-list' });
-  const wrap = h('div', { class: 'bs-open' },
-    h('div', { class: 'bs-list' }, h('button', { onclick: () => { close(); void open(); } }, icon(I.FolderOpen, 22),
-      h('div', {}, $L('Parcourir…'), h('small', {}, isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : 'PowerPoint (.pptx, .ppsx), OpenDocument (.odp)')))),
-    listEl);
-  const fill = async () => {
-    const entries = await listLibrary();
-    listEl.replaceChildren(h('h3', { class: 'bs-h' }, $L('Sur cet appareil')),
-      ...(entries.length ? entries.map((en) => h('div', { class: 'lib-row' },
-        h('button', { class: 'lib-open', onclick: async () => {
-          const data = await readLibrary(en.id);
-          close();
-          if (data) await openData(en.name, data, undefined, en.id); else toast($L('Cette présentation n’est plus disponible.'));
-        } }, icon(I.Presentation, 22), h('div', {}, en.name, h('small', {}, `${formatDate(en.date)} · ${formatSize(en.size)}`))),
-        h('button', { class: 'lib-del', title: $L('Retirer « {0} » de cet appareil', en.name), 'aria-label': $L('Retirer {0}', en.name),
-          onclick: () => openDialog($L('Retirer de cet appareil'), h('p', {}, $L('« {0} » sera retirée de la liste et effacée de l’application. Les copies enregistrées dans Fichiers ne sont pas touchées.', en.name)), [
-            { label: $L('Annuler') }, { label: $L('Retirer'), primary: true, action: () => { removeLibrary(en.id).then(fill); } },
-          ]) }, icon(I.Trash2, 18))))
-        : [h('p', { class: 'bs-empty' }, canSaveInPlace()
-          ? $L('Sur cet ordinateur, vos présentations sont enregistrées directement dans vos dossiers.')
-          : $L('Les présentations que vous enregistrez apparaîtront ici, pour les reprendre d’un geste.'))]));
-  };
-  void fill();
-  return wrap;
-}
+const files = createFileKit({
+  app: 'diapo', icon: I.Presentation,
+  browseHint: isIOS() ? $L('App Fichiers : iPad, iCloud Drive, clé USB, dossiers synchronisés') : 'PowerPoint (.pptx, .ppsx), OpenDocument (.odp)',
+  emptyHint: $L('Les présentations que vous ouvrez ou enregistrez apparaîtront ici.'),
+  browse: () => void open(),
+  open: openData,
+  current: () => ({ name: cur.name, rid: cur.rid, password: cur.password, dirty: dirty(cur) }),
+  setPassword: (p) => { cur.password = p; cur.saved = -1; scheduleDraft(); updateUI(); },
+  snapshot: async () => ({ format: cur.format, blob: cur.format === 'odp' ? await writeOdp(cur.deck.pres) : await writePptx(cur.deck.pres) }),
+});
 function backstage(): void {
   editor.stopEdit();
   const formatBtn = (label: string, desc: string, ic: IconNode, fn: () => void) =>
@@ -1654,7 +1650,7 @@ function backstage(): void {
   const items: BackstageItem[] = [
     { label: $L('Nouveau'), icon: I.FilePlus, panel: () => h('div', { class: 'bs-list' }, ...TEMPLATES.map((t, i) =>
       formatBtn(t.name, t.desc, I.Presentation, () => newDoc(t.make(), i === 0 ? $L('Présentation{0}', counter++) : t.name)))) },
-    { label: $L('Ouvrir'), icon: I.FolderOpen, panel: openPanel },
+    files.items.open,
     { label: $L('Enregistrer'), icon: I.Save, action: () => void save() },
     { label: $L('Enregistrer sous'), icon: I.SaveAll, panel: () => h('div', { class: 'bs-list' },
       formatBtn($L('Présentation PowerPoint (.pptx)'), $L('Recommandé : PowerPoint, LibreOffice, Keynote, Google Slides…'), I.FileDown, () => void save(true, 'pptx')),
@@ -1665,6 +1661,8 @@ function backstage(): void {
       formatBtn($L('Image PNG (diapositive actuelle)'), $L('Pour un réseau social, un courriel, un document'), I.Image, () => void exportImages('png', false)),
       formatBtn($L('Images JPEG (toutes les diapositives)'), $L('Plus légères, pour les photos'), I.Images, () => void exportImages('jpeg', true)),
       formatBtn($L('Plan en texte (.txt)'), $L('Le texte de chaque diapositive, sans mise en forme'), I.FileText, outlineText)) },
+    files.items.protect,
+    files.items.versions,
     { label: $L('Imprimer'), icon: I.Printer, action: () => printDialog() },
     { label: $L('Fermer'), icon: I.X, action: () => void closeDoc() },
     { label: $L('Quitter Diapo'), icon: I.Power, action: quit },
@@ -1759,7 +1757,7 @@ Object.assign(window as object, { __diapoIncoming: () => void receiveAndroidFile
 // ---------- Démarrage ----------
 (async () => {
   type Draft = { name: string; format: SaveFormat; cur: number; pres: Presentation };
-  const drafts = (await store.get<Draft[]>('diapo.drafts')) ?? [];
+  const drafts = await files.openDrafts<Draft>((await store.get<Draft[]>('diapo.drafts')) ?? []);
   if (drafts.length) {
     await loadDraftAv(drafts.map((d) => d.pres)).catch((e) => console.error(e));
     const first = cur;
@@ -1768,6 +1766,7 @@ Object.assign(window as object, { __diapoIncoming: () => void receiveAndroidFile
       deck.cur = Math.min(d.cur, d.pres.slides.length - 1);
       const rec = makeDoc(deck, d.name, d.format);
       rec.saved = -1;
+      rec.password = d.password;
       show(rec);
     }
     first.off();

@@ -1,1 +1,20 @@
-{"name":"@suite/platform","version":"0.1.0","private":true,"license":"MPL-2.0","type":"module","main":"src/index.ts","dependencies":{"@noble/ciphers":"^2.5.0","@noble/hashes":"^2.5.1","@tauri-apps/plugin-dialog":"^2","@tauri-apps/plugin-fs":"^2"}}
+{
+  "name": "@suite/platform",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "src/index.ts",
+  "dependencies": {
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.1",
+    "@tauri-apps/plugin-dialog": "^2",
+    "@tauri-apps/plugin-fs": "^2",
+    "jszip": "^3.10.2",
+    "pako": "~1.0.11"
+  },
+  "exports": {
+    ".": "./src/index.ts",
+    "./crypt": "./src/crypt.ts"
+  }
+}

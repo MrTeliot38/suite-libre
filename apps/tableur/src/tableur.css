@@ -71,8 +71,6 @@
 @media (max-width: 900px) { .st-stats { font-size: 11px; } }
 
 /* ---------- Boîtes de dialogue ---------- */
-.ui-check { display: flex; align-items: center; gap: 8px; margin: 6px 0; cursor: pointer; }
-.ui-check input { width: 18px; height: 18px; accent-color: var(--accent-line); }
 .ui-field.inline { flex-direction: row; align-items: center; gap: 8px; }
 .muted { color: var(--text-muted); font-size: 13px; }
 .ui-dialog:has(.fc), .ui-dialog:has(.fn-dlg) { width: min(640px, 100%); }
