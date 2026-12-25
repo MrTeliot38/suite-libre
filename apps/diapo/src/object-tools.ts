@@ -159,9 +159,10 @@ export function createObjectTools(deck: () => Deck, editor: SlideEditor) {
     const draw = () => {
       hint.textContent = def().hint;
       const s: Slide = { id: 'apercu', layout: 'blank', elements: buildDiagram({ kind: k, text: text.value }, { x: W * 0.05, y: H * 0.06, w: W * 0.9, h: H * 0.88 }, t), notes: '' };
-      const n = renderSlide(s, { ...d.pres, footer: undefined }, {}), z = 380 / W;
+      const n = renderSlide(s, { ...d.pres, footer: undefined }, {}), z = Math.min(380, innerWidth - 90) / W;
       n.style.transform = `scale(${z})`; n.style.transformOrigin = '0 0';
       view.style.height = `${H * z}px`;
+      view.style.width = `${W * z}px`;
       view.replaceChildren(n);
       for (const b of kinds.children) b.setAttribute('aria-pressed', String((b as HTMLElement).dataset.k === k));
     };

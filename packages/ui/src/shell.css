@@ -123,6 +123,7 @@ button, select, input { font: inherit; color: inherit; }
 .ui-button:hover { background: var(--bg-hover); }
 .ui-button.primary { background: var(--accent-fill); border-color: var(--accent-fill); color: #fff; }
 .ui-button.primary:hover { background: color-mix(in srgb, var(--accent-fill) 85%, #000); }
+.ui-dialog [hidden] { display: none !important; }
 .ui-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
 .ui-input { min-height: var(--touch); border: 1px solid var(--border); border-radius: 4px; padding: 0 8px; background: var(--bg-input); }
 .ui-input:focus { outline: 2px solid var(--accent-line); outline-offset: -1px; }
