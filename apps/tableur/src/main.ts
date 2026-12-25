@@ -321,7 +321,10 @@ async function save(saveAs = false, format: SaveFormat = cur.format): Promise<bo
   let blob: Blob;
   try {
     if (format === 'xlsx') blob = await writeXlsx(d.doc.wb, d.doc.active);
-    else if (format === 'ods') blob = await writeOds(d.doc.wb);
+    else if (format === 'ods') {
+      blob = await writeOds(d.doc.wb);
+      if (d.doc.wb.sheets.some((s) => s.protect?.odf)) toast($L('Excel n’ouvre pas les fichiers .ods dont une feuille a un mot de passe (LibreOffice, si). Pour Excel, choisissez .xlsx.'), 6000);
+    }
     else {
       blob = writeCsv(d.doc.sheet, lang === 'fr' ? ';' : ',');
       if (d.doc.wb.sheets.length > 1) toast($L('Le format CSV ne garde que la feuille active, sans mise en forme ni formules.'), 5000);

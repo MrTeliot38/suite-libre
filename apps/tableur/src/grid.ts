@@ -792,7 +792,8 @@ export class Grid {
           g.stroke();
         }
         const run = () => this.doc.fold(axis, gr, !gr.folded);
-        if (at >= lo - 4) button(row ? off : at, row ? at : off, gr.folded ? '+' : '–', run);
+        // Groupe dont le bouton est lui-même replié : rien à dessiner.
+        if (at >= lo - 4 && size > 0) button(row ? off : at, row ? at : off, gr.folded ? '+' : '–', run);
       }
       g.restore();
       for (let l = 1; l <= depth; l++) button(row ? (l - 1) * PLAN : hw - PLAN - 3, row ? hh - PLAN - 3 : (l - 1) * PLAN, String(l), () => this.doc.showLevel(axis, l - 1));

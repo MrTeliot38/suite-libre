@@ -441,6 +441,23 @@ function dataStyleToCode(el: Element, kind: string): string {
 const MS_FUNCS = new Set(['IFS', 'SWITCH', 'CONCAT', 'TEXTJOIN', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'UNIQUE', 'SORT', 'SORTBY', 'FILTER', 'SEQUENCE', 'LET', 'STDEV.S', 'STDEV.P', 'RANK.EQ', 'PERCENTILE.INC', 'QUARTILE.INC']);
 const ODF_PERMS: [Permission, string][] = [['insertColumns', 'insert-columns'], ['insertRows', 'insert-rows'], ['deleteColumns', 'delete-columns'], ['deleteRows', 'delete-rows'], ['autoFilter', 'use-autofilter'],
   ['formatCells', 'format-cells'], ['formatColumns', 'format-columns'], ['formatRows', 'format-rows'], ['sort', 'sort'], ['objects', 'edit-objects']];
+/** Adresse absolue (« $Feuil1.$E$2:$Feuil1.$E$5 ») : sans les $, un nom se décale selon la cellule qui l'utilise. */
+const odfAbsolute = (ref: string, sheet: string) => {
+  const p = parseOdfAddress(odfAddress(ref, sheet))!, name = /^\w+$/.test(p.sheet) ? p.sheet : `'${p.sheet.replace(/'/g, "''")}'`;
+  const at = (r: number, c: number) => `$${name}.$${colName(c)}$${r + 1}`;
+  return at(p.g.r1, p.g.c1) + (p.g.r1 === p.g.r2 && p.g.c1 === p.g.c2 ? '' : `:${at(p.g.r2, p.g.c2)}`);
+};
+/** « A9# » n'existe pas en OpenDocument : on écrit la plage réellement remplie. */
+function spillRefs(f: string, s: Sheet, wb: Workbook): string {
+  if (!/\d#/.test(f)) return f;
+  return f.replace(/((?:'(?:[^']|'')+'|[\w.]+)!)?(\$?[A-Z]{1,3}\$?\d+)#/g, (all0, sh: string | undefined, a: string) => {
+    const t = sh ? wb.sheet(sh.slice(0, -1).replace(/^'|'$/g, '').replace(/''/g, "'")) : s, p = parseCellName(a.replace(/\$/g, ''));
+    if (!t || !p) return all0;
+    let r2 = p.r, c2 = p.c;
+    for (const [k, c] of t.cells) if (c.sp === Sheet.key(p.r, p.c)) { r2 = Math.max(r2, Math.floor(k / 16384)); c2 = Math.max(c2, k % 16384); }
+    return `${sh ?? ''}${a}:$${colName(c2)}$${r2 + 1}`;
+  });
+}
 const safeParse = (f: string): Node => { try { return parse(f, 'en'); } catch { return { k: 'missing' }; } };
 
 /** « of:=SUM([.A1:.B3];[Feuille2.C4]) » → « SUM(A1:B3,Feuille2!C4) ». */
@@ -661,7 +678,7 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
   const namesXml = (list: DefinedName[]) => (list.length ? '<table:named-expressions>' + list.map((n) => {
     const plain = /^(?:'(?:[^']|'')+'|[^!']+)!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?$/.test(n.ref);
     const base = ` table:base-cell-address="${esc(`$${/^\w+$/.test(wb.sheets[0].name) ? wb.sheets[0].name : `'${wb.sheets[0].name.replace(/'/g, "''")}'`}.$A$1`)}"`;
-    return plain ? `<table:named-range table:name="${esc(n.name)}"${base} table:cell-range-address="${esc(odfAddress(n.ref, wb.sheets[0].name))}"/>` : `<table:named-expression table:name="${esc(n.name)}"${base} table:expression="${esc(enFormulaToOdf(n.ref))}"/>`;
+    return plain ? `<table:named-range table:name="${esc(n.name)}"${base} table:cell-range-address="${esc(odfAbsolute(n.ref, wb.sheets[0].name))}"/>` : `<table:named-expression table:name="${esc(n.name)}"${base} table:expression="${esc(enFormulaToOdf(n.ref))}"/>`;
   }).join('') + '</table:named-expressions>' : '');
   const tables = wb.sheets.map((s) => {
     const u = s.used();
@@ -709,7 +726,7 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
           (cell?.f !== undefined && (ext || cell.a) ? ` table:number-matrix-columns-spanned="${ext ? ext.c2 - c + 1 : 1}" table:number-matrix-rows-spanned="${ext ? ext.r2 - r + 1 : 1}"` : '');
         const v = s.validationAt(r, c);
         const dv = v && dvName.get(v) ? ` table:content-validation-name="${dvName.get(v)}"` : '';
-        let x = cellXml(cell, cellStyle(cell?.s), span + dv);
+        let x = cellXml(cell, cellStyle(cell?.s), span + dv, s, wb);
         if (cell?.n !== undefined) {
           const ann = `<office:annotation>${cell.n.split('\n').map((l) => `<text:p>${esc(l)}</text:p>`).join('')}</office:annotation>`;
           x = x.endsWith('/>') ? `${x.slice(0, -2)}>${ann}</table:table-cell>` : x.replace(/^(<table:table-cell[^>]*>)/, `$1${ann}`);
@@ -769,10 +786,10 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
   return zip.generateAsync({ type: 'blob', mimeType: 'application/vnd.oasis.opendocument.spreadsheet', compression: 'DEFLATE' });
 }
 
-function cellXml(cell: Cell | undefined, style: string | null, span: string): string {
+function cellXml(cell: Cell | undefined, style: string | null, span: string, s: Sheet, wb: Workbook): string {
   const st = style ? ` table:style-name="${style}"` : '';
   if (!cell || (cell.v === null && cell.f === undefined)) return `<table:table-cell${st}${span}/>`;
-  const f = cell.f !== undefined ? ` table:formula="${esc(enFormulaToOdf(cell.f))}"` : '';
+  const f = cell.f !== undefined ? ` table:formula="${esc(enFormulaToOdf(spillRefs(cell.f, s, wb)))}"` : '';
   const v = cell.v;
   const fmt = cell.s?.fmt;
   if (typeof v === 'number') {
