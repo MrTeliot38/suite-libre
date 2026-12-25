@@ -15,7 +15,7 @@ Repo: https://github.com/MrTeliot38/suite-libre.git
 Builds:
   - versionName: 0.4.0
     versionCode: 4000
-    commit: v0.4.0
+    commit: texte-0.4.0
     subdir: apps/texte/src-tauri/gen/android/app
     sudo:
       - apt-get update
@@ -34,6 +34,6 @@ Builds:
     ndk: 28.2.13676358
 
 AutoUpdateMode: Version
-UpdateCheckMode: Tags ^v[\d.]+$
+UpdateCheckMode: Tags ^texte-[\d.]+$
 CurrentVersion: 0.4.0
 CurrentVersionCode: 4000
