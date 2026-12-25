@@ -97,6 +97,8 @@ describe('Diapo : fonctions avancées', () => {
         expect(m.layouts.titleContent?.plain).toBeUndefined();
         expect(m.layouts.titleContent?.bg).toBeUndefined();
         expect(m.layouts.titleOnly!.under.map((e) => e.name)).toEqual(['logo']);
+        // Les styles du masque ne se mélangent pas à ceux des diapositives.
+        expect([...m.all, ...m.layouts.titleOnly!.under].map((e) => (e as ShapeEl).fill?.toUpperCase())).toEqual(['#7A1020', '#F08C00']);
         for (const l of LAYOUTS) {
           const a = src.customTheme!.master!.layouts[l.key]!.frames, b = m.layouts[l.key]!.frames;
           expect([l.key, b.map((f) => [f.ph, f.x, f.y, f.w, f.h, f.size, !!f.list, f.align ?? 'left', f.color])]).toEqual([l.key, a.map((f) => [f.ph, f.x, f.y, f.w, f.h, f.size, !!f.list, f.align ?? 'left', f.color])]);

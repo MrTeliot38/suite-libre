@@ -617,10 +617,14 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
   const content = await parse('content.xml');
   if (!content) throw new Error($L('Ce fichier ne contient pas de présentation.'));
   const styles = await parse('styles.xml');
-  const book = new StyleBook();
-  for (const d of [styles, content]) {
-    for (const sec of ['styles', 'automatic-styles']) for (const r of all(d, sec)) { book.add(r); book.addLists(r); }
-  }
+  // Les styles automatiques des deux fichiers portent souvent les mêmes noms (gr1, P1…) : un jeu pour les diapositives, un pour le masque.
+  const bookOf = (docs: (Document | null)[]) => {
+    const b = new StyleBook();
+    for (const d of docs) for (const sec of ['styles', 'automatic-styles']) for (const r of all(d, sec)) { b.add(r); b.addLists(r); }
+    return b;
+  };
+  const slideBook = bookOf([styles, content]), masterBook = bookOf([styles]);
+  let book = slideBook;
   const media = new Map<string, string>();
   const avIds = new Map<string, string>();
   const mediaUrl = async (p: string): Promise<string | null> => {
@@ -680,15 +684,15 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
   const knownKey = /^diapo-(.+?)(-titre)?$/.exec(firstMaster)?.[1];
   const known = THEMES.find((t) => t.key === knownKey);
   const masterName = at(masterOf(firstMaster), 'style', 'name') ?? '';
-  const pstyle = (cls: string) => book.props('presentation', `${masterName}-${cls}`);
-  const masterBg = await bgOfProps(book.props('drawing-page', at(masterOf(firstMaster), 'draw', 'style-name'))) ?? { type: 'color', color: '#FFFFFF' } as Background;
+  const pstyle = (cls: string) => masterBook.props('presentation', `${masterName}-${cls}`);
+  const masterBg = await bgOfProps(masterBook.props('drawing-page', at(masterOf(firstMaster), 'draw', 'style-name'))) ?? { type: 'color', color: '#FFFFFF' } as Background;
   // Styles des espaces réservés du masque (LibreOffice : <masque>-title ; PowerPoint : style du cadre).
   const frameProps = (cls: string, mName: string | null = firstMaster): Props => {
     const fr = all(masterOf(mName), 'frame').find((f) => at(f, 'pres', 'class') === cls);
     if (!fr) return {};
-    const p = { ...book.props('presentation', at(fr, 'pres', 'style-name')), ...book.props('graphic', at(fr, 'draw', 'style-name')) };
+    const p = { ...masterBook.props('presentation', at(fr, 'pres', 'style-name')), ...masterBook.props('graphic', at(fr, 'draw', 'style-name')) };
     const para = all(fr, 'p')[0], span = all(fr, 'span')[0];
-    return { ...p, ...book.props('paragraph', at(para, 'text', 'style-name')), ...book.props('text', at(span, 'text', 'style-name')) };
+    return { ...p, ...masterBook.props('paragraph', at(para, 'text', 'style-name')), ...masterBook.props('text', at(span, 'text', 'style-name')) };
   };
   const tP = { ...frameProps('title'), ...pstyle('title') }, oP = { ...frameProps('outline'), ...pstyle('outline1') };
   const dflt = (() => { const d = all(styles, 'default-style').find((s) => at(s, 'style', 'family') === 'graphic'); const o: Props = {}; for (const p of d?.children ?? []) for (const a of p.attributes) o[a.localName] = a.value; return o; })();
@@ -1045,13 +1049,13 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
     await readShapes(pg, elements, ids, false, i + 1, flags);
     settle(elements, ids);
     const under: El[] = [];
-    if (!known && !perso && master) await readShapes(master, under, new Map(), true, i + 1, { footer: false });
+    if (!known && !perso && master) { book = masterBook; await readShapes(master, under, new Map(), true, i + 1, { footer: false }); book = slideBook; }
     footerSeen.push([layout === 'title', flags.footer]);
     // Section : le titre est l'espace réservé « titre » et le reste du texte, le corps.
     const dp = book.props('drawing-page', at(pg, 'draw', 'style-name'));
     let bg = await bgOfProps(dp);
     pending = [];
-    if (!bg && !perso && mName !== firstMaster) bg = await bgOfProps(book.props('drawing-page', at(master, 'draw', 'style-name')));
+    if (!bg && !perso && mName !== firstMaster) bg = await bgOfProps(masterBook.props('drawing-page', at(master, 'draw', 'style-name')));
     // Transition.
     let transition: Transition | undefined;
     if (dp.type || dp['transition-type'] === 'automatic') {
@@ -1092,6 +1096,7 @@ export async function readOdp(data: ArrayBuffer): Promise<{ pres: Presentation; 
   }
   // Masque fait dans Diapo : une page maîtresse par disposition.
   if (perso) {
+    book = masterBook;
     const master: NonNullable<CustomTheme['master']> = { size, all: [], layouts: {} };
     for (const m of masterEls) {
       const name = at(m, 'style', 'name') ?? '', key = LAYOUTS.find((l) => name === `diapo-perso-${l.key}`)?.key;
