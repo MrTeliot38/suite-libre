@@ -11,6 +11,7 @@ import type { SpreadDoc } from './doc';
 import { FUNC_HELP } from './funchelp';
 import { evalCond, type CondLook } from './cond';
 import { chartData, renderChart } from './charts';
+import { drawSpark, sparkValues } from './sparks';
 
 const FONT_STACK: Record<string, string> = {
   Calibri: 'Carlito, Calibri, "Segoe UI", sans-serif', Arial: 'Arimo, Arial, Helvetica, sans-serif', 'Times New Roman': 'Tinos, "Times New Roman", serif',
@@ -39,7 +40,12 @@ export interface GridHooks {
   /** Graphique : sélection (id ou null) et demande de modification (double-clic). */
   onChartSelect(id: string | null): void;
   onChartEdit(id: string): void;
+  /** Saisie dans une cellule verrouillée d'une feuille protégée. */
+  onLocked(): void;
 }
+
+/** Largeur d'un niveau du plan, en pixels. */
+const PLAN = 15;
 
 /** Axe (lignes ou colonnes) : positions cumulées avec des tailles par défaut et quelques exceptions. */
 class Axis {
@@ -90,7 +96,11 @@ export class Grid {
   /** Plage copiée (pointillés), en attente d'être collée. */
   marquee: Range | null = null;
   private dpr = 1;
-  private popupItems: { name: string; fr: string }[] = [];
+  private popupItems: { name: string; fr: string; ref?: string }[] = [];
+  /** Boutons du plan (+ et –, niveaux), pour les clics. */
+  private planHits: { x: number; y: number; w: number; h: number; run: () => void }[] = [];
+  private planRow = 0;
+  private planCol = 0;
   private listBtn: HTMLButtonElement;
   private chartLayer: HTMLElement;
   /** Graphique sélectionné. */
@@ -130,8 +140,8 @@ export class Grid {
 
   private get doc() { return this.hooks.doc(); }
   private get sheet(): Sheet { return this.doc.sheet; }
-  private get hw() { return Math.round(Math.max(34, 9 + String(this.extentR).length * 8) * Math.min(1.2, Math.max(0.8, this.zoom))); }
-  private get hh() { return Math.round(21 * Math.min(1.2, Math.max(0.8, this.zoom))); }
+  private get hw() { return this.planRow * PLAN + Math.round(Math.max(34, 9 + String(this.extentR).length * 8) * Math.min(1.2, Math.max(0.8, this.zoom))); }
+  private get hh() { return this.planCol * PLAN + Math.round(21 * Math.min(1.2, Math.max(0.8, this.zoom))); }
 
   /** À appeler quand la feuille change (tailles, figeage, feuille active). */
   layoutAxes(): void {
@@ -145,8 +155,13 @@ export class Grid {
       if (this.sheet.rowH.has(r) || this.sheet.filtered.has(r)) continue;
       heights.set(r, Math.max(heights.get(r) ?? 21, Math.ceil(size * (96 / 72) * 1.25 + 5)));
     }
+    for (const r of this.sheet.foldedRows) heights.set(r, 0);
+    let widths = this.sheet.colW;
+    if (this.sheet.foldedCols.size) { widths = new Map(widths); for (const c of this.sheet.foldedCols) widths.set(c, 0); }
     this.rows = new Axis(21, heights);
-    this.cols = new Axis(72, this.sheet.colW);
+    this.cols = new Axis(72, widths);
+    this.planRow = this.sheet.rowLevel.size ? Math.max(...this.sheet.rowLevel.values()) + 1 : 0;
+    this.planCol = this.sheet.colLevel.size ? Math.max(...this.sheet.colLevel.values()) + 1 : 0;
     const u = this.sheet.used();
     this.extentR = Math.max(this.extentR, u.rows + 60, 200);
     this.extentC = Math.max(this.extentC, u.cols + 15, 30);
@@ -351,6 +366,11 @@ export class Grid {
       const rc = this.cellRect(m.r1, m.c1);
       g.fillStyle = s.get(m.r1, m.c1)?.s?.fill ?? '#ffffff';
       g.fillRect(rc.x, rc.y, rc.w - 1, rc.h - 1);
+    }
+    // Graphiques sparkline, derrière le texte.
+    for (const sp of s.sparklines) {
+      const rc = this.cellRect(sp.r, sp.c);
+      if (rc.w > 4 && rc.h > 4 && rc.x + rc.w > this.hw && rc.y + rc.h > this.hh && rc.x < this.viewW() && rc.y < this.viewH()) drawSpark(g, sp, sparkValues(sp, s, this.doc.engine), rc.x, rc.y, rc.w, rc.h);
     }
     // 3. Textes.
     const showF = this.hooks.showFormulas();
@@ -658,6 +678,14 @@ export class Grid {
         });
       }
     }
+    // Zone remplie par la formule de la cellule active : contour bleu fin.
+    const from = this.sheet.get(d.sel.r, d.sel.c)?.sp ?? Sheet.key(d.sel.r, d.sel.c);
+    const spill = d.engine.spillOf(this.sheet, Math.floor(from / 16384), from % 16384);
+    if (spill) {
+      const p = this.cellRect(spill.r1, spill.c1), q = this.cellRect(spill.r2, spill.c2);
+      g.strokeStyle = '#1a73e8'; g.lineWidth = 1;
+      g.strokeRect(p.x + 0.5, p.y + 0.5, q.x + q.w - p.x - 1, q.y + q.h - p.y - 1);
+    }
     const sel = norm(d.sel.range);
     const a = this.cellRect(sel.r1, sel.c1), b = this.cellRect(sel.r2, sel.c2);
     const x = a.x, y = a.y, w = b.x + b.w - a.x, hgt = b.y + b.h - a.y;
@@ -695,6 +723,7 @@ export class Grid {
     const g = this.ctx, s = this.sheet, z = this.zoom, hw = this.hw, hh = this.hh;
     const sel = norm(this.doc.sel.range);
     const accent = getComputedStyle(this.el).getPropertyValue('--accent').trim() || '#0F9D7A';
+    const px = this.planRow * PLAN, py = this.planCol * PLAN;
     const fullCols = sel.r1 === 0 && sel.r2 >= 1_048_575, fullRows = sel.c1 === 0 && sel.c2 >= 16_383;
     g.font = `${Math.max(9, 11 * Math.min(1.2, z))}px ${fontStack('Calibri')}`;
     g.textBaseline = 'middle';
@@ -707,10 +736,10 @@ export class Grid {
       const x = this.x(c), w = this.cols.size(c) * z;
       if (c >= s.frozenCols && x < hw + this.frozenW() - 1) continue;
       const on = c >= sel.c1 && c <= sel.c2;
-      if (on) { g.fillStyle = fullCols ? accent + '55' : '#d7e9e2'; g.fillRect(x, 0, w, hh); g.fillStyle = accent; g.fillRect(x, hh - 2, w, 2); }
+      if (on) { g.fillStyle = fullCols ? accent + '55' : '#d7e9e2'; g.fillRect(x, py, w, hh - py); g.fillStyle = accent; g.fillRect(x, hh - 2, w, 2); }
       g.fillStyle = on ? '#0b5d48' : '#555b63';
-      if (w > 8) g.fillText(colName(c), x + w / 2, hh / 2 + 1);
-      g.fillStyle = '#d4d7dc'; g.fillRect(Math.round(x + w) - 1, 0, 1, hh);
+      if (w > 8) g.fillText(colName(c), x + w / 2, (py + hh) / 2 + 1);
+      g.fillStyle = '#d4d7dc'; g.fillRect(Math.round(x + w) - 1, py, 1, hh - py);
     }
     g.restore();
     // En-têtes de lignes.
@@ -721,17 +750,62 @@ export class Grid {
       const y = this.y(r), hgt = this.rows.size(r) * z;
       if (r >= s.frozenRows && y < hh + this.frozenH() - 1) continue;
       const on = r >= sel.r1 && r <= sel.r2;
-      if (on) { g.fillStyle = fullRows ? accent + '55' : '#d7e9e2'; g.fillRect(0, y, hw, hgt); g.fillStyle = accent; g.fillRect(hw - 2, y, 2, hgt); }
+      if (on) { g.fillStyle = fullRows ? accent + '55' : '#d7e9e2'; g.fillRect(px, y, hw - px, hgt); g.fillStyle = accent; g.fillRect(hw - 2, y, 2, hgt); }
       g.fillStyle = on ? '#0b5d48' : '#555b63';
-      if (hgt > 6) g.fillText(String(r + 1), hw / 2, y + hgt / 2 + 1);
-      g.fillStyle = '#d4d7dc'; g.fillRect(0, Math.round(y + hgt) - 1, hw, 1);
+      if (hgt > 6) g.fillText(String(r + 1), (px + hw) / 2, y + hgt / 2 + 1);
+      g.fillStyle = '#d4d7dc'; g.fillRect(px, Math.round(y + hgt) - 1, hw - px, 1);
     }
     g.restore();
     g.fillStyle = '#e8eaed'; g.fillRect(0, 0, hw, hh);
     g.fillStyle = '#b5bac1';
     g.beginPath(); g.moveTo(hw - 4, hh - 4); g.lineTo(hw - 4, hh - 13); g.lineTo(hw - 13, hh - 4); g.fill();
     g.fillStyle = '#c8ccd2'; g.fillRect(hw - 1, 0, 1, H); g.fillRect(0, hh - 1, W, 1);
+    this.drawPlan(W, H);
     g.textAlign = 'start';
+  }
+  /** Plan : barres des groupes, boutons – et +, numéros de niveaux. */
+  private drawPlan(W: number, H: number): void {
+    this.planHits = [];
+    if (!this.planRow && !this.planCol) return;
+    const g = this.ctx, hw = this.hw, hh = this.hh;
+    const button = (x: number, y: number, text: string, run: () => void) => {
+      g.fillStyle = '#fff'; g.strokeStyle = '#8a9099'; g.lineWidth = 1;
+      g.fillRect(x + 1.5, y + 1.5, 12, 12); g.strokeRect(x + 1.5, y + 1.5, 12, 12);
+      g.fillStyle = '#3c4043'; g.font = '10px sans-serif'; g.fillText(text, x + 7.5, y + 8.5);
+      this.planHits.push({ x: x - 3, y: y - 3, w: 21, h: 21, run });
+    };
+    for (const axis of ['row', 'col'] as const) {
+      const depth = axis === 'row' ? this.planRow : this.planCol;
+      if (!depth) continue;
+      const row = axis === 'row', lo = row ? hh : hw, hi = row ? H : W;
+      const pos = (i: number) => (row ? this.y(i) : this.x(i));
+      g.save();
+      g.beginPath(); if (row) g.rect(0, hh, depth * PLAN, H - hh); else g.rect(hw, 0, W - hw, depth * PLAN); g.clip();
+      for (const gr of this.doc.outline(axis)) {
+        const off = (gr.level - 1) * PLAN, a = pos(gr.from), b = pos(gr.to + 1);
+        const size = (row ? this.rows.size(gr.to + 1) : this.cols.size(gr.to + 1)) * this.zoom, at = b + Math.min(2, Math.max(0, (size - PLAN) / 2));
+        if (b < lo || a > hi) continue;
+        if (!gr.folded) {
+          g.strokeStyle = '#8a9099'; g.lineWidth = 1.5; g.beginPath();
+          const m = off + 7.5, s0 = Math.max(a + 2, lo);
+          if (row) { g.moveTo(m + 5, s0); g.lineTo(m, s0); g.lineTo(m, b); } else { g.moveTo(s0, m + 5); g.lineTo(s0, m); g.lineTo(b, m); }
+          g.stroke();
+        }
+        const run = () => this.doc.fold(axis, gr, !gr.folded);
+        if (at >= lo - 4) button(row ? off : at, row ? at : off, gr.folded ? '+' : '–', run);
+      }
+      g.restore();
+      for (let l = 1; l <= depth; l++) button(row ? (l - 1) * PLAN : hw - PLAN - 3, row ? hh - PLAN - 3 : (l - 1) * PLAN, String(l), () => this.doc.showLevel(axis, l - 1));
+    }
+  }
+  private planClick(e: PointerEvent): boolean {
+    const p = this.local(e);
+    if (p.x >= this.planRow * PLAN && p.y >= this.planCol * PLAN) return false;
+    const hit = this.planHits.find((b) => p.x >= b.x && p.x < b.x + b.w && p.y >= b.y && p.y < b.y + b.h);
+    if (!hit) return p.y > this.hh ? p.x < this.planRow * PLAN : p.x > this.hw && p.y < this.planCol * PLAN;
+    e.preventDefault();
+    if (!this.edit || this.commitEdit()) hit.run();
+    return true;
   }
 
   private placeStrips(W: number, H: number): void {
@@ -829,6 +903,7 @@ export class Grid {
   startEdit(initial: string | null, mode: 'enter' | 'edit', source: 'cell' | 'bar' = 'cell', focus = true): void {
     const d = this.doc;
     const { r, c } = d.sel;
+    if (!d.editable(r, c)) { if (source === 'bar') this.el.focus({ preventScroll: true }); this.hooks.onLocked(); return; }
     const original = this.cellEditText(r, c);
     const text = initial ?? original;
     this.edit = { r, c, mode, original, source };
@@ -992,6 +1067,9 @@ export class Grid {
       const seen = new Set<string>();
       this.popupItems = all.filter((f) => f.fr.startsWith(q) || f.name.startsWith(q))
         .sort((a, b) => a.fr.localeCompare(b.fr)).filter((f) => !seen.has(f.fr) && seen.add(f.fr)).slice(0, 8);
+      // Noms du classeur, avant les fonctions.
+      const names = this.doc.wb.names.filter((n) => n.name.toUpperCase().startsWith(q) && n.name.toUpperCase() !== q).slice(0, 4).map((n) => ({ name: '', fr: n.name, ref: toLocal(n.ref) }));
+      this.popupItems = [...names, ...this.popupItems].slice(0, 8);
       if (this.popupItems.length) {
         this.popupIndex = 0;
         this.renderPopup(input);
@@ -1030,7 +1108,7 @@ export class Grid {
     this.popup.replaceChildren(...this.popupItems.map((f, i) => h('div', {
       class: `fn-item${i === this.popupIndex ? ' on' : ''}`, role: 'option',
       onpointerdown: (ev: Event) => { ev.preventDefault(); this.popupIndex = i; this.acceptPopup(); },
-    }, h('b', {}, f.fr), h('span', {}, FUNC_HELP[f.name]?.desc ?? ''))));
+    }, h('b', {}, f.fr), h('span', {}, f.ref ?? FUNC_HELP[f.name]?.desc ?? ''))));
     this.popup.hidden = false;
     this.placeBelow(this.popup, input);
   }
@@ -1049,7 +1127,7 @@ export class Grid {
     const t = input.value, pos = input.selectionStart ?? t.length;
     const m = /([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9.]*)$/.exec(t.slice(0, pos))!;
     const start = pos - m[1].length;
-    const insert = f.fr + '(';
+    const insert = f.ref ? f.fr : f.fr + '(';
     input.value = t.slice(0, start) + insert + t.slice(pos);
     (input === this.editor ? this.formulaInput : this.editor).value = input.value;
     input.setSelectionRange(start + insert.length, start + insert.length);
@@ -1110,13 +1188,15 @@ export class Grid {
     });
     this.headerEvents(this.colStrip, 'col');
     this.headerEvents(this.rowStrip, 'row');
-    this.corner.addEventListener('pointerdown', (e) => { e.preventDefault(); this.commitEdit(); this.selectRange({ r1: 0, c1: 0, r2: 1_048_575, c2: 16_383 }, { r: 0, c: 0 }); this.el.focus({ preventScroll: true }); });
+    this.corner.addEventListener('pointerdown', (e) => { e.preventDefault(); if (this.planClick(e)) return; this.commitEdit(); this.selectRange({ r1: 0, c1: 0, r2: 1_048_575, c2: 16_383 }, { r: 0, c: 0 }); this.el.focus({ preventScroll: true }); });
     this.handle.addEventListener('pointerdown', (e) => this.handleDrag(e));
     this.el.addEventListener('keydown', (e) => this.key(e));
     // Saisie dans la cellule ou dans la barre de formule : les deux restent identiques.
     const mirror = (from: HTMLTextAreaElement, to: HTMLTextAreaElement, source: 'cell' | 'bar') => {
       from.addEventListener('input', () => {
         if (!this.edit) this.startEdit(from.value, 'edit', source, false);
+        // Cellule verrouillée : la saisie n'a pas commencé.
+        if (!this.edit) { from.value = source === 'bar' ? this.cellEditText(this.doc.sel.r, this.doc.sel.c) : ''; return; }
         this.edit!.source = source;
         this.edit!.point = undefined;
         to.value = from.value;
@@ -1307,6 +1387,7 @@ export class Grid {
     });
     strip.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      if (this.planClick(e)) return;
       if (this.edit && !this.commitEdit()) return;
       this.el.focus({ preventScroll: true });
       const p = this.local(e);

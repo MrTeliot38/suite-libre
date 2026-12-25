@@ -203,3 +203,23 @@
 .pv-table td.b { font-weight: 600; }
 .pv-empty { color: #5f6368; font-size: 12px; margin: 8px; }
 @media (max-width: 720px) { .pv-dlg { flex-direction: column; max-height: 75vh; overflow-y: auto; } .pv-left { flex: none; overflow: visible; } }
+
+/* ---------- Noms, mini-graphiques, conversion, séries ---------- */
+.sheet-tab { display: inline-flex; align-items: center; gap: 5px; }
+.nm-list { display: flex; flex-direction: column; gap: 4px; min-width: min(460px, 80vw); max-height: 50dvh; overflow: auto; }
+.nm-row { display: flex; gap: 6px; align-items: center; border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+.nm-go { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; padding: 4px; border-radius: 4px; font: inherit; }
+.nm-go:hover { background: var(--bg-hover); }
+.nm-go small { color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-set { border: 1px solid var(--border); border-radius: 6px; padding: 6px 12px; margin: 6px 0 0; }
+.spark-view { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 6px; background: #fff; border: 1px solid var(--border); border-radius: 4px; padding: 6px; min-height: 36px; }
+.split-wrap { overflow: auto; border: 1px solid var(--border); border-radius: 4px; background: #fff; color: #202124; max-width: min(560px, 80vw); }
+.split-view { border-collapse: collapse; }
+.split-view td { border: 1px solid #dadce0; padding: 3px 8px; white-space: pre; font: 13px Carlito, Calibri, sans-serif; }
+.ch-series { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; max-height: 170px; overflow: auto; }
+.ch-series[hidden] { display: none; }
+.ch-serie { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ch-serie > span { flex: 1 1 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch-serie .ui-input { width: auto; flex: 0 1 130px; }
+.ch-serie .ui-check { margin: 0; }
+.print-table thead { display: table-header-group; }

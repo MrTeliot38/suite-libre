@@ -7,6 +7,8 @@ import { readXlsx, writeXlsx } from '../apps/tableur/src/xlsx';
 import { readOds, writeOds } from '../apps/tableur/src/ods';
 import { fromData, toData } from '../apps/tableur/src/persist';
 import { chartData, renderChart } from '../apps/tableur/src/charts';
+import { legacyHash, protectWith, checkPassword } from '../apps/tableur/src/sheet-password';
+import { splitter, asName } from '../apps/tableur/src/sheet-tools';
 import { bytes, wellFormed } from './util';
 
 const book = () => {
@@ -192,10 +194,32 @@ describe('Nouveautés dans les fichiers', () => {
       expect([...t.foldedRows].sort()).toEqual([1, 2, 3]);
       expect([...t.colLevel]).toEqual([[1, 1], [2, 1]]);
       expect(t.charts[0]).toMatchObject({ kind: 'col', lines: [1], secondary: [1], trends: { 0: 'linear' } });
+      // Une ligne repliée n'est pas représentée : on déplie avant de dessiner.
+      t.foldedRows.clear();
       expect(renderChart(t.charts[0], chartData(t.charts[0], t, new Engine(wb)))).toMatch(/<rect.*<polyline.*<polyline/s);
       expect(t.protect!.allow.sort()).toEqual(['autoFilter', 'sort']);
       if (name === '.xlsx') expect(t.protect!.hash).toEqual({ alg: 'SHA-512', hash: 'AAAA', salt: 'BBBB', spin: 100 });
       if (name === '.ods') expect(t.protect!.odf).toBe('CCCC');
     });
   }
+});
+
+describe('Mot de passe d’une feuille', () => {
+  it('connaît l’ancienne empreinte d’Excel et vérifie la nouvelle', () => {
+    expect(legacyHash('password')).toBe('83AF');
+    expect(legacyHash('test')).toBe('CBEB');
+    const p = { allow: [], ...protectWith('Trésorerie 2026') };
+    expect(checkPassword(p, 'Trésorerie 2026')).toBe(true);
+    expect(checkPassword({ allow: [], odf: p.odf }, 'Trésorerie 2026')).toBe(true);
+    expect(checkPassword(p, 'tresorerie 2026')).toBe(false);
+    expect(checkPassword({ allow: [], hash: { alg: 'legacy', hash: '83AF' } }, 'password')).toBe(true);
+  });
+});
+describe('Convertir', () => {
+  it('coupe selon un séparateur, des guillemets ou des positions', () => {
+    expect(splitter('semi', '', false)('Martin;"12; rue A";Aix')).toEqual(['Martin', '12; rue A', 'Aix']);
+    expect(splitter('space', '', true)('Marie   Durand')).toEqual(['Marie', 'Durand']);
+    expect(splitter('width', '2 5', false)('13100Aix')).toEqual(['13', '100', 'Aix']);
+  });
+  it('propose un nom valable', () => { expect(asName('Adhésions 2025')).toBe('Adhésions_2025'); expect(asName('A1')).toBe('_A1'); });
 });

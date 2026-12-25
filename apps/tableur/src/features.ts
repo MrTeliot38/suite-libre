@@ -6,13 +6,13 @@ import { h, icon, openDialog, toast, type IconNode } from '@suite/ui';
 import * as I from 'lucide';
 import {
   Sheet, norm, rangeName, parseCellName, colName, type Range, type Style, type CondRule, type CondKind, type CondOp,
-  type FilterCrit, type Validation, type ValidKind, type Chart, type ChartKind,
+  type FilterCrit, type Validation, type ValidKind, type Chart, type ChartKind, type TrendKind,
 } from './model';
 import type { SpreadDoc } from './doc';
 import { formatValue, parseInput } from './numfmt';
 import { fromLocal, toLocal, quoteSheet } from './formula';
 import { checkInput, listItems, matchCrit, normSpace } from './cond';
-import { chartData, renderChart, CHART_KINDS } from './charts';
+import { TRENDS, chartData, renderChart, CHART_KINDS } from './charts';
 
 // ---------- Fenêtre flottante ----------
 /** Petite fenêtre accrochée sous un élément ; se ferme en cliquant ailleurs ou avec Échap. */
@@ -428,7 +428,7 @@ export const sheetX = (s: Sheet, c: number) => { let x = 0; for (let i = 0; i < 
 export const sheetY = (s: Sheet, r: number) => { let y = 0; for (let i = 0; i < r; i++) y += s.rowHeight(i); return y; };
 
 /** Insertion ou modification d'un graphique, avec aperçu. */
-export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Range, existing?: Chart, kind0: ChartKind = 'col'): void {
+export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Range, existing?: Chart, kind0: ChartKind = 'col', combo = false): void {
   const s = doc.sheet;
   let g = norm(doc.sel.range);
   if (!existing && g.r1 === g.r2 && g.c1 === g.c2) g = region(g.r1, g.c1);
@@ -437,6 +437,7 @@ export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Ra
     data: `${quoteSheet(s.name)}!${'$' + colName(g.c1) + '$' + (g.r1 + 1)}:${'$' + colName(g.c2) + '$' + (g.r2 + 1)}`,
     x: sheetX(s, g.c2 + 2), y: sheetY(s, g.r1), w: 480, h: 300,
   };
+  if (combo) { const n = chartData(ch, s, doc.engine)?.series.length ?? 0; if (n > 1) { ch.lines = [n - 1]; ch.secondary = [n - 1]; } }
   if (!existing) {
     // Titre proposé : le texte au-dessus du tableau, ou le titre de la seule série.
     const above = g.r1 > 0 ? s.get(g.r1 - 1, g.c1) : undefined;
@@ -452,6 +453,23 @@ export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Ra
   const labels = h('input', { type: 'checkbox', checked: ch.labels ?? (ch.kind === 'pie' || ch.kind === 'doughnut') });
   const stacked = h('input', { type: 'checkbox', checked: !!ch.stacked });
   const stackRow = h('label', { class: 'ui-check' }, stacked, $L('Empilé'));
+  // Réglage par série : courbe sur un histogramme, axe de droite, courbe de tendance.
+  const per = h('div', { class: 'ch-series' });
+  let perKey = '';
+  const fillSeries = () => {
+    const d = chartData(ch, s, doc.engine), names = d?.series.map((x) => x.name) ?? [];
+    const can = ['col', 'line', 'area', 'scatter'].includes(ch.kind) && !(ch.stacked && ch.kind !== 'line'), key = `${ch.kind}|${ch.stacked}|${names.join('|')}`;
+    per.hidden = !can || !names.length;
+    if (key === perKey || per.hidden) return;
+    perKey = key;
+    const flip = (k: 'lines' | 'secondary', i: number, on: boolean) => { const set = new Set(ch[k] ?? []); if (on) set.add(i); else set.delete(i); ch[k] = set.size ? [...set].sort((a, b) => a - b) : undefined; update(); };
+    per.replaceChildren(h('b', {}, $L('Par série')), ...names.slice(0, 12).map((n, i) => h('div', { class: 'ch-serie' }, h('span', { title: n }, n),
+      ch.kind === 'col' ? h('select', { class: 'ui-input', 'aria-label': $L('Dessin de {0}', n), onchange: (e: Event) => flip('lines', i, (e.target as HTMLSelectElement).value === 'l') },
+        h('option', { value: 'c' }, $L('Barres')), h('option', { value: 'l', selected: !!ch.lines?.includes(i) }, $L('Courbe'))) : null,
+      h('select', { class: 'ui-input', 'aria-label': $L('Tendance pour {0}', n), onchange: (e: Event) => { const v = (e.target as HTMLSelectElement).value as TrendKind | ''; const t = { ...ch.trends }; if (v) t[i] = v; else delete t[i]; ch.trends = Object.keys(t).length ? t : undefined; update(); } },
+        h('option', { value: '' }, $L('Sans tendance')), ...TRENDS.map((t) => h('option', { value: t.kind, selected: ch.trends?.[i] === t.kind }, t.label))),
+      ch.kind !== 'scatter' && names.length > 1 ? h('label', { class: 'ui-check' }, h('input', { type: 'checkbox', checked: !!ch.secondary?.includes(i), onchange: (e: Event) => flip('secondary', i, (e.target as HTMLInputElement).checked) }), $L('Axe de droite')) : null)));
+  };
   const update = () => {
     ch.title = title.value.trim() || undefined;
     ch.byRows = byRows.value === 'r';
@@ -461,6 +479,7 @@ export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Ra
     try { ch.data = fromLocal(data.value.trim().replace(/^=/, '')); data.style.outline = ''; } catch { data.style.outline = '2px solid #d93025'; }
     stackRow.hidden = !['col', 'bar', 'area'].includes(ch.kind);
     for (const b of kinds.children) b.classList.toggle('on', (b as HTMLElement).dataset.kind === ch.kind);
+    fillSeries();
     preview.innerHTML = renderChart(ch, chartData(ch, s, doc.engine), 400, 300);
   };
   kinds.append(...CHART_KINDS.map((k) => h('button', { type: 'button', class: 'ch-kind', role: 'radio', 'data-kind': k.kind, onclick: () => { ch.kind = k.kind; if (k.kind === 'pie' || k.kind === 'doughnut') labels.checked = true; update(); } }, icon(KIND_ICON[k.kind], 22), k.label)));
@@ -468,7 +487,7 @@ export function chartDialog(doc: SpreadDoc, region: (r: number, c: number) => Ra
   const form = h('div', { class: 'cf-grid' },
     h('span', {}, $L('Titre')), title, h('span', {}, $L('Données')), data, h('span', {}, $L('Séries')), byRows, h('span', {}, $L('Légende')), legend,
     h('span'), h('label', { class: 'ui-check' }, labels, $L('Afficher les valeurs')), h('span'), stackRow);
-  const body = h('div', { class: 'ch-dlg' }, h('div', {}, kinds, form), preview);
+  const body = h('div', { class: 'ch-dlg' }, h('div', {}, kinds, form), h('div', {}, preview, per));
   update();
   openDialog(existing ? $L('Modifier le graphique') : $L('Insérer un graphique'), body, [
     ...(existing ? [{ label: $L('Supprimer'), action: () => { doc.removeChart(existing.id); } }] : []),

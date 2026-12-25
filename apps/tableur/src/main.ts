@@ -8,7 +8,7 @@ import { rove, accessibilityDialog, announce, Shell, Ribbon, h, icon, openBackst
   offerInstall, offerUpdates, quitApp, DocTabs, openMenu, displayPicture, pictureStyle, type RibbonTab, type BackstageItem, type IconNode, langButtons } from '@suite/ui';
 import { receiveSystemFiles, openFile, saveFile, store, canSaveInPlace, setGestureFallback, persistStorage, isIOS, type FileType } from '@suite/platform';
 import * as I from 'lucide';
-import { Sheet, Workbook, norm, colName, cellName, parseCellName, rangeName, type Range, type Style, type Cell } from './model';
+import { Sheet, Workbook, nameProblem, norm, colName, cellName, parseCellName, rangeName, type Range, type Style, type Cell } from './model';
 import { SpreadDoc, type Selection } from './doc';
 import { Grid, fontStack } from './grid';
 import { ACCOUNTING, DATE_CODE, LONG_DATE_CODE, MONEY, formatValue, editValue, generalNumber, todaySerial, nowSerial, isDateFormat } from './numfmt';
@@ -27,6 +27,8 @@ import type { ChartKind } from './model';
 import { pivotDialog } from './pivot-ui';
 import { evalCond, type CondLook } from './cond';
 import { chartData, renderChart } from './charts';
+import { sparkSvg, sparkValues } from './sparks';
+import { defineNameDialog, namesDialog, namesFromSelection, protectDialog, sparkDialog, splitDialog } from './sheet-tools';
 import { listLibrary, putLibrary, readLibrary, removeLibrary, formatDate, formatSize } from './library';
 
 type SaveFormat = 'xlsx' | 'ods' | 'csv';
@@ -80,6 +82,7 @@ const grid = new Grid({
   onFilterButton: (c, anchor) => { if (grid.edit && !grid.commitEdit()) return; filterPopup(cur.doc, c, anchor, currentRegion); },
   onListButton: (r, c, anchor) => listPopup(cur.doc, r, c, anchor, () => grid.el.focus()),
   validate: (r, c, text) => validateInput(cur.doc, r, c, text, () => { grid.cancelEdit(); grid.el.focus(); }, () => grid.focusEditor()),
+  onLocked: () => lockedMessage(),
   onChartSelect: () => ribbon.update(),
   onChartEdit: (id) => { const ch = cur.doc.sheet.charts.find((x) => x.id === id); if (ch) chartDialog(cur.doc, currentRegion, ch); },
 }, formulaInput);
@@ -101,7 +104,8 @@ function renderSheets(): void {
       oncontextmenu: (e: Event) => { e.preventDefault(); setSheet(i); sheetMenu(tab, i); },
       onpointerdown: (e: Event) => { if ((e as PointerEvent).pointerType === 'touch') press = window.setTimeout(() => { setSheet(i); sheetMenu(tab, i); }, 550); },
       onpointerup: () => clearTimeout(press), onpointercancel: () => clearTimeout(press), onpointerleave: () => clearTimeout(press),
-    }, s.name);
+    }, s.protect ? icon(I.Lock, 12) : null, s.name);
+    if (s.protect) tab.title = $L('Feuille protégée');
     return tab;
   }));
   if (hadFocus) sheetList.querySelector<HTMLElement>('.sheet-tab.active')?.focus();
@@ -218,8 +222,15 @@ const toggle = (k: 'bold' | 'italic' | 'underline' | 'strike' | 'wrap') => { con
 function makeDoc(wb: Workbook, name: string, format: SaveFormat = 'xlsx', handle?: unknown, libId?: string): DocRec {
   const doc = new SpreadDoc(wb);
   const rec: DocRec = { id: nextId++, name, handle, libId, format, dirty: false, doc, views: new WeakMap(), zoom: 1 };
+  doc.onProtected = () => { if (rec === cur) { grid.refresh(); lockedMessage(); } };
   doc.onChange = () => { if (rec === cur) { grid.refresh(); updateUI(); } rec.dirty = true; scheduleDraft(); docTabs.render(); };
   return rec;
+}
+let lockedAt = 0;
+function lockedMessage(): void {
+  if (Date.now() - lockedAt < 1500) return;
+  lockedAt = Date.now();
+  toast($L('Cette feuille est protégée : seules les cellules déverrouillées peuvent être modifiées (Révision › Ôter la protection).'), 4500);
 }
 function markDirty(): void { cur.dirty = true; scheduleDraft(); docTabs.render(); }
 function activate(d: DocRec): void {
@@ -350,12 +361,15 @@ function printDialog(): void {
   const orient = h('select', { class: 'ui-input' }, h('option', { value: 'portrait' }, 'Portrait'), h('option', { value: 'landscape' }, $L('Paysage'))) as HTMLSelectElement;
   const fit = h('input', { type: 'checkbox', checked: true }) as HTMLInputElement;
   const lines = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  const u = cur.doc.sheet.used();
-  if (u.cols > 8) orient.value = 'landscape';
+  const u = cur.doc.sheet.used(), page = cur.doc.sheet.page, area = cur.doc.sheet.printArea;
+  if (page.landscape ?? (!area.length && u.cols > 8)) orient.value = 'landscape';
+  if (page.fit === 'none') fit.checked = false;
+  if (page.lines) lines.checked = true;
   openDialog($L('Imprimer'), h('div', { class: 'fc-grid' },
     h('label', { class: 'ui-field' }, $L('Imprimer : '), what), h('label', { class: 'ui-field' }, $L('Orientation : '), orient),
     h('label', { class: 'ui-check' }, fit, $L('Ajuster à la largeur de la page')),
     h('label', { class: 'ui-check' }, lines, $L('Imprimer le quadrillage')),
+    area.length ? h('p', {}, $L('Zone d’impression : {0}', area.map(rangeName).join(', '))) : null,
     h('p', { class: 'muted' }, $L('Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante.'))), [
     { label: $L('Annuler') },
     { label: $L('Imprimer'), primary: true, action: () => { print(what.value as 'sheet', orient.value as 'portrait', fit.checked, lines.checked); } },
@@ -366,21 +380,29 @@ function print(what: 'sheet' | 'all' | 'sel' = 'sheet', orient: 'portrait' | 'la
   const d = cur.doc;
   const root = h('div', { id: 'print-root' });
   const pageW = (orient === 'portrait' ? 210 - 20 : 297 - 20) * 96 / 25.4;
-  const parts: { s: Sheet; g: Range }[] = what === 'all' ? d.wb.sheets.map((s) => ({ s, g: { r1: 0, c1: 0, r2: s.used().rows, c2: s.used().cols } }))
-    : what === 'sel' ? [{ s: d.sheet, g: clampToUsed(norm(d.sel.range)) }] : [{ s: d.sheet, g: { r1: 0, c1: 0, r2: d.sheet.used().rows, c2: d.sheet.used().cols } }];
+  const areas = (s: Sheet) => (s.printArea.length ? s.printArea.map((g) => ({ s, g: { ...g, r2: Math.min(g.r2, Math.max(g.r1, s.used().rows)), c2: Math.min(g.c2, Math.max(g.c1, s.used().cols, ...s.sparklines.map((x) => x.c))) } })) : [{ s, g: { r1: 0, c1: 0, r2: s.used().rows, c2: Math.max(s.used().cols, ...s.sparklines.map((x) => x.c)) } }]);
+  const parts: { s: Sheet; g: Range }[] = what === 'all' ? d.wb.sheets.flatMap(areas) : what === 'sel' ? [{ s: d.sheet, g: clampToUsed(norm(d.sel.range)) }] : areas(d.sheet);
   for (const { s, g } of parts) {
     if (g.r2 < 0 || g.c2 < 0) continue;
-    const table = sheetTable(s, g, lines, evalCond(s, d.engine));
+    const table = sheetTable(s, g, lines, evalCond(s, d.engine), true);
+    // Avec une zone d'impression, seuls les objets posés dedans sont imprimés.
+    const inside = (o: { x: number; y: number }) => {
+      if (!s.printArea.length) return true;
+      let x = o.x, y = o.y, c = 0, r = 0;
+      while (c <= g.c2 && x >= s.colWidth(c)) x -= s.colWidth(c++);
+      while (r <= g.r2 && y >= s.rowHeight(r)) y -= s.rowHeight(r++);
+      return r >= g.r1 && r <= g.r2 && c >= g.c1 && c <= g.c2;
+    };
     let w = 0;
     for (let c = g.c1; c <= g.c2; c++) w += s.colWidth(c);
     const wrap = h('div', { class: 'print-sheet' }, table);
     // Graphiques de la feuille, sous le tableau.
-    if (what !== 'sel') for (const p of s.images) {
+    if (what !== 'sel') for (const p of s.images.filter(inside)) {
       const img = h('img', { class: 'print-pic', src: p.src, alt: p.name ?? '', style: `width:${p.w}px;height:${p.h}px` }) as HTMLImageElement;
       if (p.fx) void displayPicture(p.src, p.fx).then((r) => { img.src = r.url; Object.assign(img.style, pictureStyle(p.fx, p.w, p.h)); });
       wrap.append(img);
     }
-    if (what !== 'sel') for (const ch of s.charts) {
+    if (what !== 'sel') for (const ch of s.charts.filter(inside)) {
       const box = h('div', { class: 'print-chart' });
       box.innerHTML = renderChart(ch, chartData(ch, s, d.engine));
       wrap.append(box);
@@ -407,14 +429,22 @@ function clampToUsed(g: Range): Range {
   return { r1: g.r1, c1: g.c1, r2: Math.min(g.r2, Math.max(u.rows, g.r1)), c2: Math.min(g.c2, Math.max(u.cols, g.c1)) };
 }
 /** Feuille en tableau HTML (impression, copie vers d'autres applications). */
-function sheetTable(s: Sheet, g: Range, lines: boolean, looks?: Map<number, CondLook>): HTMLTableElement {
+function sheetTable(s: Sheet, g: Range, lines: boolean, looks?: Map<number, CondLook>, titles = false): HTMLTableElement {
   const table = h('table', { class: `print-table${lines ? ' lines' : ''}` });
   const cg = h('colgroup');
   for (let c = g.c1; c <= g.c2; c++) cg.append(h('col', { style: `width:${s.colWidth(c)}px` }));
   table.append(cg);
   const covered = new Set<number>();
   for (const m of s.merges) for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) covered.add(Sheet.key(r, c));
-  for (let r = g.r1; r <= g.r2; r++) {
+  // Lignes de titre répétées en haut de chaque page.
+  const tr0 = titles ? s.page.titleRows : undefined, head = tr0 ? h('thead') : null, body = h('tbody');
+  const rowsOf: number[] = [];
+  if (tr0) for (let r = tr0.r1; r <= Math.min(tr0.r2, tr0.r1 + 50); r++) rowsOf.push(r);
+  for (let r = g.r1; r <= g.r2; r++) if (!tr0 || r < tr0.r1 || r > tr0.r2) rowsOf.push(r);
+  const sparks = new Map(s.sparklines.map((x) => [Sheet.key(x.r, x.c), x]));
+  if (head) table.append(head);
+  table.append(body);
+  for (const r of rowsOf) {
     if (s.rowHeight(r) === 0) continue;
     const tr = h('tr', { style: `height:${s.rowHeight(r)}px` });
     for (let c = g.c1; c <= g.c2; c++) {
@@ -435,9 +465,11 @@ function sheetTable(s: Sheet, g: Range, lines: boolean, looks?: Map<number, Cond
           paddingLeft: st.indent ? `${3 + st.indent * 9}px` : '', borderTop: b(st.bt), borderBottom: b(st.bb), borderLeft: b(st.bl), borderRight: b(st.br),
         });
       }
+      const sp = titles ? sparks.get(Sheet.key(r, c)) : undefined;
+      if (sp) td.insertAdjacentHTML('afterbegin', sparkSvg(sp, sparkValues(sp, s, cur.doc.engine), s.colWidth(c) - 6, s.rowHeight(r) - 4));
       tr.append(td);
     }
-    table.append(tr);
+    (tr0 && head && r >= tr0.r1 && r <= tr0.r2 ? head : body).append(tr);
   }
   return table;
 }
@@ -736,6 +768,40 @@ function currentRegion(r: number, c: number): Range {
   }
   return g;
 }
+// ---------- Plan, zone d'impression, noms ----------
+function outlineLines(delta: 1 | -1): void {
+  if (grid.edit && !grid.commitEdit()) return;
+  const g = norm(cur.doc.sel.range);
+  const run = (axis: 'row' | 'col') => { if (axis === 'row') cur.doc.group('row', g.r1, Math.min(g.r2, g.r1 + 20000), delta); else cur.doc.group('col', g.c1, g.c2, delta); };
+  if (isFullRows(g) && !isFullCols(g)) return run('row');
+  if (isFullCols(g) && !isFullRows(g)) return run('col');
+  openDialog(delta > 0 ? $L('Grouper') : $L('Dissocier'), h('p', {}, delta > 0 ? $L('Que voulez-vous grouper ?') : $L('Que voulez-vous dissocier ?')), [{ label: $L('Annuler') },
+    { label: $L('Colonnes'), action: () => run('col') }, { label: $L('Lignes'), primary: true, action: () => run('row') }]);
+}
+function foldAll(folded: boolean): void {
+  const d = cur.doc, rows = d.sheet.rowLevel.size, cols = d.sheet.colLevel.size;
+  if (!rows && !cols) { toast($L('Aucun groupe : sélectionnez des lignes ou des colonnes, puis choisissez Grouper.')); return; }
+  if (rows) d.showLevel('row', folded ? 0 : 8);
+  if (cols) d.showLevel('col', folded ? 0 : 8);
+}
+function goToName(n: { ref: string }): void {
+  const a = cur.doc.engine.areaOf(n.ref, cur.doc.sheet);
+  if (!a) { toast($L('Ce nom ne désigne pas une plage de cellules.')); return; }
+  setSheet(cur.doc.wb.sheets.indexOf(a.sheet));
+  grid.el.focus();
+  grid.select(a.r1, a.c1);
+  if (a.r1 !== a.r2 || a.c1 !== a.c2) grid.selectRange({ r1: a.r1, c1: a.c1, r2: a.r2, c2: a.c2 }, { r: a.r1, c: a.c1 });
+}
+function printArea(mode: 'set' | 'add' | 'clear'): void {
+  const d = cur.doc, g = norm(d.sel.range);
+  d.setPrintArea(mode === 'clear' ? [] : mode === 'add' ? [...d.sheet.printArea, g] : [g]);
+  toast(mode === 'clear' ? $L('Toute la feuille sera imprimée.') : $L('Zone d’impression : {0}', d.sheet.printArea.map(rangeName).join(', ')));
+}
+function titleRows(): void {
+  const g = norm(cur.doc.sel.range);
+  cur.doc.setPageLayout({ titleRows: { r1: g.r1, r2: Math.min(g.r2, g.r1 + 20) } });
+  toast($L('Ces lignes seront répétées en haut de chaque page imprimée.'));
+}
 function goTo(sheet: number, r: number, c: number): void { setSheet(sheet); grid.select(r, c); }
 function find(replace = false): void { if (grid.edit && !grid.commitEdit()) return; findDialog(cur.doc, goTo, replace); }
 function toggleFormulas(): void { showFormulas = !showFormulas; grid.schedule(); ribbon.update(); }
@@ -810,12 +876,14 @@ function contextMenu(x: number, y: number, area: 'cell' | 'col' | 'row' | 'chart
       { label: $L('Insérer des {0}', lines), action: () => insertLines(area) }, { label: $L('Supprimer les {0}', lines), action: () => deleteLines(area) },
       { label: area === 'col' ? $L('Largeur de colonne…') : $L('Hauteur de ligne…'), action: () => void askSize(area) },
       { label: $L('Masquer'), action: () => hideLines(area, true) }, { label: $L('Afficher'), action: () => hideLines(area, false) },
+      { label: $L('Grouper'), action: () => outlineLines(1) }, { label: $L('Dissocier'), action: () => outlineLines(-1) },
     ]),
     ...(area === 'cell' && cur.doc.pivotAt(cur.doc.sel.r, cur.doc.sel.c) ? [
       { label: $L('Modifier le tableau croisé…'), action: () => openPivot() },
       { label: $L('Actualiser'), action: refreshPivots },
     ] : []),
     { label: $L('Effacer le contenu'), action: () => cur.doc.clear(cur.doc.sel.range) },
+    ...(area === 'cell' ? [{ label: $L('Définir un nom…'), action: () => defineNameDialog(cur.doc) }] : []),
     ...(area === 'cell' ? [cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c)?.n !== undefined
       ? { label: $L('Modifier le commentaire…'), action: () => editNote() } : { label: $L('Nouveau commentaire…'), action: () => editNote() }] : []),
     ...(area === 'cell' && cur.doc.sheet.get(cur.doc.sel.r, cur.doc.sel.c)?.n !== undefined ? [{ label: $L('Supprimer le commentaire'), action: () => cur.doc.clearNotes(cur.doc.sel.range) }] : []),
@@ -964,6 +1032,13 @@ const tabs: RibbonTab[] = [
         { label: $L('Courbes'), action: () => insertChart('line') }, { label: $L('Aires'), action: () => insertChart('area') }, { label: $L('Nuage de points'), action: () => insertChart('scatter') }] },
       { type: 'menu', label: $L('Secteurs'), icon: I.ChartPie, items: [
         { label: $L('Secteurs'), action: () => insertChart('pie') }, { label: $L('Anneau'), action: () => insertChart('doughnut') }] },
+      { type: 'button', label: $L('Graphique combiné'), icon: I.ChartNoAxesCombined, action: () => { if (!grid.edit || grid.commitEdit()) chartDialog(cur.doc, currentRegion, undefined, 'col', true); } },
+    ] },
+    { label: $L('Graphiques sparkline'), controls: [
+      { type: 'button', label: $L('Courbe'), icon: I.ChartSpline, action: () => sparkDialog(cur.doc, 'line', currentRegion) },
+      { type: 'button', label: $L('Histogramme'), icon: I.ChartNoAxesColumn, action: () => sparkDialog(cur.doc, 'column', currentRegion) },
+      { type: 'button', label: $L('Positif / négatif'), icon: I.ChartCandlestick, action: () => sparkDialog(cur.doc, 'winLoss', currentRegion) },
+      { type: 'button', label: $L('Effacer les sparklines'), icon: I.Eraser, isEnabled: () => !grid.edit && cur.doc.sheet.sparklines.length > 0, action: () => cur.doc.setSparklines([], cur.doc.sel.range) },
     ] },
     { label: $L('Fonctions'), controls: [
       { type: 'button', label: $L('Insérer une fonction'), icon: I.SquareFunction, size: 'large', action: insertFunction },
@@ -980,6 +1055,24 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: $L('Nouvelle feuille'), icon: I.FilePlus, size: 'large', shortcut: $L('Maj+F11'), action: () => addSheet(cur.doc.active + 1) },
     ] },
   ] },
+  { id: 'layout', label: $L('Mise en page'), groups: [
+    { label: $L('Mise en page'), controls: [
+      { type: 'menu', label: 'Orientation', icon: I.RectangleVertical, size: 'large', items: [
+        { label: 'Portrait', action: () => cur.doc.setPageLayout({ landscape: undefined }), isActive: () => !cur.doc.sheet.page.landscape },
+        { label: $L('Paysage'), action: () => cur.doc.setPageLayout({ landscape: true }), isActive: () => !!cur.doc.sheet.page.landscape }] },
+      { type: 'menu', label: $L('Zone d’impression'), icon: I.ScanLine, size: 'large', items: [
+        { label: $L('Définir'), action: () => printArea('set') }, { label: $L('Ajouter à la zone'), action: () => printArea('add') }, { label: $L('Annuler la zone'), action: () => printArea('clear') }] },
+      { type: 'menu', label: $L('Imprimer les titres'), icon: I.PanelTop, size: 'large', items: [
+        { label: $L('Répéter les lignes sélectionnées en haut de chaque page'), action: titleRows }, { label: $L('Ne plus répéter'), action: () => cur.doc.setPageLayout({ titleRows: undefined }) }] },
+      { type: 'menu', label: $L('Ajuster'), icon: I.Shrink, size: 'large', items: [
+        { label: $L('À la largeur d’une page'), action: () => cur.doc.setPageLayout({ fit: 'width' }), isActive: () => cur.doc.sheet.page.fit === 'width' },
+        { label: $L('Taille réelle'), action: () => cur.doc.setPageLayout({ fit: 'none' }), isActive: () => cur.doc.sheet.page.fit === 'none' }] },
+    ] },
+    { label: $L('Options de la feuille'), controls: [
+      { type: 'button', label: $L('Imprimer le quadrillage'), icon: I.Grid3x3, size: 'large', isActive: () => !!cur.doc.sheet.page.lines, action: () => cur.doc.setPageLayout({ lines: cur.doc.sheet.page.lines ? undefined : true }) },
+      { type: 'button', label: $L('Imprimer'), icon: I.Printer, size: 'large', shortcut: 'Ctrl+P', action: printDialog },
+    ] },
+  ] },
   { id: 'formulas', label: $L('Formules'), groups: [
     { label: $L('Bibliothèque de fonctions'), controls: [
       { type: 'button', label: $L('Insérer une fonction'), icon: I.SquareFunction, size: 'large', action: insertFunction },
@@ -992,6 +1085,11 @@ const tabs: RibbonTab[] = [
       { type: 'menu', label: $L('Date et heure'), icon: I.CalendarClock, size: 'large', items: funcMenu($L('Date et heure')) },
       { type: 'menu', label: $L('Recherche'), icon: I.TextSearch, size: 'large', items: funcMenu($L('Recherche')) },
       { type: 'menu', label: 'Maths', icon: I.Calculator, size: 'large', items: [...funcMenu($L('Mathématiques')), ...funcMenu($L('Statistiques'))] },
+    ] },
+    { label: $L('Noms'), controls: [
+      { type: 'button', label: $L('Gestionnaire de noms'), icon: I.Tags, size: 'large', shortcut: 'Ctrl+F3', action: () => namesDialog(cur.doc, goToName) },
+      { type: 'button', label: $L('Définir un nom'), icon: I.Tag, action: () => defineNameDialog(cur.doc) },
+      { type: 'button', label: $L('Depuis la sélection'), icon: I.TableProperties, action: () => namesFromSelection(cur.doc) },
     ] },
     { label: $L('Vérification'), controls: [
       { type: 'button', label: $L('Afficher les formules'), icon: I.Code, size: 'large', shortcut: 'Ctrl+`', isActive: () => showFormulas, action: toggleFormulas },
@@ -1015,8 +1113,15 @@ const tabs: RibbonTab[] = [
     ] },
     { label: $L('Outils de données'), controls: [
       { type: 'button', label: $L('Validation des données'), icon: I.ListChecks, size: 'large', action: () => validationDialog(cur.doc, cur.doc.sel.range) },
+      { type: 'button', label: $L('Convertir'), icon: I.TableColumnsSplit, size: 'large', action: () => splitDialog(cur.doc) },
       { type: 'button', label: $L('Supprimer les doublons'), icon: I.CopyMinus, size: 'large', action: removeDuplicates },
       { type: 'button', label: $L('Importer un CSV'), icon: I.FileInput, size: 'large', action: () => void open() },
+    ] },
+    { label: $L('Plan'), controls: [
+      { type: 'button', label: $L('Grouper'), icon: I.ListTree, size: 'large', shortcut: $L('Alt+Maj+Droite'), action: () => outlineLines(1) },
+      { type: 'button', label: $L('Dissocier'), icon: I.Ungroup, size: 'large', shortcut: $L('Alt+Maj+Gauche'), action: () => outlineLines(-1) },
+      { type: 'button', label: $L('Tout replier'), icon: I.ListChevronsDownUp, action: () => foldAll(true) },
+      { type: 'button', label: $L('Tout déplier'), icon: I.ListChevronsUpDown, action: () => foldAll(false) },
     ] },
   ] },
   { id: 'review', label: $L('Révision'), groups: [
@@ -1025,6 +1130,11 @@ const tabs: RibbonTab[] = [
       { type: 'button', label: $L('Supprimer'), icon: I.MessageSquareX, size: 'large', action: () => cur.doc.clearNotes(cur.doc.sel.range) },
       { type: 'button', label: $L('Précédent'), icon: I.ChevronLeft, action: () => jumpNote(-1) },
       { type: 'button', label: $L('Suivant'), icon: I.ChevronRight, action: () => jumpNote(1) },
+    ] },
+    { label: $L('Protection'), controls: [
+      { type: 'button', label: $L('Protéger la feuille'), icon: I.Lock, size: 'large', isActive: () => !!cur.doc.sheet.protect, action: () => protectDialog(cur.doc) },
+      { type: 'button', label: $L('Déverrouiller les cellules'), icon: I.LockOpen, size: 'large', isActive: () => !!activeStyle().unlocked,
+        action: () => cur.doc.lockCells(clampToUsed(norm(cur.doc.sel.range)), !!activeStyle().unlocked) },
     ] },
     { label: $L('Vérification'), controls: [
       { type: 'button', label: $L('Rechercher'), icon: I.Search, size: 'large', shortcut: 'Ctrl+F', action: () => find(false) },
@@ -1086,6 +1196,15 @@ nameBox.addEventListener('keydown', (e) => {
   }
   const si = cur.doc.wb.sheets.findIndex((s) => s.name.toLowerCase() === t.toLowerCase());
   if (si >= 0) { setSheet(si); grid.el.focus(); return; }
+  const known = cur.doc.wb.name(t, cur.doc.sheet);
+  if (known) { goToName(known); return; }
+  // Un nom nouveau désigne la sélection.
+  if (!nameProblem(t)) {
+    cur.doc.setName({ name: t, ref: cur.doc.absolute(cur.doc.sel.range) });
+    grid.el.focus();
+    toast($L('« {0} » désigne maintenant {1}. Utilisez ce nom dans vos formules.', t, rangeName(norm(cur.doc.sel.range))), 4000);
+    return;
+  }
   toast($L('Référence non valide. Exemples : B12, A1:D20, Feuil2!C3.'));
 });
 nameBox.addEventListener('blur', () => { nameBox.value = grid.selectionName(); });
@@ -1104,9 +1223,11 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'F2' && e.shiftKey && !grid.edit) return run(() => editNote());
   if (e.key === 'F9') return run(() => { cur.doc.engine.recalc(); grid.schedule(); });
   if (e.altKey && (e.key === '=' || e.code === 'Equal') && !mod) return run(() => autoSum('SUM'));
+  if (e.altKey && e.shiftKey && inGrid && !editing && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) return run(() => outlineLines(e.key === 'ArrowRight' ? 1 : -1));
   if (e.altKey && k === 'q') return run(() => cmdSearch.focus());
   if (!mod) return;
   if (e.key === 'F1') return run(toggleRibbon);
+  if (e.key === 'F3') return run(() => namesDialog(cur.doc, goToName));
   if (e.shiftKey && k === 'l' && !editing) return run(() => toggleFilter(cur.doc, currentRegion));
   switch (k) {
     case 's': return run(() => void save());
