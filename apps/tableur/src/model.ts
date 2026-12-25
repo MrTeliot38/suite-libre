@@ -5,7 +5,7 @@ import type { PicFx } from '@suite/ui';
 
 /** Erreur de calcul, avec son code anglais (celui des fichiers) ; l'affichage la traduit. */
 export class CellError {
-  constructor(readonly code: '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#N/A' | '#NUM!' | '#NULL!' | '#CIRC!') {}
+  constructor(readonly code: '#DIV/0!' | '#VALUE!' | '#REF!' | '#NAME?' | '#N/A' | '#NUM!' | '#NULL!' | '#CIRC!' | '#SPILL!' | '#CALC!') {}
   toString(): string { return this.code; }
 }
 export type Scalar = number | string | boolean | CellError | null;
@@ -23,6 +23,8 @@ export interface Style {
   /** Code de format de nombre, à la manière d'Excel (« 0,00 » s'écrit 0.00 ici). */
   fmt?: string;
   bt?: Border; br?: Border; bb?: Border; bl?: Border;
+  /** Cellule modifiable quand la feuille est protégée. */
+  unlocked?: boolean;
 }
 
 export interface Cell {
@@ -33,6 +35,10 @@ export interface Cell {
   s?: Style;
   /** Commentaire (note) attaché à la cellule. */
   n?: string;
+  /** Formule matricielle (résultat étalé sur plusieurs cellules, saisie par Ctrl+Maj+Entrée dans un ancien classeur). */
+  a?: boolean;
+  /** Valeur étalée par la formule d'une autre cellule (sa clé) : recalculée à chaque fois, jamais saisie. */
+  sp?: number;
 }
 
 export const DEFAULT_COL_W = 72;
@@ -76,6 +82,24 @@ export interface Validation {
   prompt?: string; error?: string;
 }
 
+// ---------- Protection, plan, impression, graphiques miniatures, noms ----------
+/** Ce qui reste permis sur une feuille protégée (en plus de la saisie dans les cellules déverrouillées). */
+export type Permission = 'formatCells' | 'formatColumns' | 'formatRows' | 'insertRows' | 'insertColumns' | 'deleteRows' | 'deleteColumns' | 'sort' | 'autoFilter' | 'objects';
+export interface Protection {
+  allow: Permission[];
+  /** Empreinte du mot de passe (jamais le mot de passe lui-même). */
+  hash?: { alg: string; hash: string; salt?: string; spin?: number };
+  /** Empreinte pour les classeurs OpenDocument. */
+  odf?: string;
+}
+/** Réglages d'impression de la feuille. */
+export interface PageLayout { landscape?: boolean; fit?: 'none' | 'width' | 'page'; lines?: boolean; /** Lignes répétées en haut de chaque page. */ titleRows?: { r1: number; r2: number } }
+/** Graphique miniature dans une cellule. */
+export interface Sparkline { r: number; c: number; data: string; kind: 'line' | 'column' | 'winLoss'; color?: string; markers?: boolean }
+/** Nom donné à une cellule, une plage ou une formule (référence anglaise, ex. « Feuil1!$B$4 »). */
+export interface DefinedName { name: string; ref: string; /** Feuille où le nom est valable (tout le classeur par défaut). */ sheet?: string }
+export type TrendKind = 'linear' | 'exp' | 'log' | 'poly' | 'avg';
+
 export type ChartKind = 'col' | 'bar' | 'line' | 'area' | 'pie' | 'doughnut' | 'scatter';
 export interface Chart {
   id: string; kind: ChartKind;
@@ -86,6 +110,11 @@ export interface Chart {
   legend?: 'right' | 'bottom' | 'top' | 'none';
   labels?: boolean;
   stacked?: boolean;
+  /** Graphique combiné : séries (0, 1…) dessinées en courbe sur un histogramme, et séries sur l'axe de droite. */
+  lines?: number[];
+  secondary?: number[];
+  /** Courbe de tendance de chaque série. */
+  trends?: Record<number, TrendKind>;
   /** Position et taille en pixels de feuille (zoom 100 %), depuis le coin de A1. */
   x: number; y: number; w: number; h: number;
 }
@@ -138,12 +167,23 @@ export class Sheet {
   charts: Chart[] = [];
   images: Picture[] = [];
   pivots: Pivot[] = [];
+  /** Protection de la feuille (absente : tout est modifiable). */
+  protect?: Protection;
+  /** Zones à imprimer (toute la feuille si la liste est vide) et mise en page. */
+  printArea: Range[] = [];
+  page: PageLayout = {};
+  /** Plan : niveau de groupe des lignes et des colonnes, et celles que l'on a repliées. */
+  rowLevel = new Map<number, number>();
+  colLevel = new Map<number, number>();
+  foldedRows = new Set<number>();
+  foldedCols = new Set<number>();
+  sparklines: Sparkline[] = [];
   constructor(name: string) { this.name = name; }
 
   static key(r: number, c: number): number { return r * 16384 + c; }
   get(r: number, c: number): Cell | undefined { return this.cells.get(Sheet.key(r, c)); }
-  colWidth(c: number): number { return this.colW.get(c) ?? DEFAULT_COL_W; }
-  rowHeight(r: number): number { return this.filtered.has(r) ? 0 : this.rowH.get(r) ?? DEFAULT_ROW_H; }
+  colWidth(c: number): number { return this.foldedCols.has(c) ? 0 : this.colW.get(c) ?? DEFAULT_COL_W; }
+  rowHeight(r: number): number { return this.filtered.has(r) || this.foldedRows.has(r) ? 0 : this.rowH.get(r) ?? DEFAULT_ROW_H; }
   validationAt(r: number, c: number): Validation | undefined {
     for (let i = this.validations.length - 1; i >= 0; i--) { const v = this.validations[i]; if (inRange(v.range, r, c)) return v; }
     return undefined;
@@ -181,12 +221,28 @@ export class Sheet {
     s.charts = structuredClone(this.charts);
     s.images = this.images.map((p) => ({ ...p }));
     s.pivots = structuredClone(this.pivots);
+    s.protect = this.protect ? structuredClone(this.protect) : undefined;
+    s.printArea = structuredClone(this.printArea);
+    s.page = structuredClone(this.page);
+    s.rowLevel = new Map(this.rowLevel);
+    s.colLevel = new Map(this.colLevel);
+    s.foldedRows = new Set(this.foldedRows);
+    s.foldedCols = new Set(this.foldedCols);
+    s.sparklines = structuredClone(this.sparklines);
     return s;
   }
 }
 
 export class Workbook {
   sheets: Sheet[] = [];
+  /** Noms définis (gestionnaire de noms). */
+  names: DefinedName[] = [];
+  /** Nom valable sur cette feuille (un nom propre à la feuille passe avant un nom du classeur). */
+  name(n: string, sheet?: Sheet): DefinedName | undefined {
+    const k = n.toLowerCase();
+    const list = this.names.filter((x) => x.name.toLowerCase() === k);
+    return list.find((x) => x.sheet !== undefined && sheet && x.sheet.toLowerCase() === sheet.name.toLowerCase()) ?? list.find((x) => x.sheet === undefined);
+  }
   constructor(empty = true) { if (empty) this.sheets.push(new Sheet($L('Feuil1'))); }
   sheet(name: string): Sheet | undefined {
     const n = name.toLowerCase();
@@ -196,6 +252,15 @@ export class Workbook {
   nextSheetName(): string {
     for (let i = this.sheets.length + 1; ; i++) if (!this.sheet($L('Feuil{0}', i))) return $L('Feuil{0}', i);
   }
+}
+
+/** Pourquoi ce nom de cellule n'est pas permis, ou null s'il convient (règles d'Excel). */
+export function nameProblem(n: string): string | null {
+  if (!n) return $L('Le nom ne peut pas être vide.');
+  if (/\s/.test(n)) return $L('Un nom ne contient pas d’espace : utilisez _ à la place.');
+  if (!/^[A-Za-z_\u00c0-\u017f][\w.\u00c0-\u017f]*$/.test(n)) return $L('Un nom commence par une lettre et ne contient que des lettres, des chiffres, _ ou un point.');
+  if (/^[A-Za-z]{1,3}\d+$/.test(n) || /^(R|C|L|RC|LC|R\d+C\d+|L\d+C\d+|VRAI|FAUX|TRUE|FALSE)$/i.test(n)) return $L('Ce nom ressemble à une adresse de cellule : choisissez-en un autre.');
+  return null;
 }
 
 // ---------- Adresses ----------

@@ -21,6 +21,7 @@ export const ACCOUNTING = lang === 'fr' ? `${MONEY};-${MONEY};"- ${currency}"` :
 
 export const ERROR_FR: Record<string, string> = {
   '#DIV/0!': '#DIV/0!', '#VALUE!': '#VALEUR!', '#REF!': '#REF!', '#NAME?': '#NOM?', '#N/A': '#N/A', '#NUM!': '#NOMBRE!', '#NULL!': '#NUL!', '#CIRC!': '#CIRC!',
+  '#SPILL!': '#PROPAGATION!', '#CALC!': '#CALCUL!',
 };
 /** Texte d'une erreur, dans la langue de l'interface. */
 export const errorText = (code: string): string => (lang === 'fr' ? ERROR_FR[code] ?? code : code);

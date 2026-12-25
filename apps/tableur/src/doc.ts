@@ -2,9 +2,9 @@
 // Toutes les modifications passent par ici, ce qui permet de les annuler.
 // SPDX-License-Identifier: MPL-2.0
 import { $L } from '@suite/ui/i18n';
-import { Sheet, Workbook, norm, shiftRange, type Cell, type Range, type Style, type AutoFilter, type FilterCrit, type CondRule, type Validation, type Chart, type Picture, type Pivot, isEmptyStyle, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
+import { Sheet, Workbook, norm, shiftRange, type Cell, type Range, type Style, type AutoFilter, type FilterCrit, type CondRule, type Validation, type Chart, type Picture, type Pivot, type DefinedName, type Permission, type Protection, type PageLayout, type Sparkline, isEmptyStyle, styleKey, colName, DEFAULT_COL_W, DEFAULT_ROW_H } from './model';
 import { Engine } from './calc';
-import { adjustFormula, fromLocal, renameSheetInFormula, shiftFormula, FormulaError } from './formula';
+import { adjustFormula, fromLocal, quoteSheet, renameName, renameSheetInFormula, shiftFormula, FormulaError } from './formula';
 import { parseInput, isDateFormat, dateToSerial, serialToParts, formatValue } from './numfmt';
 import { matchCrit } from './cond';
 import { computePivot, pivotSource, pivotWidths } from './pivot';
@@ -16,9 +16,15 @@ interface Step {
   /** Modifications de structure : la feuille entière (ou la liste des feuilles) avant et après. */
   sheets?: { before: [Sheet, Sheet][]; after: [Sheet, Sheet][] };
   sheetState?: { sheet: Sheet; before: Sheet; after: Sheet }[];
+  names?: { before: DefinedName[]; after: DefinedName[] };
   selBefore: Selection; selAfter?: Selection;
 }
 export interface Selection { r: number; c: number; range: Range }
+
+/** Modification refusée : la feuille (ou la cellule) est protégée. */
+export class ProtectedError extends Error {}
+/** Groupe de lignes ou de colonnes du plan. */
+export interface OutlineGroup { from: number; to: number; level: number; folded: boolean }
 
 const cloneCell = (c?: Cell): Cell | undefined => (c ? { ...c, s: c.s ? { ...c.s } : undefined } : undefined);
 
@@ -34,6 +40,10 @@ export class SpreadDoc {
   rev = 0;
   /** Appelé après chaque modification (redessin, barre d'état, document modifié). */
   onChange: () => void = () => {};
+  /** Appelé quand une modification est refusée par la protection de la feuille. */
+  onProtected: () => void = () => {};
+  /** Vrai pendant une opération qui a le droit de tout modifier (protection elle-même, tri autorisé…). */
+  private free = false;
 
   constructor(wb = new Workbook()) {
     this.wb = wb;
@@ -50,10 +60,25 @@ export class SpreadDoc {
   change(label: string, fn: () => void): void {
     if (this.tx) { fn(); return; }
     this.tx = { label, cells: [], selBefore: structuredClone(this.sel) };
-    try { fn(); } finally {
-      const step = this.tx;
+    const names = this.wb.names, before = JSON.stringify(names), active = this.active;
+    let refused = false;
+    try { fn(); } catch (e) {
+      if (!(e instanceof ProtectedError)) throw e;
+      refused = true;
+    } finally {
+      const step = this.tx!;
       this.tx = null;
-      if (step.cells.length || step.sheets || step.sheetState?.length) {
+      this.free = false;
+      if (JSON.stringify(this.wb.names) !== before) step.names = { before: names, after: this.wb.names };
+      if (refused) {
+        this.revert(step, 'before');
+        this.active = active;
+        this.sel = step.selBefore;
+        this.engine.recalc();
+        this.onProtected();
+        return;
+      }
+      if (step.cells.length || step.sheets || step.sheetState?.length || step.names) {
         step.selAfter = structuredClone(this.sel);
         this.undoStack.push(step);
         if (this.undoStack.length > 200) this.undoStack.shift();
@@ -65,10 +90,27 @@ export class SpreadDoc {
     }
   }
 
+  /** La cellule peut-elle être modifiée (feuille non protégée, ou cellule déverrouillée) ? */
+  editable(r: number, c: number, s = this.sheet): boolean {
+    const m = s.mergeAt(r, c);
+    return !s.protect || !!s.get(m?.r1 ?? r, m?.c1 ?? c)?.s?.unlocked;
+  }
+  allowed(p: Permission, s = this.sheet): boolean { return !s.protect || s.protect.allow.includes(p); }
+  private need(s: Sheet, p?: Permission): void { if (s.protect && !this.free && !(p && s.protect.allow.includes(p))) throw new ProtectedError(); }
+
   /** Écrit une cellule (undefined l'efface) en mémorisant l'état précédent. */
   write(sheet: Sheet, r: number, c: number, cell: Cell | undefined, note: 'keep' | 'replace' = 'keep'): void {
     const key = Sheet.key(r, c);
     const before = sheet.cells.get(key);
+    // Valeur étalée par une formule voisine : changer la mise en forme ne la transforme pas en saisie.
+    if (before?.sp !== undefined && cell && cell.f === undefined && cell.v === before.v) cell = { ...cell, v: null };
+    if (cell?.sp !== undefined) { cell = { ...cell }; delete cell.sp; }
+    if (sheet.protect && !this.free) {
+      const same = before?.sp !== undefined ? (cell?.v ?? null) === null && cell?.f === undefined : (cell?.v ?? null) === (before?.v ?? null) && cell?.f === before?.f || (cell?.f !== undefined && cell.f === before?.f);
+      if (!same) { if (!this.editable(r, c, sheet)) throw new ProtectedError(); }
+      else if (styleKey(cell?.s) !== styleKey(before?.s)) this.need(sheet, 'formatCells');
+      else if (cell && 'n' in cell && cell.n !== before?.n && !this.editable(r, c, sheet)) this.need(sheet, 'objects');
+    }
     // Le commentaire reste sur la cellule quand on change sa valeur ou son format (sauf si la cellule entière est remplacée).
     if (note === 'keep' && before?.n !== undefined && !(cell && 'n' in cell)) cell = { ...(cell ?? { v: null }), n: before.n };
     if (cell && cell.n === undefined) delete cell.n;
@@ -82,8 +124,9 @@ export class SpreadDoc {
   }
 
   /** Modification de structure d'une feuille : elle est mémorisée entièrement. */
-  private structural(sheet: Sheet, fn: () => void): void {
+  private structural(sheet: Sheet, fn: () => void, perm?: Permission | 'view'): void {
     if (!this.tx) throw new Error('hors transaction');
+    if (perm !== 'view') this.need(sheet, perm);
     let entry = this.tx.sheetState?.find((s) => s.sheet === sheet);
     if (!entry) {
       entry = { sheet, before: sheet.clone(), after: sheet };
@@ -120,6 +163,17 @@ export class SpreadDoc {
   private travel(from: Step[], to: Step[], side: 'before' | 'after'): void {
     const step = from.pop();
     if (!step) return;
+    this.revert(step, side);
+    const sel = side === 'before' ? step.selBefore : step.selAfter ?? step.selBefore;
+    this.sel = structuredClone(sel);
+    to.push(step);
+    this.engine.recalc();
+    this.rev++;
+    this.onChange();
+  }
+  /** Remet le classeur dans l'état d'avant ou d'après une étape. */
+  private revert(step: Step, side: 'before' | 'after'): void {
+    if (step.names) this.wb.names = structuredClone(step.names[side]);
     if (step.sheets) {
       if (side === 'before') step.sheets.after = this.wb.sheets.map((s) => [s, s.clone()]);
       const target = side === 'before' ? step.sheets.before : step.sheets.after;
@@ -136,12 +190,6 @@ export class SpreadDoc {
         if (c) p.sheet.cells.set(p.key, c); else p.sheet.cells.delete(p.key);
       }
     }
-    const sel = side === 'before' ? step.selBefore : step.selAfter ?? step.selBefore;
-    this.sel = structuredClone(sel);
-    to.push(step);
-    this.engine.recalc();
-    this.rev++;
-    this.onChange();
   }
 
   // ---------- Saisie ----------
@@ -266,19 +314,19 @@ export class SpreadDoc {
 
   setColWidth(cols: number[], w: number): void {
     const s = this.sheet;
-    this.change($L('Largeur de colonne'), () => this.structural(s, () => { const repin = pinPictures(s); for (const c of cols) { if (w === DEFAULT_COL_W) s.colW.delete(c); else s.colW.set(c, Math.max(0, Math.round(w))); } repin(); }));
+    this.change($L('Largeur de colonne'), () => this.structural(s, () => { const repin = pinPictures(s); for (const c of cols) { if (w === DEFAULT_COL_W) s.colW.delete(c); else s.colW.set(c, Math.max(0, Math.round(w))); if (w > 0) s.foldedCols.delete(c); } repin(); }, 'formatColumns'));
   }
   setRowHeight(rows: number[], h: number): void {
     const s = this.sheet;
-    this.change($L('Hauteur de ligne'), () => this.structural(s, () => { const repin = pinPictures(s); for (const r of rows) { if (h === DEFAULT_ROW_H) s.rowH.delete(r); else s.rowH.set(r, Math.max(0, Math.round(h))); } repin(); }));
+    this.change($L('Hauteur de ligne'), () => this.structural(s, () => { const repin = pinPictures(s); for (const r of rows) { if (h === DEFAULT_ROW_H) s.rowH.delete(r); else s.rowH.set(r, Math.max(0, Math.round(h))); if (h > 0) s.foldedRows.delete(r); } repin(); }, 'formatRows'));
   }
   freeze(rows: number, cols: number): void {
     const s = this.sheet;
-    this.change($L('Figer les volets'), () => this.structural(s, () => { s.frozenRows = rows; s.frozenCols = cols; }));
+    this.change($L('Figer les volets'), () => this.structural(s, () => { s.frozenRows = rows; s.frozenCols = cols; }, 'view'));
   }
   setGridlines(on: boolean): void {
     const s = this.sheet;
-    this.change($L('Quadrillage'), () => this.structural(s, () => { s.gridlines = on; }));
+    this.change($L('Quadrillage'), () => this.structural(s, () => { s.gridlines = on; }, 'view'));
   }
 
   // ---------- Lignes et colonnes ----------
@@ -286,7 +334,7 @@ export class SpreadDoc {
   remove(axis: 'row' | 'col', at: number, count: number): void { this.shiftLines(axis, at, -count, $L('Supprimer')); }
   private shiftLines(axis: 'row' | 'col', at: number, count: number, label: string): void {
     const target = this.sheet;
-    this.change(label, () => this.allSheets(() => {
+    this.change(label, () => { this.need(target, axis === 'row' ? (count > 0 ? 'insertRows' : 'deleteRows') : count > 0 ? 'insertColumns' : 'deleteColumns'); this.allSheets(() => {
       const repin = pinPictures(target);
       // Toutes les formules du classeur qui visent cette feuille suivent.
       for (const s of this.wb.sheets) {
@@ -294,7 +342,20 @@ export class SpreadDoc {
         for (const ch of s.charts) ch.data = adjustFormula(ch.data, s.name, target.name, axis, at, count);
         for (const v of s.validations) if (v.source) v.source = adjustFormula(v.source, s.name, target.name, axis, at, count);
         for (const p of s.pivots) p.source = adjustFormula(p.source, s.name, target.name, axis, at, count);
+        for (const p of s.sparklines) p.data = adjustFormula(p.data, s.name, target.name, axis, at, count);
       }
+      this.wb.names = this.wb.names.map((n) => ({ ...n, ref: adjustFormula(n.ref, n.sheet ?? '', target.name, axis, at, count) }));
+      const shift = (x: number) => (x < at ? x : count > 0 || x >= at - count ? x + count : -1);
+      target.sparklines = target.sparklines.flatMap((p) => { const n = shift(axis === 'row' ? p.r : p.c); return n < 0 ? [] : [axis === 'row' ? { ...p, r: n } : { ...p, c: n }]; });
+      target.printArea = target.printArea.flatMap((a) => shiftRange(a, axis, at, count) ?? []);
+      if (axis === 'row' && target.page.titleRows) { const t = shiftRange({ ...target.page.titleRows, c1: 0, c2: 0 }, axis, at, count); target.page = { ...target.page, titleRows: t ? { r1: t.r1, r2: t.r2 } : undefined }; }
+      const levels = axis === 'row' ? target.rowLevel : target.colLevel, folded = axis === 'row' ? target.foldedRows : target.foldedCols;
+      const nextLevels = new Map<number, number>();
+      for (const [x, l] of levels) { const n = shift(x); if (n >= 0) nextLevels.set(n, l); }
+      // Ligne insérée au milieu d'un groupe : elle en fait partie.
+      if (count > 0) { const l = Math.min(levels.get(at - 1) ?? 0, levels.get(at) ?? 0); if (l) for (let k = 0; k < count; k++) nextLevels.set(at + k, l); }
+      const nextFolded = new Set([...folded].map(shift).filter((x) => x >= 0));
+      if (axis === 'row') { target.rowLevel = nextLevels; target.foldedRows = nextFolded; } else { target.colLevel = nextLevels; target.foldedCols = nextFolded; }
       // Règles, listes et filtre de la feuille suivent les lignes ou colonnes.
       const move = <T extends { range: Range }>(list: T[]) => list.flatMap((x) => { const g = shiftRange(x.range, axis, at, count); return g ? [{ ...x, range: g }] : []; });
       target.cond = move(target.cond);
@@ -342,7 +403,7 @@ export class SpreadDoc {
         return [axis === 'row' ? { ...m, r1: na, r2: nb } : { ...m, c1: na, c2: nb }];
       });
       repin({ axis, at, count });
-    }));
+    }); });
   }
 
   // ---------- Feuilles ----------
@@ -367,7 +428,9 @@ export class SpreadDoc {
         for (const ch of s.charts) ch.data = renameSheetInFormula(ch.data, old, name);
         for (const v of s.validations) if (v.source) v.source = renameSheetInFormula(v.source, old, name);
         for (const p of s.pivots) p.source = renameSheetInFormula(p.source, old, name);
+        for (const p of s.sparklines) p.data = renameSheetInFormula(p.data, old, name);
       }
+      this.wb.names = this.wb.names.map((n) => ({ ...n, ref: renameSheetInFormula(n.ref, old, name), ...(n.sheet?.toLowerCase() === old.toLowerCase() ? { sheet: name } : {}) }));
       this.wb.sheets[i].name = name;
     }));
     return null;
@@ -375,7 +438,8 @@ export class SpreadDoc {
   deleteSheet(i: number): void {
     if (this.wb.sheets.length < 2) return;
     this.change($L('Supprimer la feuille'), () => this.allSheets(() => {
-      this.wb.sheets.splice(i, 1);
+      const [gone] = this.wb.sheets.splice(i, 1);
+      this.wb.names = this.wb.names.filter((n) => n.sheet?.toLowerCase() !== gone.name.toLowerCase());
       this.active = Math.min(this.active, this.wb.sheets.length - 1);
     }));
   }
@@ -392,6 +456,7 @@ export class SpreadDoc {
     let n = 2;
     while (this.wb.sheet(`${this.wb.sheets[i].name} (${n})`)) n++;
     copy.name = `${this.wb.sheets[i].name} (${n})`.slice(0, 31);
+    for (const x of [...copy.charts, ...copy.sparklines]) x.data = renameSheetInFormula(x.data, this.wb.sheets[i].name, copy.name);
     this.addSheet(i + 1, copy);
   }
 
@@ -454,7 +519,7 @@ export class SpreadDoc {
     this.change(range ? $L('Filtrer') : $L('Retirer le filtre'), () => this.structural(s, () => {
       s.autoFilter = range ? { range: norm(range), cols: {} } : undefined;
       s.filtered.clear();
-    }));
+    }, 'autoFilter'));
   }
   /** Critère d'une colonne du filtre (null : tout afficher). */
   filterColumn(c: number, crit: FilterCrit | null, r2?: number): void {
@@ -465,17 +530,17 @@ export class SpreadDoc {
       if (r2 !== undefined && r2 > af.range.r2) af.range.r2 = r2;
       if (crit) af.cols[c] = crit; else delete af.cols[c];
       applyFilter(s);
-    }));
+    }, 'autoFilter'));
   }
   clearFilters(): void {
     const s = this.sheet;
     if (!s.autoFilter) return;
-    this.change($L('Effacer les filtres'), () => this.structural(s, () => { s.autoFilter!.cols = {}; s.filtered.clear(); }));
+    this.change($L('Effacer les filtres'), () => this.structural(s, () => { s.autoFilter!.cols = {}; s.filtered.clear(); }, 'autoFilter'));
   }
   reapplyFilter(): void {
     const s = this.sheet;
     if (!s.autoFilter) return;
-    this.change($L('Réappliquer le filtre'), () => this.structural(s, () => applyFilter(s)));
+    this.change($L('Réappliquer le filtre'), () => this.structural(s, () => applyFilter(s), 'autoFilter'));
   }
 
   // ---------- Mise en forme conditionnelle ----------
@@ -523,14 +588,14 @@ export class SpreadDoc {
   // ---------- Graphiques ----------
   addChart(ch: Chart): void {
     const s = this.sheet;
-    this.change($L('Insérer un graphique'), () => this.structural(s, () => { s.charts.push(structuredClone(ch)); }));
+    this.change($L('Insérer un graphique'), () => this.structural(s, () => { s.charts.push(structuredClone(ch)); }, 'objects'));
   }
   /** Modifie un graphique ou une image (position, taille, réglages). */
   updateChart(id: string, patch: Partial<Chart> | Partial<Picture>, label = $L('Modifier le graphique')): void {
     const s = this.sheet;
     const obj = s.charts.find((x) => x.id === id) ?? s.images.find((x) => x.id === id);
     if (!obj) return;
-    this.change(label, () => this.structural(s, () => { Object.assign(obj, structuredClone(patch)); }));
+    this.change(label, () => this.structural(s, () => { Object.assign(obj, structuredClone(patch)); }, 'objects'));
   }
   removeChart(id: string): void {
     const s = this.sheet;
@@ -538,7 +603,7 @@ export class SpreadDoc {
     this.change(pic ? $L('Supprimer l’image') : $L('Supprimer le graphique'), () => this.structural(s, () => {
       s.charts = s.charts.filter((x) => x.id !== id);
       s.images = s.images.filter((x) => x.id !== id);
-    }));
+    }, 'objects'));
   }
   /** Modifie des images de tout le classeur en une seule étape (compression). */
   updatePictures(patches: Map<string, Partial<Picture>>, label: string): void {
@@ -548,7 +613,7 @@ export class SpreadDoc {
   }
   addImage(p: Picture): void {
     const s = this.sheet;
-    this.change($L('Insérer une image'), () => this.structural(s, () => { s.images.push({ ...p }); }));
+    this.change($L('Insérer une image'), () => this.structural(s, () => { s.images.push({ ...p }); }, 'objects'));
   }
 
   // ---------- Tableaux croisés dynamiques ----------
@@ -595,6 +660,112 @@ export class SpreadDoc {
   }
   pivotAt(r: number, c: number, s = this.sheet): Pivot | undefined {
     return s.pivots.find((p) => p.area && r >= p.area.r1 && r <= p.area.r2 && c >= p.area.c1 && c <= p.area.c2);
+  }
+
+  // ---------- Noms ----------
+  /** Crée ou modifie un nom ; `old` est le nom actuel (dont les formules suivent le changement). */
+  setName(n: DefinedName, old?: DefinedName): void {
+    this.change($L('Définir un nom'), () => this.allSheets(() => {
+      const same = (a: DefinedName, b: DefinedName) => a.name.toLowerCase() === b.name.toLowerCase() && (a.sheet ?? '').toLowerCase() === (b.sheet ?? '').toLowerCase();
+      const list = this.wb.names.filter((x) => !same(x, n) && !(old && same(x, old)));
+      if (old && old.name !== n.name) {
+        for (const s of this.wb.sheets) for (const cell of s.cells.values()) if (cell.f !== undefined) cell.f = renameName(cell.f, old.name, n.name);
+        for (const x of list) x.ref = renameName(x.ref, old.name, n.name);
+      }
+      this.wb.names = [...list, { ...n }].sort((a, b) => a.name.localeCompare(b.name));
+    }));
+  }
+  removeName(n: DefinedName): void {
+    this.change($L('Supprimer le nom'), () => { this.wb.names = this.wb.names.filter((x) => !(x.name === n.name && x.sheet === n.sheet)); });
+  }
+  /** Référence absolue d'une plage (« Feuil1!$B$2:$B$9 »). */
+  absolute(range: Range, s = this.sheet): string {
+    const g = norm(range), cell = (r: number, c: number) => `$${colName(c)}$${r + 1}`;
+    return `${quoteSheet(s.name)}!${cell(g.r1, g.c1)}${g.r1 === g.r2 && g.c1 === g.c2 ? '' : `:${cell(g.r2, g.c2)}`}`;
+  }
+
+  // ---------- Protection ----------
+  setProtection(p: Protection | undefined, s = this.sheet): void {
+    this.change(p ? $L('Protéger la feuille') : $L('Ôter la protection'), () => { this.free = true; this.structural(s, () => { s.protect = p && structuredClone(p); }); });
+  }
+  lockCells(range: Range, locked: boolean): void { this.style(range, { unlocked: locked ? undefined : true }, locked ? $L('Verrouiller les cellules') : $L('Déverrouiller les cellules')); }
+
+  // ---------- Impression ----------
+  setPrintArea(areas: Range[]): void {
+    const s = this.sheet;
+    this.change($L('Zone d’impression'), () => this.structural(s, () => { s.printArea = areas.map(norm); }, 'view'));
+  }
+  setPageLayout(patch: Partial<PageLayout>): void {
+    const s = this.sheet;
+    this.change($L('Mise en page'), () => this.structural(s, () => { s.page = { ...s.page, ...patch }; for (const k of Object.keys(s.page) as (keyof PageLayout)[]) if (s.page[k] === undefined) delete s.page[k]; }, 'view'));
+  }
+
+  // ---------- Plan (grouper, replier) ----------
+  /** Groupes de lignes ou de colonnes, du plus large au plus fin. */
+  outline(axis: 'row' | 'col', s = this.sheet): OutlineGroup[] {
+    const levels = axis === 'row' ? s.rowLevel : s.colLevel, folded = axis === 'row' ? s.foldedRows : s.foldedCols;
+    if (!levels.size) return [];
+    const keys = [...levels.keys()].sort((a, b) => a - b), max = Math.max(...levels.values());
+    const out: OutlineGroup[] = [];
+    for (let l = 1; l <= max; l++) {
+      let from = -1, prev = -2;
+      const close = () => { if (from < 0) return; let f = true; for (let i = from; i <= prev; i++) if (!folded.has(i)) { f = false; break; } out.push({ from, to: prev, level: l, folded: f }); from = -1; };
+      for (const k of keys) { if (levels.get(k)! < l) { close(); continue; } if (k !== prev + 1 || from < 0) { close(); from = k; } prev = k; }
+      close();
+    }
+    return out;
+  }
+  group(axis: 'row' | 'col', from: number, to: number, delta: 1 | -1): void {
+    const s = this.sheet;
+    this.change(delta > 0 ? $L('Grouper') : $L('Dissocier'), () => this.structural(s, () => {
+      const levels = axis === 'row' ? s.rowLevel : s.colLevel, folded = axis === 'row' ? s.foldedRows : s.foldedCols;
+      for (let i = from; i <= to; i++) { const l = Math.min(7, Math.max(0, (levels.get(i) ?? 0) + delta)); if (l) levels.set(i, l); else { levels.delete(i); folded.delete(i); } }
+    }));
+  }
+  /** Replie ou déplie un groupe. */
+  fold(axis: 'row' | 'col', g: { from: number; to: number }, folded: boolean): void {
+    const s = this.sheet;
+    this.change(folded ? $L('Replier le groupe') : $L('Déplier le groupe'), () => this.structural(s, () => {
+      const repin = pinPictures(s), set = axis === 'row' ? s.foldedRows : s.foldedCols;
+      for (let i = g.from; i <= g.to; i++) if (folded) set.add(i); else set.delete(i);
+      repin();
+    }, 'view'));
+  }
+  /** Affiche le plan jusqu'à un niveau donné (0 : tout replier). */
+  showLevel(axis: 'row' | 'col', level: number): void {
+    const s = this.sheet;
+    this.change($L('Afficher le niveau'), () => this.structural(s, () => {
+      const repin = pinPictures(s), levels = axis === 'row' ? s.rowLevel : s.colLevel, set = axis === 'row' ? s.foldedRows : s.foldedCols;
+      set.clear();
+      for (const [i, l] of levels) if (l > level) set.add(i);
+      repin();
+    }, 'view'));
+  }
+
+  // ---------- Graphiques sparkline ----------
+  setSparklines(list: Sparkline[], clear?: Range): void {
+    const s = this.sheet;
+    this.change($L('Graphiques sparkline'), () => this.structural(s, () => {
+      const g = clear && norm(clear);
+      s.sparklines = s.sparklines.filter((x) => !(g && x.r >= g.r1 && x.r <= g.r2 && x.c >= g.c1 && x.c <= g.c2) && !list.some((y) => y.r === x.r && y.c === x.c)).concat(structuredClone(list));
+    }, 'objects'));
+  }
+
+  // ---------- Convertir (texte en colonnes) ----------
+  /** Répartit le texte de la première colonne de la plage ; renvoie le nombre de colonnes remplies. */
+  splitText(range: Range, cut: (t: string) => string[]): number {
+    const g = norm(range), s = this.sheet;
+    let width = 0;
+    this.change($L('Convertir'), () => {
+      for (let r = g.r1; r <= Math.min(g.r2, Math.max(s.used().rows, g.r1)); r++) {
+        const cell = s.get(r, g.c1);
+        if (!cell || cell.f !== undefined || cell.v === null || typeof cell.v !== 'string') continue;
+        const parts = cut(cell.v);
+        width = Math.max(width, parts.length);
+        parts.forEach((p, j) => this.input(r, g.c1 + j, p.trim()));
+      }
+    });
+    return width;
   }
 
   // ---------- Commentaires ----------
@@ -680,6 +851,8 @@ function restoreSheet(ref: Sheet, data: Sheet, withName = true): void {
   ref.cells = c.cells; ref.colW = c.colW; ref.rowH = c.rowH; ref.merges = c.merges;
   ref.frozenRows = c.frozenRows; ref.frozenCols = c.frozenCols; ref.gridlines = c.gridlines;
   ref.autoFilter = c.autoFilter; ref.filtered = c.filtered; ref.cond = c.cond; ref.validations = c.validations; ref.charts = c.charts; ref.images = c.images; ref.pivots = c.pivots;
+  ref.protect = c.protect; ref.printArea = c.printArea; ref.page = c.page; ref.sparklines = c.sparklines;
+  ref.rowLevel = c.rowLevel; ref.colLevel = c.colLevel; ref.foldedRows = c.foldedRows; ref.foldedCols = c.foldedCols;
   if (withName) ref.name = c.name;
 }
 

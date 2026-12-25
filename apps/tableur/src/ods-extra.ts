@@ -1,6 +1,6 @@
 // Classeurs OpenDocument : mise en forme conditionnelle (extension calcext de LibreOffice) et graphiques (objets intégrés).
 // SPDX-License-Identifier: MPL-2.0
-import { Sheet, colName, colIndex, type CondRule, type CondOp, type Style, type Chart, type ChartKind, type Range } from './model';
+import { Sheet, colName, colIndex, type CondRule, type CondOp, type Style, type Chart, type ChartKind, type TrendKind, type Range } from './model';
 import { esc, parseXml, kids, kid, all } from './xlsx';
 import { enFormulaToOdf, odfFormulaToEn } from './ods';
 import { quoteSheet } from './formula';
@@ -182,6 +182,7 @@ function parseCondition(v: string): Omit<CondRule, 'range'> | null {
 
 // ---------- Graphiques (objets OpenDocument intégrés) ----------
 const CLASS: Record<ChartKind, string> = { col: 'bar', bar: 'bar', line: 'line', area: 'area', pie: 'circle', doughnut: 'ring', scatter: 'scatter' };
+const REGRESSION: Record<TrendKind, string> = { linear: 'linear', exp: 'exponential', log: 'logarithmic', poly: 'polynomial', avg: 'moving-average' };
 const pxCm = (px: number) => `${(px * 2.54 / 96).toFixed(3)}cm`;
 
 /** Contenu de l'objet graphique (Object N/content.xml) : plages de la feuille et données en cache. */
@@ -213,9 +214,18 @@ export function chartObjectXml(ch: Chart, s: Sheet, engine: Engine, look?: Chart
   const axes = pie ? `<chart:axis chart:dimension="x">${catAddr ? `<chart:categories table:cell-range-address="${esc(catAddr)}"/>` : ''}</chart:axis><chart:axis chart:dimension="y"/>` :
     `<chart:axis chart:dimension="x" chart:name="primary-x" chart:style-name="ax">${catAddr && ch.kind !== 'scatter' ? `<chart:categories table:cell-range-address="${esc(catAddr)}"/>` : ''}</chart:axis>` +
     '<chart:axis chart:dimension="y" chart:name="primary-y" chart:style-name="ax"><chart:grid chart:class="major" chart:style-name="gr"/></chart:axis>';
-  const sers = series.map((sr, i) => `<chart:series chart:style-name="s${i}" chart:values-cell-range-address="${esc(addr(sr.ref))}"${sr.nameRef ? ` chart:label-cell-address="${esc(addr(sr.nameRef))}"` : ''} chart:class="chart:${CLASS[ch.kind]}">` +
+  const asLine = new Set(ch.kind === 'col' ? ch.lines ?? [] : []);
+  const onRight = new Set(['col', 'line', 'area'].includes(ch.kind) && !ch.stacked ? (ch.secondary ?? []).filter((i) => i < series.length) : []);
+  const axes2 = onRight.size ? '<chart:axis chart:dimension="y" chart:name="secondary-y" chart:style-name="ax"/>' : '';
+  const trend = (i: number) => {
+    const t = pie ? undefined : ch.trends?.[i];
+    if (!t) return '';
+    styles.push(`<style:style style:name="t${i}" style:family="chart"><style:chart-properties chart:regression-type="${REGRESSION[t]}"${t === 'poly' ? ' loext:regression-max-degree="2" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"' : ''}/><style:graphic-properties svg:stroke-color="${series[i].color}" svg:stroke-width="0.05cm"/></style:style>`);
+    return `<chart:regression-curve chart:style-name="t${i}"/>`;
+  };
+  const sers = series.map((sr, i) => `<chart:series chart:style-name="s${i}"${axes2 ? ` chart:attached-axis="${onRight.has(i) ? 'secondary-y' : 'primary-y'}"` : ''} chart:values-cell-range-address="${esc(addr(sr.ref))}"${sr.nameRef ? ` chart:label-cell-address="${esc(addr(sr.nameRef))}"` : ''} chart:class="chart:${asLine.has(i) ? 'line' : CLASS[ch.kind]}">` +
     (ch.kind === 'scatter' && catAddr ? `<chart:domain table:cell-range-address="${esc(catAddr)}"/>` : '') +
-    (pie ? cats.map((_, k) => `<chart:data-point chart:style-name="p${k}"/>`).join('') : `<chart:data-point chart:repeated="${Math.max(1, cats.length)}"/>`) +
+    (pie ? cats.map((_, k) => `<chart:data-point chart:style-name="p${k}"/>`).join('') : trend(i) + `<chart:data-point chart:repeated="${Math.max(1, cats.length)}"/>`) +
     '</chart:series>').join('');
   // Table locale : copie des données (utilisée si le classeur n'est pas disponible).
   const cell = (v: string | number | null) => (typeof v === 'number' ? `<table:table-cell office:value-type="float" office:value="${v}"><text:p>${v}</text:p></table:table-cell>` : `<table:table-cell office:value-type="string"><text:p>${esc(String(v ?? ''))}</text:p></table:table-cell>`);
@@ -232,7 +242,7 @@ export function chartObjectXml(ch: Chart, s: Sheet, engine: Engine, look?: Chart
     (ch.title ? `<chart:title chart:style-name="ti"><text:p>${esc(ch.title)}</text:p></chart:title>` : '') +
     (legendPos === 'none' ? '' : `<chart:legend chart:legend-position="${legendPos === 'right' ? 'end' : legendPos}" style:legend-expansion="balanced"${look ? ' chart:style-name="le"' : ''}/>`) +
     `<chart:plot-area chart:style-name="pa" table:cell-range-address="${esc(range)}" chart:data-source-has-labels="both" chart:table-number-list="0">` +
-    axes + sers + '</chart:plot-area>' + local + '</chart:chart></office:chart></office:body></office:document-content>';
+    axes + axes2 + sers + '</chart:plot-area>' + local + '</chart:chart></office:chart></office:body></office:document-content>';
 }
 
 /** Objet graphique ODF → graphique de la feuille (type, titre, plage de données). */
@@ -274,7 +284,17 @@ export function readChartObject(xml: string, fallbackSheet: string): Omit<Chart,
   const byRows = !!fv && fv.g.r1 === fv.g.r2 && fv.g.c2 > fv.g.c1;
   const sp = first ? styleProps(at(first, 'chart', 'style-name')) : undefined;
   const dl = at(sp, 'chart', 'data-label-number');
+  // Graphique combiné, axe de droite et tendances.
+  const list = kids(plot, 'series'), lines: number[] = [], secondary: number[] = [], trends: Record<number, TrendKind> = {};
+  list.forEach((sr, i) => {
+    if (kind === 'col' && at(sr, 'chart', 'class') === 'chart:line') lines.push(i);
+    if (at(sr, 'chart', 'attached-axis') === 'secondary-y') secondary.push(i);
+    const rc = kids(sr, 'regression-curve')[0], type = rc && at(styleProps(at(rc, 'chart', 'style-name')), 'chart', 'regression-type');
+    const t = Object.entries(REGRESSION).find(([, v]) => v === type)?.[0];
+    if (t) trends[i] = t as TrendKind;
+  });
   return {
+    ...(lines.length ? { lines } : {}), ...(secondary.length && secondary.length < list.length ? { secondary } : {}), ...(Object.keys(trends).length ? { trends } : {}),
     kind, data: englishRef(sheet, g), byRows: byRows || undefined, title, stacked: stacked || undefined,
     legend: !legendEl ? 'none' : lp === 'end' ? 'right' : lp === 'top' ? 'top' : 'bottom',
     labels: dl && dl !== 'none' ? true : undefined,

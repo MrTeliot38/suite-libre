@@ -4,7 +4,7 @@ import { dec, locale } from '@suite/ui/i18n';
 import { drawingMlFx, type PicFx } from '@suite/ui';
 import {
   Sheet, colName, parseCellName, norm, type Range, type Style, type CondRule, type CondOp, type FilterCrit,
-  type Validation, type ValidKind, type Chart, type ChartKind,
+  type Validation, type ValidKind, type Chart, type ChartKind, type TrendKind, type Sparkline, type Permission, type DefinedName,
 } from './model';
 import { esc, kids, kid, all, attr, readColor, argb, toFileFormula, fromFileFormula, parseXml } from './xlsx';
 import { applyFilter } from './doc';
@@ -158,6 +158,8 @@ function richTitle(t: string, look?: { sz: number; ink: string }): string {
   return `<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="0">${fill}</a:defRPr></a:pPr><a:r><a:rPr lang="${locale}" sz="${size}" b="0">${fill}</a:rPr><a:t>${esc(t)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>`;
 }
 
+const TREND_OUT: Record<TrendKind, string> = { linear: 'linear', exp: 'exp', log: 'log', poly: 'poly', avg: 'movingAvg' };
+const TREND_IN: Record<string, TrendKind> = { linear: 'linear', exp: 'exp', log: 'log', poly: 'poly', movingAvg: 'avg', power: 'exp' };
 /** Réglages propres aux présentations : couleurs du thème, taille du texte en points, classeur joint. */
 export interface ChartXmlLook { data: ChartData; palette: string[]; text: string; grid: string; size: number; font: string; tail?: string }
 /** XML d'un graphique (DrawingML), avec les valeurs en cache pour les lecteurs qui ne recalculent pas. */
@@ -174,21 +176,31 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine, look?: ChartXm
   const dLbls = labels
     ? `<c:dLbls><c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr><c:showLegendKey val="0"/><c:showVal val="${pie ? 0 : 1}"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${pie ? 1 : 0}"/><c:showBubbleSize val="0"/>${pie ? '<c:showLeaderLines val="1"/>' : ''}</c:dLbls>`
     : '';
-  const sers = series.map((s, i) => {
+  const asLine = new Set(ch.kind === 'col' ? ch.lines ?? [] : []);
+  const onRight = new Set(['col', 'line', 'area'].includes(ch.kind) && !ch.stacked ? (ch.secondary ?? []).filter((i) => i < series.length) : []);
+  if (onRight.size === series.length) onRight.clear();
+  const trend = (i: number, color: string) => {
+    const t = ['col', 'line', 'area', 'scatter'].includes(ch.kind) && !(ch.stacked && ch.kind !== 'line') ? ch.trends?.[i] : undefined;
+    return t ? `<c:trendline><c:spPr><a:ln w="19050" cap="rnd"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:prstDash val="sysDot"/></a:ln></c:spPr><c:trendlineType val="${TREND_OUT[t]}"/>${t === 'poly' ? '<c:order val="2"/>' : t === 'avg' ? '<c:period val="2"/>' : ''}<c:dispRSqr val="0"/><c:dispEq val="0"/></c:trendline>` : '';
+  };
+  const serList = series.map((s, i) => {
+    const kind = asLine.has(i) ? 'line' : ch.kind;
     const tx = s.nameRef ? `<c:tx><c:strRef><c:f>${esc(s.nameRef)}</c:f>${strCache([s.name])}</c:strRef></c:tx>` : `<c:tx><c:v>${esc(s.name)}</c:v></c:tx>`;
     const color = s.color.replace('#', '').toUpperCase();
     let sp = `<c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr>`;
-    if (ch.kind === 'line') sp = `<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr></c:marker>`;
+    if (kind === 'line') sp = `<c:spPr><a:ln w="28575" cap="rnd"><a:solidFill><a:srgbClr val="${color}"/></a:solidFill><a:round/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr></c:marker>`;
     if (ch.kind === 'scatter') sp = `<c:spPr><a:ln w="25400"><a:noFill/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="6"/><c:spPr><a:solidFill><a:srgbClr val="${color}"/></a:solidFill></c:spPr></c:marker>`;
     if (pie) sp = cats.map((_, k) => `<c:dPt><c:idx val="${k}"/><c:bubble3D val="0"/><c:spPr><a:solidFill><a:srgbClr val="${palette[k % palette.length].slice(1)}"/></a:solidFill><a:ln w="19050"><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill></a:ln></c:spPr></c:dPt>`).join('');
     const val = `<c:numRef><c:f>${esc(s.ref ?? '')}</c:f>${numCache(s.values)}</c:numRef>`;
     if (ch.kind === 'scatter') {
       const xs = data?.xs ? `<c:xVal><c:numRef><c:f>${esc(data.catRef ?? '')}</c:f>${numCache(data.xs)}</c:numRef></c:xVal>` : '';
-      return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}${sp}${dLbls}${xs}<c:yVal>${val}</c:yVal><c:smooth val="0"/></c:ser>`;
+      return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}${sp}${dLbls}${trend(i, color)}${xs}<c:yVal>${val}</c:yVal><c:smooth val="0"/></c:ser>`;
     }
-    return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}${sp}${pie ? '' : ''}${dLbls}${catXml}<c:val>${val}</c:val>${ch.kind === 'line' ? '<c:smooth val="0"/>' : ''}</c:ser>`;
-  }).join('');
-  const axIds = '<c:axId val="500000001"/><c:axId val="500000002"/>';
+    return `<c:ser><c:idx val="${i}"/><c:order val="${i}"/>${tx}${sp}${kind === 'col' || kind === 'bar' ? '<c:invertIfNegative val="0"/>' : ''}${dLbls}${trend(i, color)}${catXml}<c:val>${val}</c:val>${kind === 'line' ? '<c:smooth val="0"/>' : ''}</c:ser>`;
+  });
+  const pick = (line: boolean, right: boolean) => serList.filter((_, i) => asLine.has(i) === line && onRight.has(i) === right).join('');
+  const sers = pick(false, false);
+  const axIds = '<c:axId val="500000001"/><c:axId val="500000002"/>', axIds2 = '<c:axId val="500000003"/><c:axId val="500000004"/>';
   const stacked = !!ch.stacked && ['col', 'bar', 'area'].includes(ch.kind);
   let plot = '';
   switch (ch.kind) {
@@ -200,6 +212,13 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine, look?: ChartXm
     case 'doughnut': plot = `<c:doughnutChart><c:varyColors val="1"/>${sers}<c:firstSliceAng val="0"/><c:holeSize val="50"/></c:doughnutChart>`; break;
     case 'scatter': plot = `<c:scatterChart><c:scatterStyle val="lineMarker"/><c:varyColors val="0"/>${sers}${axIds}</c:scatterChart>`; break;
   }
+  const lineGroup = (list: string, ids: string) => (list ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${list}<c:marker val="1"/>${ids}</c:lineChart>` : '');
+  if (asLine.size && !sers && !pick(false, true)) plot = '';
+  plot += lineGroup(pick(true, false), axIds);
+  const right = pick(false, true);
+  if (right) plot += ch.kind === 'line' ? lineGroup(right, axIds2) : ch.kind === 'area' ? `<c:areaChart><c:grouping val="standard"/><c:varyColors val="0"/>${right}${axIds2}</c:areaChart>`
+    : `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>${right}<c:gapWidth val="150"/>${axIds2}</c:barChart>`;
+  plot += lineGroup(pick(true, true), axIds2);
   const grid = `<c:majorGridlines><c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="${gridInk}"/></a:solidFill></a:ln></c:spPr></c:majorGridlines>`;
   const axLine = `<c:spPr><a:ln w="9525"><a:solidFill><a:srgbClr val="${look ? gridInk : 'BFBFBF'}"/></a:solidFill></a:ln></c:spPr>`;
   const txPr = `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${sz}"><a:solidFill><a:srgbClr val="${ink}"/></a:solidFill></a:defRPr></a:pPr><a:endParaRPr lang="${locale}"/></a:p></c:txPr>`;
@@ -210,11 +229,13 @@ export function chartXml(ch: Chart, sheet: Sheet, engine: Engine, look?: ChartXm
       `<c:valAx><c:axId val="500000002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/>${grid}${fmt}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr>${txPr}<c:crossAx val="500000001"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>`
     : `<c:catAx><c:axId val="500000001"/><c:scaling><c:orientation val="${horizontal ? 'maxMin' : 'minMax'}"/></c:scaling><c:delete val="0"/><c:axPos val="${horizontal ? 'l' : 'b'}"/><c:numFmt formatCode="General" sourceLinked="1"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>${axLine}${txPr}<c:crossAx val="500000002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>` +
       `<c:valAx><c:axId val="500000002"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${horizontal ? 'b' : 'l'}"/>${grid}${fmt}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr>${txPr}<c:crossAx val="500000001"/><c:crosses val="${horizontal ? 'max' : 'autoZero'}"/><c:crossBetween val="between"/></c:valAx>`;
+  const axes2 = onRight.size ? `<c:valAx><c:axId val="500000004"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="r"/>${fmt}<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr>${txPr}<c:crossAx val="500000003"/><c:crosses val="max"/><c:crossBetween val="between"/></c:valAx>` +
+    '<c:catAx><c:axId val="500000003"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="1"/><c:axPos val="b"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:crossAx val="500000004"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>' : '';
   const legendPos = ch.legend ?? (pie || series.length > 1 ? 'bottom' : 'none');
   const legend = legendPos === 'none' ? '' : `<c:legend><c:legendPos val="${legendPos === 'right' ? 'r' : legendPos === 'top' ? 't' : 'b'}"/><c:overlay val="0"/>${txPr}</c:legend>`;
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +
     `<c:chartSpace ${C_NS}><c:roundedCorners val="0"/><c:chart>${ch.title ? richTitle(ch.title, look && { sz: Math.round(sz * 1.4), ink }) + '<c:autoTitleDeleted val="0"/>' : '<c:autoTitleDeleted val="1"/>'}` +
-    `<c:plotArea><c:layout/>${plot}${axes}</c:plotArea>${legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>` +
+    `<c:plotArea><c:layout/>${plot}${axes}${axes2}</c:plotArea>${legend}<c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart>` +
     (look ? '<c:spPr><a:noFill/><a:ln><a:noFill/></a:ln></c:spPr>' : '<c:spPr><a:solidFill><a:srgbClr val="FFFFFF"/></a:solidFill><a:ln w="9525"><a:solidFill><a:srgbClr val="D9D9D9"/></a:solidFill></a:ln></c:spPr>') +
     `<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr${look ? ` sz="${sz}"` : ''}>${look ? `<a:solidFill><a:srgbClr val="${ink}"/></a:solidFill>` : ''}<a:latin typeface="${esc(look?.font ?? 'Calibri')}"/></a:defRPr></a:pPr><a:endParaRPr lang="${locale}"/></a:p></c:txPr>${look?.tail ?? ''}</c:chartSpace>`;
 }
@@ -306,9 +327,79 @@ export function readComments(s: Sheet, xml: string): void {
 /** Noms définis requis par Excel pour les filtres automatiques. */
 export function filterNames(wb: Workbook): string {
   const names = wb.sheets.map((s, i) => (s.autoFilter
-    ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(quoteSheet(s.name))}!${absRef(s.autoFilter.range)}</definedName>` : '')).join('');
+    ? `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(quoteSheet(s.name))}!${absRef(s.autoFilter.range)}</definedName>` : '') +
+    (s.printArea.length ? `<definedName name="_xlnm.Print_Area" localSheetId="${i}">${s.printArea.map((g) => `${esc(quoteSheet(s.name))}!${absRef(g)}`).join(',')}</definedName>` : '') +
+    (s.page.titleRows ? `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${esc(quoteSheet(s.name))}!$${s.page.titleRows.r1 + 1}:$${s.page.titleRows.r2 + 1}</definedName>` : '')).join('') +
+    wb.names.map((n) => { const local = n.sheet === undefined ? -1 : wb.sheets.findIndex((s) => s.name.toLowerCase() === n.sheet!.toLowerCase()); return `<definedName name="${esc(n.name)}"${local >= 0 ? ` localSheetId="${local}"` : ''}>${esc(toFileFormula(n.ref))}</definedName>`; }).join('');
   return names ? `<definedNames>${names}</definedNames>` : '';
 }
+/** Lit les noms définis, les zones et les titres à imprimer (les feuilles sont déjà lues, dans l'ordre). */
+export function readNames(wbXml: Document, wb: Workbook, order: (Sheet | undefined)[]): void {
+  for (const el of all(wbXml, 'definedName')) {
+    const name = attr(el, 'name') ?? '', body = (el.textContent ?? '').trim();
+    const sheet = attr(el, 'localSheetId') !== null ? order[Number(attr(el, 'localSheetId'))] : undefined;
+    if (name === '_xlnm.Print_Area' && sheet) {
+      for (const m of body.matchAll(/!(\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?)/g)) { const g = parseRef(m[1]); if (g) sheet.printArea.push(g); }
+    } else if (name === '_xlnm.Print_Titles' && sheet) {
+      const m = /!\$?(\d+):\$?(\d+)/.exec(body);
+      if (m) sheet.page.titleRows = { r1: +m[1] - 1, r2: +m[2] - 1 };
+    } else if (!name.startsWith('_xlnm.') && attr(el, 'hidden') !== '1' && body && !/#REF!|\[\d+\]/.test(body)) {
+      const n: DefinedName = { name, ref: fromFileFormula(body) };
+      if (attr(el, 'localSheetId') !== null && sheet) n.sheet = sheet.name;
+      wb.names.push(n);
+    }
+  }
+}
+
+// ---------- Protection ----------
+const PERMS: [Permission, string][] = [['formatCells', 'formatCells'], ['formatColumns', 'formatColumns'], ['formatRows', 'formatRows'], ['insertColumns', 'insertColumns'], ['insertRows', 'insertRows'],
+  ['deleteColumns', 'deleteColumns'], ['deleteRows', 'deleteRows'], ['sort', 'sort'], ['autoFilter', 'autoFilter']];
+export function protectionXml(s: Sheet): string {
+  const p = s.protect;
+  if (!p) return '';
+  const h = p.hash;
+  const hash = !h ? '' : h.alg === 'legacy' ? ` password="${esc(h.hash)}"` : ` algorithmName="${esc(h.alg)}" hashValue="${esc(h.hash)}" saltValue="${esc(h.salt ?? '')}" spinCount="${h.spin ?? 0}"`;
+  // Dans le fichier, « 0 » veut dire permis pour ces options, et « 1 » protégé pour les objets.
+  return `<sheetProtection${hash} sheet="1"${p.allow.includes('objects') ? '' : ' objects="1" scenarios="1"'}${PERMS.filter(([k]) => p.allow.includes(k)).map(([, a]) => ` ${a}="0"`).join('')}/>`;
+}
+export function readProtection(root: Element, s: Sheet): void {
+  const el = kid(root, 'sheetProtection');
+  const on = (n: string) => attr(el, n) === '1' || attr(el, n) === 'true';
+  if (!el || !on('sheet')) return;
+  const allow = PERMS.filter(([, a]) => attr(el, a) === '0' || attr(el, a) === 'false').map(([k]) => k);
+  if (!on('objects')) allow.push('objects');
+  s.protect = { allow };
+  const alg = attr(el, 'algorithmName'), hash = attr(el, 'hashValue'), old = attr(el, 'password');
+  if (alg && hash) s.protect.hash = { alg, hash, salt: attr(el, 'saltValue') ?? undefined, spin: Number(attr(el, 'spinCount') ?? 0) };
+  else if (old) s.protect.hash = { alg: 'legacy', hash: old };
+}
+
+// ---------- Graphiques sparkline ----------
+export function sparklinesXml(s: Sheet): string {
+  if (!s.sparklines.length) return '';
+  const groups = new Map<string, Sparkline[]>();
+  for (const p of s.sparklines) { const k = `${p.kind}|${p.color ?? ''}|${p.markers ?? ''}`; groups.set(k, [...(groups.get(k) ?? []), p]); }
+  const out = [...groups.values()].map((list) => {
+    const { kind, color, markers } = list[0];
+    return `<x14:sparklineGroup${kind === 'line' ? '' : ` type="${kind === 'column' ? 'column' : 'stacked'}"`} displayEmptyCellsAs="gap"${markers ? ' markers="1"' : ''}${kind === 'winLoss' ? ' negative="1"' : ''}>` +
+      `<x14:colorSeries rgb="${argb(color ?? '#376092')}"/><x14:colorNegative rgb="FFD00000"/><x14:colorAxis rgb="FF000000"/><x14:colorMarkers rgb="${argb(color ?? '#376092')}"/>` +
+      `<x14:sparklines>${list.map((p) => `<x14:sparkline><xm:f>${esc(p.data)}</xm:f><xm:sqref>${colName(p.c)}${p.r + 1}</xm:sqref></x14:sparkline>`).join('')}</x14:sparklines></x14:sparklineGroup>`;
+  }).join('');
+  return '<extLst><ext uri="{05C60535-1F16-4fd2-B633-F4F36F0B64E0}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main">' +
+    `<x14:sparklineGroups xmlns:xm="http://schemas.microsoft.com/office/excel/2006/main">${out}</x14:sparklineGroups></ext></extLst>`;
+}
+export function readSparklines(root: Element, s: Sheet): void {
+  for (const g of all(root, 'sparklineGroup')) {
+    const t = attr(g, 'type');
+    const kind = t === 'column' ? 'column' : t === 'stacked' ? 'winLoss' : 'line';
+    const color = readColor(kid(g, 'colorSeries'));
+    for (const sp of all(g, 'sparkline')) {
+      const data = kid(sp, 'f')?.textContent?.trim(), at = parseCellName(kid(sp, 'sqref')?.textContent ?? '');
+      if (data && at) s.sparklines.push({ r: at.r, c: at.c, data, kind, ...(color ? { color } : {}), ...(attr(g, 'markers') === '1' ? { markers: true } : {}) });
+    }
+  }
+}
+
 const absRef = (g: Range) => `$${colName(g.c1)}$${g.r1 + 1}:$${colName(g.c2)}$${g.r2 + 1}`;
 
 // ======================================================================
@@ -510,7 +601,8 @@ function parseChart(xml: string, s: Sheet): Omit<Chart, 'id' | 'x' | 'y' | 'w' |
   const plot = all(doc, 'plotArea')[0];
   if (!plot) return null;
   const types: Record<string, ChartKind> = { barChart: 'col', bar3DChart: 'col', lineChart: 'line', line3DChart: 'line', areaChart: 'area', area3DChart: 'area', pieChart: 'pie', pie3DChart: 'pie', ofPieChart: 'pie', doughnutChart: 'doughnut', scatterChart: 'scatter', bubbleChart: 'scatter', radarChart: 'line' };
-  const typeEl = Array.from(plot.children).find((c) => types[c.localName]);
+  const typeEls = Array.from(plot.children).filter((c) => types[c.localName]);
+  const typeEl = typeEls.find((c) => types[c.localName] === 'col') ?? typeEls[0];
   if (!typeEl) return null;
   let kind = types[typeEl.localName];
   if (kind === 'col' && attr(kid(typeEl, 'barDir'), 'val') === 'bar') kind = 'bar';
@@ -523,7 +615,17 @@ function parseChart(xml: string, s: Sheet): Omit<Chart, 'id' | 'x' | 'y' | 'w' |
   // Plage de données : rectangle qui englobe les catégories, les noms et les valeurs des séries.
   const refs: { sheet?: string; g: Range }[] = [];
   let vertical = 0, horizontal = 0;
-  for (const ser of kids(typeEl, 'ser')) {
+  // Séries en courbe, axe de droite et tendances (l'ordre des séries est celui du fichier).
+  const lines: number[] = [], secondary: number[] = [], trends: Record<number, TrendKind> = {};
+  const right = new Set(kids(plot, 'valAx').filter((a) => attr(kid(a, 'crosses'), 'val') === 'max' || attr(kid(a, 'axPos'), 'val') === 'r').map((a) => attr(kid(a, 'axId'), 'val')));
+  const allSers = typeEls.flatMap((te) => kids(te, 'ser').map((ser) => ({ te, ser, n: Number(attr(kid(ser, 'order'), 'val') ?? attr(kid(ser, 'idx'), 'val') ?? 0) }))).sort((a, b) => a.n - b.n);
+  if (kind === 'col' || kind === 'line' || kind === 'area' || kind === 'scatter') allSers.forEach(({ te, ser }, i) => {
+    if (kind === 'col' && types[te.localName] === 'line') lines.push(i);
+    if (kids(te, 'axId').some((a) => right.has(attr(a, 'val')))) secondary.push(i);
+    const tr = TREND_IN[attr(kid(kid(ser, 'trendline'), 'trendlineType'), 'val') ?? ''];
+    if (tr) trends[i] = tr;
+  });
+  for (const { ser } of allSers) {
     for (const f of all(ser, 'f')) {
       const t = (f.textContent ?? '').trim();
       const m = /^(?:'((?:[^']|'')+)'|([^!]+))!(.+)$/.exec(t);
@@ -549,6 +651,7 @@ function parseChart(xml: string, s: Sheet): Omit<Chart, 'id' | 'x' | 'y' | 'w' |
     byRows: horizontal > vertical || undefined,
     legend: !legendEl ? 'none' : lp === 'r' ? 'right' : lp === 't' ? 'top' : 'bottom',
     labels: labels || undefined,
+    ...(lines.length ? { lines } : {}), ...(secondary.length && secondary.length < allSers.length ? { secondary } : {}), ...(Object.keys(trends).length ? { trends } : {}),
     stacked: grouping === 'stacked' || grouping === 'percentStacked' || undefined,
   };
 }

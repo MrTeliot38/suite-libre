@@ -1,7 +1,7 @@
 // Graphiques : lecture des données d'une plage et dessin en SVG (affichage, impression, export).
 // SPDX-License-Identifier: MPL-2.0
 import { $L, pct } from '@suite/ui/i18n';
-import { Sheet, type Chart, type ChartKind } from './model';
+import { Sheet, type Chart, type ChartKind, type TrendKind } from './model';
 import { formatValue } from './numfmt';
 import type { Engine } from './calc';
 
@@ -90,6 +90,49 @@ function niceTicks(min: number, max: number, target = 5): number[] {
   return out;
 }
 
+export const TRENDS: { kind: TrendKind; label: string }[] = [
+  { kind: 'linear', label: $L('Linéaire') }, { kind: 'exp', label: $L('Exponentielle') }, { kind: 'log', label: $L('Logarithmique') },
+  { kind: 'poly', label: $L('Polynomiale') }, { kind: 'avg', label: $L('Moyenne mobile') },
+];
+/** Courbe de tendance : fonction de x ajustée aux points, ou null s'il n'y a pas assez de points. */
+export function trendOf(kind: TrendKind, pts: [number, number][]): ((x: number) => number) | null {
+  if (pts.length < 2) return null;
+  const line = (p: [number, number][]) => {
+    const n = p.length, sx = p.reduce((a, [x]) => a + x, 0), sy = p.reduce((a, [, y]) => a + y, 0);
+    const sxx = p.reduce((a, [x]) => a + x * x, 0), sxy = p.reduce((a, [x, y]) => a + x * y, 0), d = n * sxx - sx * sx;
+    if (!d) return null;
+    const m = (n * sxy - sx * sy) / d;
+    return { m, b: (sy - m * sx) / n };
+  };
+  if (kind === 'linear') { const l = line(pts); return l && ((x) => l.m * x + l.b); }
+  if (kind === 'exp') { if (pts.some(([, y]) => y <= 0)) return null; const l = line(pts.map(([x, y]) => [x, Math.log(y)])); return l && ((x) => Math.exp(l.m * x + l.b)); }
+  if (kind === 'log') { if (pts.some(([x]) => x <= 0)) return null; const l = line(pts.map(([x, y]) => [Math.log(x), y])); return l && ((x) => (x > 0 ? l.m * Math.log(x) + l.b : NaN)); }
+  if (kind === 'poly') {
+    if (pts.length < 3) return trendOf('linear', pts);
+    // Parabole des moindres carrés (x centré pour la précision).
+    const mx = pts.reduce((a, [x]) => a + x, 0) / pts.length;
+    const sum = (f: (x: number, y: number) => number) => pts.reduce((a, [x, y]) => a + f(x - mx, y), 0);
+    const M = [[pts.length, sum((x) => x), sum((x) => x * x), sum((_, y) => y)], [sum((x) => x), sum((x) => x * x), sum((x) => x ** 3), sum((x, y) => x * y)], [sum((x) => x * x), sum((x) => x ** 3), sum((x) => x ** 4), sum((x, y) => x * x * y)]];
+    for (let i = 0; i < 3; i++) {
+      const p = M.slice(i).reduce((b, r, k) => (Math.abs(r[i]) > Math.abs(M[b][i]) ? i + k : b), i);
+      [M[i], M[p]] = [M[p], M[i]];
+      if (!M[i][i]) return null;
+      for (let r = 0; r < 3; r++) if (r !== i) { const k = M[r][i] / M[i][i]; for (let c = i; c < 4; c++) M[r][c] -= k * M[i][c]; }
+    }
+    const [c, b, a] = M.map((r, i) => r[3] / r[i]);
+    return (x) => a * (x - mx) ** 2 + b * (x - mx) + c;
+  }
+  return null;
+}
+/** Points de la tendance (repères x, y) : moyenne mobile sur deux points, ou courbe ajustée. */
+function trendPoints(kind: TrendKind, pts: [number, number][]): [number, number][] {
+  if (kind === 'avg') return pts.slice(1).map(([x, y], i) => [x, (y + pts[i][1]) / 2]);
+  const f = trendOf(kind, pts);
+  if (!f) return [];
+  const x0 = Math.min(...pts.map((p) => p[0])), x1 = Math.max(...pts.map((p) => p[0])), n = kind === 'linear' ? 1 : 40;
+  return Array.from({ length: n + 1 }, (_, i) => { const x = x0 + ((x1 - x0) * i) / n; return [x, f(x)] as [number, number]; }).filter((p) => Number.isFinite(p[1]));
+}
+
 /** Dessine le graphique en SVG (taille w × h). */
 export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.h, look: ChartLook = SHEET_LOOK): string {
   const font = `font-family="${look.font.replace(/"/g, "'")}"`;
@@ -134,15 +177,20 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
   const horizontal = ch.kind === 'bar';
   const stacked = !!ch.stacked && ch.kind !== 'scatter' && ch.kind !== 'line';
   const n = data.categories.length;
+  // Graphique combiné : séries en courbe et séries sur l'axe de droite.
+  const asLine = new Set(ch.kind === 'col' ? ch.lines ?? [] : []);
+  const onRight = new Set(['col', 'line', 'area'].includes(ch.kind) && !stacked ? (ch.secondary ?? []).filter((i) => i < data.series.length) : []);
+  if (onRight.size === data.series.length) onRight.clear();
+  const leftSeries = data.series.filter((_, i) => !onRight.has(i));
   // Étendue des valeurs.
   let min = 0, max = 0;
   if (stacked) for (let i = 0; i < n; i++) {
     let pos = 0, neg = 0;
-    for (const s of data.series) { const v = s.values[i] ?? 0; if (v >= 0) pos += v; else neg += v; }
+    data.series.forEach((s, k) => { const v = s.values[i] ?? 0; if (asLine.has(k)) { max = Math.max(max, v); min = Math.min(min, v); } else if (v >= 0) pos += v; else neg += v; });
     max = Math.max(max, pos); min = Math.min(min, neg);
-  } else for (const s of data.series) for (const v of s.values) if (v !== null) { max = Math.max(max, v); min = Math.min(min, v); }
+  } else for (const s of leftSeries) for (const v of s.values) if (v !== null) { max = Math.max(max, v); min = Math.min(min, v); }
   if (ch.kind === 'line' || ch.kind === 'scatter') {
-    const all = data.series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+    const all = leftSeries.flatMap((s) => s.values.filter((v): v is number => v !== null));
     if (all.length) { const lo = Math.min(...all), hi = Math.max(...all); if (lo > 0 && lo > (hi - lo)) { min = lo - (hi - lo) * 0.1; max = hi; } }
   }
   const ticks = niceTicks(min, max);
@@ -153,8 +201,22 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
   let px0 = left + (horizontal ? Math.min(w * 0.3, Math.max(...data.categories.map((c) => c.length)) * 6 + 10) : labelW);
   let py0 = top + 6, px1 = right - 6, py1 = bottom - (horizontal ? catLabelH : catLabelH + 4);
   if (px1 - px0 < 40 || py1 - py0 < 30) { px0 = left; py0 = top; px1 = right; py1 = bottom; }
+  // Second axe des valeurs, à droite.
+  const rv = data.series.filter((_, i) => onRight.has(i)).flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const rticks = onRight.size && rv.length ? niceTicks(Math.min(0, ...rv), Math.max(0, ...rv)) : null;
+  if (rticks) px1 -= Math.max(...rticks.map((t) => fmtNum(t).length)) * 6.2 + 8;
   const pw = px1 - px0, ph = py1 - py0;
   const vpos = (v: number) => (horizontal ? px0 + ((v - t0) / (t1 - t0)) * pw : py1 - ((v - t0) / (t1 - t0)) * ph);
+  const rpos = rticks ? (v: number) => py1 - ((v - rticks[0]) / (rticks[rticks.length - 1] - rticks[0])) * ph : vpos;
+  const posOf = (k: number) => (onRight.has(k) ? rpos : vpos);
+  const trendLine = (k: number, pts: [number, number][], xOf: (x: number) => number) => {
+    const kind = ch.trends?.[k];
+    if (!kind) return;
+    const line = trendPoints(kind, pts).map(([x, y]) => `${xOf(x).toFixed(1)},${posOf(k)(y).toFixed(1)}`);
+    if (line.length > 1) parts.push(`<polyline points="${line.join(' ')}" fill="none" stroke="${data.series[k].color}" stroke-width="1.75" stroke-dasharray="3 3"><title>${esc($L('Tendance de {0}', data.series[k].name))}</title></polyline>`);
+  };
+  const catPoints = (vals: (number | null)[]) => vals.flatMap((v, i): [number, number][] => (v === null ? [] : [[i + 1, v]]));
+  if (rticks) for (const t of rticks) parts.push(`<text x="${px1 + 6}" y="${rpos(t) + 3.5}" font-size="10" fill="${look.text}">${esc(fmtNum(t))}</text>`);
   // Quadrillage et graduations.
   for (const t of ticks) {
     const p = vpos(t);
@@ -169,6 +231,7 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
     const xp = (x: number) => px0 + ((x - xt[0]) / (xt[xt.length - 1] - xt[0])) * pw;
     for (const t of xt) parts.push(`<line x1="${xp(t)}" y1="${py0}" x2="${xp(t)}" y2="${py1}" stroke="${look.grid}"/><text x="${xp(t)}" y="${py1 + 14}" text-anchor="middle" font-size="10" fill="${look.text}">${esc(formatValue(t).text)}</text>`);
     for (const s of data.series) s.values.forEach((v, i) => { const x = xs[i]; if (v !== null && x !== null) parts.push(`<circle cx="${xp(x)}" cy="${vpos(v)}" r="4" fill="${s.color}"/>`); });
+    data.series.forEach((s, k) => trendLine(k, s.values.flatMap((v, i): [number, number][] => (v === null || xs[i] === null || xs[i] === undefined ? [] : [[xs[i] as number, v]])), xp));
     parts.push(`<line x1="${px0}" y1="${py1}" x2="${px1}" y2="${py1}" stroke="${look.axis}"/>`);
     parts.push('</svg>');
     return parts.join('');
@@ -183,11 +246,12 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
     if (horizontal) parts.push(`<text x="${px0 - 6}" y="${mid + 3.5}" text-anchor="end" font-size="10" fill="${look.text}">${esc(label)}</text>`);
     else parts.push(`<text x="${mid}" y="${py1 + 14}" text-anchor="middle" font-size="10" fill="${look.text}">${esc(label)}</text>`);
   });
-  const S = data.series.length;
+  const bars = data.series.map((_, k) => k).filter((k) => !asLine.has(k)), S = Math.max(1, bars.length);
   if (ch.kind === 'col' || ch.kind === 'bar') {
     const groupW = band * 0.7, bw = stacked ? groupW : groupW / S;
     const acc = new Array(n).fill(0), accN = new Array(n).fill(0);
-    data.series.forEach((s, k) => s.values.forEach((v, i) => {
+    bars.forEach((si, k) => data.series[si].values.forEach((v, i) => {
+      const s = data.series[si], vpos = posOf(si);
       if (v === null) return;
       const base = stacked ? (v >= 0 ? acc[i] : accN[i]) : 0;
       const a = vpos(base), b = vpos(base + v);
@@ -201,11 +265,23 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
         ? `<text x="${Math.max(a, b) + 3}" y="${off + bw / 2 + 3.5}" font-size="10" fill="${look.strong}">${esc(fmtNum(v))}</text>`
         : `<text x="${off + bw / 2}" y="${Math.min(a, b) - 3}" text-anchor="middle" font-size="10" fill="${look.strong}">${esc(fmtNum(v))}</text>`);
     }));
+    // Séries en courbe, par-dessus les barres.
+    const xMid = (i: number) => px0 + band * (i + 0.5);
+    for (const k of asLine) {
+      const s = data.series[k];
+      if (!s) continue;
+      const pts = s.values.flatMap((v, i) => (v === null ? [] : [{ i, v, x: xMid(i), y: posOf(k)(v) }]));
+      parts.push(`<polyline points="${pts.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${s.color}" stroke-width="2.5" stroke-linejoin="round"/>`,
+        ...pts.map((p) => `<circle cx="${p.x}" cy="${p.y}" r="3.5" fill="${s.color}"><title>${esc(`${s.name} — ${data.categories[p.i]} : ${fmtNum(p.v)}`)}</title></circle>`),
+        ...(ch.labels ? pts.map((p) => `<text x="${p.x}" y="${p.y - 7}" text-anchor="middle" font-size="10" fill="${look.strong}">${esc(fmtNum(p.v))}</text>`) : []));
+    }
+    if (!horizontal && !stacked) data.series.forEach((s, k) => trendLine(k, catPoints(s.values), (x) => px0 + band * (x - 0.5)));
   } else {
     const acc = new Array(n).fill(0);
     const xAt = (i: number) => px0 + band * (i + 0.5);
     const areas: string[] = [], tags: string[] = [];
-    data.series.forEach((s) => {
+    data.series.forEach((s, k) => {
+      const vpos = posOf(k);
       const pts = s.values.map((v, i) => {
         if (v === null) return null;
         const y = stacked ? (acc[i] += v) : v;
@@ -224,6 +300,7 @@ export function renderChart(ch: Chart, data: ChartData | null, w = ch.w, h = ch.
       if (ch.labels) pts.forEach((p, i) => { if (p) tags.push(`<text x="${p[0]}" y="${p[1] - 7}" text-anchor="middle" font-size="10" fill="${look.strong}">${esc(fmtNum(s.values[i]!))}</text>`); });
     });
     parts.push(...(stacked ? areas.reverse() : areas), ...tags);
+    if (!stacked) data.series.forEach((s, k) => trendLine(k, catPoints(s.values), (x) => px0 + band * (x - 0.5)));
   }
   // Axe de base.
   parts.push(horizontal ? `<line x1="${zero}" y1="${py0}" x2="${zero}" y2="${py1}" stroke="${look.axis}"/>` : `<line x1="${px0}" y1="${zero}" x2="${px1}" y2="${zero}" stroke="${look.axis}"/>`);

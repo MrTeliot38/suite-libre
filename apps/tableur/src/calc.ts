@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MPL-2.0
 import { lang } from '@suite/ui/i18n';
 import { CellError, Sheet, Workbook, type Scalar } from './model';
-import { parse, MAX_ROW, MAX_COL, type Node } from './formula';
+import { parse, canSpill, MAX_ROW, MAX_COL, type Node } from './formula';
 import { boolText, dateToSerial, formatValue, generalNumber, nowSerial, parseNumber, parseInput, serialToParts, todaySerial } from './numfmt';
 
 const E = {
   div0: new CellError('#DIV/0!'), value: new CellError('#VALUE!'), ref: new CellError('#REF!'), name: new CellError('#NAME?'),
   na: new CellError('#N/A'), num: new CellError('#NUM!'), circ: new CellError('#CIRC!'),
+  spill: new CellError('#SPILL!'), calc: new CellError('#CALC!'),
 };
 
 /** Plage de cellules passée à une fonction (lue à la demande). */
@@ -46,6 +47,11 @@ export class Engine implements Ctx {
   /** Feuille et cellule en cours de calcul (pour LIGNE(), COLONNE() et l'intersection implicite). */
   private stack: { sheet: Sheet; r: number; c: number }[] = [];
   circular = false;
+  /** Variables de LET en cours, et noms en cours d'évaluation (pour détecter une définition circulaire). */
+  private scope: { name: string; v: Value }[] = [];
+  private naming: string[] = [];
+  /** Résultats étalés : pour chaque feuille, clé de la formule → dernière ligne et colonne remplies. */
+  private spills = new Map<Sheet, Map<number, { r2: number; c2: number }>>();
 
   constructor(public wb: Workbook) {}
 
@@ -70,6 +76,28 @@ export class Engine implements Ctx {
     this.state.clear();
     this.used.clear();
     this.circular = false;
+    // Formules à résultat étalé : calculées d'abord, plusieurs fois si elles dépendent les unes des autres.
+    this.spills.clear();
+    const dyn: { s: Sheet; k: number }[] = [];
+    for (const s of this.wb.sheets) {
+      for (const [k, cell] of s.cells) {
+        if (cell.sp !== undefined) { if (cell.s || cell.n !== undefined) { cell.v = null; delete cell.sp; } else s.cells.delete(k); }
+        else if (cell.f !== undefined && this.spilling(cell)) dyn.push({ s, k });
+      }
+    }
+    if (dyn.length) {
+      dyn.sort((a, b) => a.k - b.k);
+      let before = '';
+      for (let pass = 0; pass < 6; pass++) {
+        this.state.clear();
+        this.used.clear();
+        this.circular = false;
+        for (const { s, k } of dyn) this.value(s, Math.floor(k / 16384), k % 16384);
+        const now = JSON.stringify(dyn.map(({ s, k }) => { const g = this.spills.get(s)?.get(k); return g ? this.areaFromRef(s, Math.floor(k / 16384), k % 16384, g.r2, g.c2).matrix() : s.cells.get(k)?.v; }));
+        if (now === before) break;
+        before = now;
+      }
+    }
     for (const s of this.wb.sheets) {
       // Du haut vers le bas : les calculs en cascade (soldes, cumuls) restent peu profonds.
       const keys = [...s.cells.keys()].filter((k) => s.cells.get(k)!.f !== undefined).sort((a, b) => a - b);
@@ -93,12 +121,94 @@ export class Engine implements Ctx {
     if (!node) v = E.name;
     else {
       this.stack.push({ sheet: s, r, c });
-      try { v = this.top(this.ev(node)); } catch (e) { v = e instanceof RangeError ? E.circ : E.value; if (e instanceof RangeError) this.circular = true; }
+      const scope = this.scope;
+      this.scope = [];
+      try {
+        const res = this.ev(node);
+        v = this.spilling(cell) ? this.spill(s, r, c, res) : this.top(res);
+      } catch (e) { v = e instanceof RangeError ? E.circ : E.value; if (e instanceof RangeError) this.circular = true; }
+      this.scope = scope;
       this.stack.pop();
     }
     cell.v = v;
     st.set(k, 1);
     return v;
+  }
+
+  private dynCache = new Map<string, boolean>();
+  private spilling(cell: { f?: string; a?: boolean }): boolean {
+    if (cell.a) return true;
+    let d = this.dynCache.get(cell.f!);
+    if (d === undefined) { const n = this.compile(cell.f!); d = !!n && canSpill(n); if (this.dynCache.size > 20000) this.dynCache.clear(); this.dynCache.set(cell.f!, d); }
+    return d;
+  }
+  /** Étale un tableau de valeurs à partir de la cellule (comme Excel 365) ; #PROPAGATION! si la place est prise. */
+  private spill(s: Sheet, r: number, c: number, v: Value): Scalar {
+    const key = Sheet.key(r, c);
+    let map = this.spills.get(s);
+    if (!map) this.spills.set(s, (map = new Map()));
+    const old = map.get(key);
+    if (old) {
+      for (let i = r; i <= old.r2; i++) for (let j = c; j <= old.c2; j++) {
+        const k = Sheet.key(i, j), cell = s.cells.get(k);
+        if (cell?.sp !== key) continue;
+        if (cell.s || cell.n !== undefined) { cell.v = null; delete cell.sp; } else s.cells.delete(k);
+      }
+      map.delete(key);
+      this.used.delete(s);
+    }
+    const m = v instanceof Area ? v.matrix() : v;
+    if (!Array.isArray(m)) return m;
+    const R = m.length, C = m[0]?.length ?? 0;
+    if (!R || !C) return E.calc;
+    if (R === 1 && C === 1) return m[0][0];
+    if (r + R - 1 > MAX_ROW || c + C - 1 > MAX_COL) return E.spill;
+    for (let i = 0; i < R; i++) for (let j = 0; j < C; j++) {
+      if (!i && !j) continue;
+      const cell = s.cells.get(Sheet.key(r + i, c + j));
+      if (cell && (cell.f !== undefined || cell.sp !== undefined || (cell.v !== null && cell.v !== ''))) return E.spill;
+    }
+    if (s.merges.some((g) => g.r2 >= r && g.r1 < r + R && g.c2 >= c && g.c1 < c + C)) return E.spill;
+    for (let i = 0; i < R; i++) for (let j = 0; j < C; j++) {
+      if (!i && !j) continue;
+      const k = Sheet.key(r + i, c + j), cell = s.cells.get(k), x = m[i][j] ?? null;
+      if (cell) { cell.v = x; cell.sp = key; } else s.cells.set(k, { v: x, sp: key });
+    }
+    map.set(key, { r2: r + R - 1, c2: c + C - 1 });
+    this.used.delete(s);
+    return m[0][0];
+  }
+  /** Zone remplie par la formule étalée de cette cellule, ou null. */
+  spillOf(s: Sheet, r: number, c: number): { r1: number; c1: number; r2: number; c2: number } | null {
+    const g = this.spills.get(s)?.get(Sheet.key(r, c));
+    return g ? { r1: r, c1: c, ...g } : null;
+  }
+  /** Valeur d'un nom : variable de LET, ou nom défini dans le classeur. */
+  private nameValue(v: string): Value {
+    const k = v.toLowerCase();
+    for (let i = this.scope.length - 1; i >= 0; i--) if (this.scope[i].name === k) return this.scope[i].v;
+    const def = this.wb.name(v, this.here?.sheet);
+    const node = def && this.compile(def.ref);
+    if (!node) return E.name;
+    if (this.naming.includes(k)) return E.circ;
+    this.naming.push(k);
+    const scope = this.scope;
+    this.scope = [];
+    try { return this.ev(node); } finally { this.naming.pop(); this.scope = scope; }
+  }
+  /** Évalue LET : chaque nom reçoit sa valeur, puis la dernière formule est calculée. */
+  let(args: Arg[]): Value {
+    const depth = this.scope.length;
+    try {
+      let i = 0;
+      for (; i + 1 < args.length; i += 2) {
+        const n = args[i].node;
+        if (n.k !== 'name') return E.name;
+        const v = args[i + 1].get();
+        this.scope.push({ name: n.v.toLowerCase(), v });
+      }
+      return i < args.length ? args[i].get() : E.value;
+    } finally { this.scope.length = depth; }
   }
 
   /** Évalue une formule hors d'une cellule (pour l'aperçu dans la barre d'état, par exemple). */
@@ -157,7 +267,7 @@ export class Engine implements Ctx {
       case 'bool': return n.v;
       case 'err': return new CellError(n.v as CellError['code']);
       case 'missing': return null;
-      case 'name': return E.name;
+      case 'name': return this.nameValue(n.v);
       case 'paren': return this.ev(n.a);
       case 'ref': {
         const s = this.sheetOf(n.sheet);
@@ -410,6 +520,20 @@ function lookupIndex(needle: Scalar, list: Scalar[], mode: number): number {
   return best;
 }
 
+/** Tri stable de lignes, selon plusieurs clés ; les cellules vides restent à la fin. */
+function sortLines<T>(lines: T[], keys: { key: (l: T) => Scalar; dir: number }[]): void {
+  lines.sort((x, y) => {
+    for (const { key, dir } of keys) {
+      const a = key(x), b = key(y);
+      const ea = a === null || a === '', eb = b === null || b === '';
+      if (ea || eb) { if (ea !== eb) return ea ? 1 : -1; continue; }
+      const c = isErr(a) || isErr(b) ? Number(isErr(a)) - Number(isErr(b)) : compare(a, b);
+      if (c) return c * dir;
+    }
+    return 0;
+  });
+}
+
 function workdays(start: number, end: number, holidays: Set<number>): number {
   let n = 0;
   const step = start <= end ? 1 : -1;
@@ -560,7 +684,7 @@ const FUNCS: Record<string, Fn> = {
   // Logique
   IF: (args) => { const c = bool(arg(args, 0)); if (isErr(c)) return c; return c ? (args[1] ? args[1].get() : true) : args.length > 2 ? args[2].get() : false; },
   IFS: (args) => { for (let i = 0; i + 1 < args.length; i += 2) { const c = bool(arg(args, i)); if (isErr(c)) return c; if (c) return args[i + 1].get(); } return E.na; },
-  IFERROR: (args) => { const v = args[0].get(); const s = scalar(v); return isErr(s) ? args[1]?.get() ?? 0 : v; },
+  IFERROR: (args) => { const v = args[0].get(); if (Array.isArray(v)) return v.map((l) => l.map((x) => (isErr(x) ? scalar(args[1]?.get() ?? 0) : x))); const s = scalar(v); return isErr(s) ? args[1]?.get() ?? 0 : v; },
   IFNA: (args) => { const v = args[0].get(); const s = scalar(v); return isErr(s) && s.code === '#N/A' ? args[1]?.get() ?? 0 : v; },
   SWITCH: (args) => {
     const v = arg(args, 0);
@@ -789,6 +913,81 @@ const FUNCS: Record<string, Fn> = {
     const s = argText(args, 0); if (isErr(s)) return s;
     try { const n = parse(s, 'en'); return n.k === 'ref' || n.k === 'range' ? e.ev(n) : E.ref; } catch { try { const n = parse(s, 'fr'); return n.k === 'ref' || n.k === 'range' ? e.ev(n) : E.ref; } catch { return E.ref; } }
   },
+  LET: (args, e) => e.let(args),
+  FILTER: (args) => {
+    const a = argArea(args, 0), k = argArea(args, 1);
+    if (isErr(a)) return a;
+    if (isErr(k)) return k;
+    const byRow = rows(k) > 1 || (cols(k) === 1 && rows(a) === 1);
+    const R = byRow ? Math.min(boundedRows(a), rows(a)) : rows(a), C = cols(a);
+    if (byRow ? cols(k) !== 1 : rows(k) !== 1 || cols(k) !== C) return E.value;
+    const keep: number[] = [];
+    for (let i = 0; i < (byRow ? R : C); i++) {
+      const t = byRow ? at(k, i, 0) : at(k, 0, i);
+      if (isErr(t)) return t;
+      if (t === true || (typeof t === 'number' && t !== 0)) keep.push(i);
+    }
+    if (!keep.length) return args.length > 2 && args[2].node.k !== 'missing' ? args[2].get() : E.calc;
+    return byRow ? keep.map((i) => Array.from({ length: C }, (_, j) => at(a, i, j))) : Array.from({ length: R }, (_, i) => keep.map((j) => at(a, i, j)));
+  },
+  UNIQUE: (args) => {
+    const a = argArea(args, 0);
+    if (isErr(a)) return a;
+    const byCol = bool(arg(args, 1)) === true, once = bool(arg(args, 2)) === true;
+    const R = byCol ? rows(a) : boundedRows(a), C = cols(a);
+    const lines = byCol ? Array.from({ length: C }, (_, j) => Array.from({ length: R }, (_, i) => at(a, i, j))) : Array.from({ length: R }, (_, i) => Array.from({ length: C }, (_, j) => at(a, i, j)));
+    const count = new Map<string, { line: Scalar[]; n: number }>();
+    for (const line of lines) {
+      const k = JSON.stringify(line.map((v) => (typeof v === 'string' ? 's' + v.toLowerCase() : isErr(v) ? v.code : v)));
+      const e = count.get(k);
+      if (e) e.n++; else count.set(k, { line, n: 1 });
+    }
+    const out = [...count.values()].filter((x) => !once || x.n === 1).map((x) => x.line);
+    if (!out.length) return E.calc;
+    return byCol ? Array.from({ length: R }, (_, i) => out.map((l) => l[i])) : out;
+  },
+  SORT: (args) => {
+    const a = argArea(args, 0);
+    if (isErr(a)) return a;
+    const index = argNum(args, 1, 1), order = argNum(args, 2, 1), byCol = bool(arg(args, 3)) === true;
+    if (isErr(index)) return index;
+    if (isErr(order)) return order;
+    const R = byCol ? rows(a) : boundedRows(a), C = cols(a);
+    if (index < 1 || index > (byCol ? R : C) || (order !== 1 && order !== -1)) return E.value;
+    const lines = byCol ? Array.from({ length: C }, (_, j) => Array.from({ length: R }, (_, i) => at(a, i, j))) : Array.from({ length: R }, (_, i) => Array.from({ length: C }, (_, j) => at(a, i, j)));
+    sortLines(lines, [{ key: (l) => l[index - 1], dir: order }]);
+    return byCol ? Array.from({ length: R }, (_, i) => lines.map((l) => l[i])) : lines;
+  },
+  SORTBY: (args) => {
+    const a = argArea(args, 0);
+    if (isErr(a)) return a;
+    const R = boundedRows(a), C = cols(a);
+    const lines = Array.from({ length: R }, (_, i) => ({ i, line: Array.from({ length: C }, (_, j) => at(a, i, j)) }));
+    const keys: { key: (l: { i: number }) => Scalar; dir: number }[] = [];
+    for (let k = 1; k < args.length; k += 2) {
+      const by = argArea(args, k), dir = argNum(args, k + 1, 1);
+      if (isErr(by)) return by;
+      if (isErr(dir)) return dir;
+      if (rows(by) !== rows(a)) return E.value;
+      keys.push({ key: (l) => at(by, l.i, 0), dir: dir === -1 ? -1 : 1 });
+    }
+    if (!keys.length) return E.value;
+    sortLines(lines, keys);
+    return lines.map((l) => l.line);
+  },
+  SEQUENCE: (args) => {
+    const R = argNum(args, 0, 1), C = argNum(args, 1, 1), start = argNum(args, 2, 1), step = argNum(args, 3, 1);
+    for (const x of [R, C, start, step]) if (isErr(x)) return x;
+    const [r, c, a, d] = [Math.floor(R as number), Math.floor(C as number), start as number, step as number];
+    if (r < 1 || c < 1 || r * c > 1_000_000) return E.calc;
+    return Array.from({ length: r }, (_, i) => Array.from({ length: c }, (_, j) => a + (i * c + j) * d));
+  },
+  ANCHORARRAY: (args, e) => {
+    const v = args[0]?.get();
+    if (!(v instanceof Area)) return E.ref;
+    const first = v.at(0, 0), g = e.spillOf(v.sheet, v.r1, v.c1);
+    return g ? e.areaFromRef(v.sheet, g.r1, g.c1, g.r2, g.c2) : isErr(first) ? first : E.ref;
+  },
   TRANSPOSE: (args) => { const a = argArea(args, 0); if (isErr(a)) return a; return Array.from({ length: cols(a) }, (_, j) => Array.from({ length: rows(a) }, (_, i) => at(a, i, j))); },
 
   // Informations
@@ -857,4 +1056,4 @@ const FUNCS: Record<string, Fn> = {
 };
 FUNCS.STDEVA = FUNCS.STDEV;
 /** Noms anglais des fonctions disponibles (pour la saisie semi-automatique). */
-export const FUNCTION_NAMES = Object.keys(FUNCS);
+export const FUNCTION_NAMES = Object.keys(FUNCS).filter((n) => n !== 'ANCHORARRAY');

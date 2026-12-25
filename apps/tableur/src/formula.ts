@@ -46,13 +46,13 @@ export const FR_NAMES: Record<string, string> = {
   INDIRECT: 'INDIRECT', ADDRESS: 'ADRESSE', TRANSPOSE: 'TRANSPOSE', ISBLANK: 'ESTVIDE', ISNUMBER: 'ESTNUM', ISTEXT: 'ESTTEXTE', ISERROR: 'ESTERREUR',
   ISNA: 'ESTNA', ISERR: 'ESTERR', ISLOGICAL: 'ESTLOGIQUE', ISEVEN: 'EST.PAIR', ISODD: 'EST.IMPAIR', ISNONTEXT: 'ESTNONTEXTE', ISFORMULA: 'ESTFORMULE',
   PMT: 'VPM', FV: 'VC', PV: 'VA', NPER: 'NPM', RATE: 'TAUX', NPV: 'VAN', IPMT: 'INTPER', PPMT: 'PRINCPER', DATEDIF: 'DATEDIF', QUOTIENT: 'QUOTIENT',
-  'PERCENTILE': 'CENTILE', 'QUARTILE': 'QUARTILE', COUNTUNIQUE: 'NB.UNIQUE', UNIQUE: 'UNIQUE', SORT: 'TRI', FILTER: 'FILTRE', SEQUENCE: 'SEQUENCE',
+  'PERCENTILE': 'CENTILE', 'QUARTILE': 'QUARTILE', COUNTUNIQUE: 'NB.UNIQUE', UNIQUE: 'UNIQUE', SORT: 'TRIER', SORTBY: 'TRIERPAR', FILTER: 'FILTRE', LET: 'LET', SEQUENCE: 'SEQUENCE',
   MAX: 'MAX', MIN: 'MIN', ABS: 'ABS', MOD: 'MOD', PI: 'PI', EXP: 'EXP', LN: 'LN', LOG: 'LOG', LOG10: 'LOG10', DATE: 'DATE', MINUTE: 'MINUTE',
   CONCAT: 'CONCAT', REPT: 'REPT', EXACT: 'EXACT', INDEX: 'INDEX', N: 'N', NA: 'NA', CODE: 'CODE', FACT: 'FACT', VAR: 'VAR', TYPE: 'TYPE',
 };
 const EN_OF_FR: Record<string, string> = Object.fromEntries(Object.entries(FR_NAMES).map(([en, fr]) => [fr, en]));
 /** Nom anglais d'une fonction tapée en français ou en anglais. */
-export const toEnName = (n: string) => { const u = n.toUpperCase().replace(/^_XLFN\./, ''); return EN_OF_FR[u] ?? u; };
+export const toEnName = (n: string) => { const u = n.toUpperCase().replace(/^_XLFN\./, ''); return u === 'TRI' ? 'SORT' : EN_OF_FR[u] ?? u; };
 export const toFrName = (en: string) => FR_NAMES[en] ?? en;
 /** Nom affiché d'une fonction, dans la langue de l'interface. */
 export const localName = (en: string) => (lang === 'fr' ? toFrName(en) : en);
@@ -99,6 +99,9 @@ function tokenize(src: string, loc: Locale): Tok[] {
       continue;
     }
     if (ch === '#') {
+      // « A1# » : toute la plage étalée par la formule de A1.
+      const last = toks[toks.length - 1];
+      if (last?.t === 'id' && CELL_RE.test(last.v) && !/\s/.test(src[i - 1])) { toks.push({ t: 'op', v: '#' }); i++; continue; }
       const all = { ...ERROR_FR, ...ERROR_EN };
       const hit = Object.keys(all).concat(Object.values(ERROR_FR)).sort((a, b) => b.length - a.length)
         .find((e) => src.substr(i, e.length).toUpperCase() === e.toUpperCase());
@@ -273,6 +276,7 @@ export function parse(src: string, loc: Locale = 'en'): Node {
         const r2 = ref(b.v);
         return { k: 'range', sheet, r1: r1.r, c1: r1.c, r2: r2.r, c2: r2.c, ar1: r1.ar, ac1: r1.ac, ar2: r2.ar, ac2: r2.ac };
       }
+      if (peek()?.t === 'op' && peek().v === '#') { p++; return { k: 'fn', name: 'ANCHORARRAY', args: [{ k: 'ref', sheet, ...r1 }] }; }
       return { k: 'ref', sheet, ...r1 };
     }
     if (COL_RE.test(a.v) && peek()?.t === 'colon' && COL_RE.test(toks[p + 1]?.v ?? '')) {
@@ -326,7 +330,9 @@ export function print(n: Node, loc: Locale = 'en'): string {
         if (n.whole === 'col') return `${sh(n.sheet)}${n.ac1 ? '$' : ''}${colName(n.c1)}:${n.ac2 ? '$' : ''}${colName(n.c2)}`;
         if (n.whole === 'row') return `${sh(n.sheet)}${n.ar1 ? '$' : ''}${n.r1 + 1}:${n.ar2 ? '$' : ''}${n.r2 + 1}`;
         return `${sh(n.sheet)}${cellText(n.r1, n.c1, n.ar1, n.ac1)}:${cellText(n.r2, n.c2, n.ar2, n.ac2)}`;
-      case 'fn': return `${loc === 'fr' ? toFrName(n.name) : n.name}(${n.args.map(go).join(sep)})`;
+      case 'fn':
+        if (n.name === 'ANCHORARRAY' && n.args[0]?.k === 'ref') return go(n.args[0]) + '#';
+        return `${loc === 'fr' ? toFrName(n.name) : n.name}(${n.args.map(go).join(sep)})`;
       case 'un': return n.op + go(n.a);
       case 'pct': return go(n.a) + '%';
       case 'bin': return go(n.a) + n.op + go(n.b);
@@ -420,6 +426,50 @@ export function renameSheetInFormula(f: string, from: string, to: string): strin
     return n;
   });
   return changed ? print(res, 'en') : f;
+}
+
+/** La formule peut-elle étaler son résultat (FILTRE, UNIQUE, TRIER…) ? */
+const SPILLING = new Set(['FILTER', 'UNIQUE', 'SORT', 'SORTBY', 'SEQUENCE', 'TRANSPOSE', 'ANCHORARRAY']);
+export function canSpill(n: Node): boolean {
+  switch (n.k) {
+    case 'fn': return SPILLING.has(n.name) || n.args.some(canSpill);
+    case 'un': case 'pct': case 'paren': return canSpill(n.a);
+    case 'bin': return canSpill(n.a) || canSpill(n.b);
+    default: return false;
+  }
+}
+/** Noms employés dans une formule (hors variables de LET). */
+export function namesIn(n: Node, out = new Set<string>(), local: string[] = []): Set<string> {
+  switch (n.k) {
+    case 'name': if (!local.includes(n.v.toLowerCase())) out.add(n.v); break;
+    case 'fn': {
+      const own = n.name === 'LET' ? [...local, ...n.args.filter((a, i) => i % 2 === 0 && i < n.args.length - 1 && a.k === 'name').map((a) => (a as { v: string }).v.toLowerCase())] : local;
+      for (const a of n.args) namesIn(a, out, own);
+      break;
+    }
+    case 'un': case 'pct': case 'paren': namesIn(n.a, out, local); break;
+    case 'bin': namesIn(n.a, out, local); namesIn(n.b, out, local); break;
+    case 'arr': for (const r of n.rows) for (const x of r) namesIn(x, out, local); break;
+  }
+  return out;
+}
+/** Remplace un nom par un autre dans une formule. */
+export function renameName(f: string, from: string, to: string): string {
+  let node: Node;
+  try { node = parse(f, 'en'); } catch { return f; }
+  let hit = false;
+  const res = mapNodes(node, (n) => { if (n.k === 'name' && n.v.toLowerCase() === from.toLowerCase()) { hit = true; return { ...n, v: to }; } return n; });
+  return hit ? print(res, 'en') : f;
+}
+/** Transforme chaque élément de la formule (des feuilles vers la racine). */
+export function mapNodes(n: Node, fn: (n: Node) => Node): Node {
+  switch (n.k) {
+    case 'fn': return fn({ ...n, args: n.args.map((a) => mapNodes(a, fn)) });
+    case 'un': case 'pct': case 'paren': return fn({ ...n, a: mapNodes(n.a, fn) });
+    case 'bin': return fn({ ...n, a: mapNodes(n.a, fn), b: mapNodes(n.b, fn) });
+    case 'arr': return fn({ ...n, rows: n.rows.map((r) => r.map((x) => mapNodes(x, fn))) });
+    default: return fn(n);
+  }
 }
 
 function mapRefs(n: Node, fn: (n: Node) => Node): Node {

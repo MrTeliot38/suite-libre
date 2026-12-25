@@ -12,6 +12,11 @@
     "dev:tableur": "npm run dev -w apps/tableur",
     "build:tableur": "npm run build -w apps/tableur",
     "dev:diapo": "npm run dev -w apps/diapo",
-    "build:diapo": "npm run build -w apps/diapo"
+    "build:diapo": "npm run build -w apps/diapo",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0",
+    "vitest": "^5.1.2"
   }
 }

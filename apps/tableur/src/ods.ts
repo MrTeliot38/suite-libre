@@ -9,8 +9,10 @@ import { applyFilter } from './doc';
 import { pivotsToJson, pivotsFromJson } from './pivot';
 import { condXml, condStyleXml, readCond, chartObjectXml, readChartObject } from './ods-extra';
 import { engineFor } from './xlsx-extra';
-import { quoteSheet } from './formula';
+import { quoteSheet, parse, canSpill, type Node } from './formula';
 import { esc, parseXml, kids, kid, all } from './xlsx';
+import { nameProblem, type Permission, type DefinedName } from './model';
+import { odfAddress, parseOdfAddress } from './ods-extra';
 import { dateToSerial, serialToParts, isDateFormat } from './numfmt';
 import type { ReadResult } from './xlsx';
 
@@ -107,6 +109,7 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       const bl = parseBorder(a(cp, 'fo', 'border-left')) ?? all4, br = parseBorder(a(cp, 'fo', 'border-right')) ?? all4;
       if (bt) s.bt = bt; if (bb) s.bb = bb; if (bl) s.bl = bl; if (br) s.br = br;
       if (a(cp, 'fo', 'wrap-option') === 'wrap') s.wrap = true;
+      if (a(cp, 'style', 'cell-protect') === 'none') s.unlocked = true;
       const va = a(cp, 'style', 'vertical-align'); if (va === 'middle') s.v = 'middle'; else if (va === 'top') s.v = 'top';
     }
     const pp = kid(st, 'paragraph-properties');
@@ -153,13 +156,24 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       if (!byCol) marks.set(name, (byCol = new Map()));
       for (let k = 0; k < n; k++) { let list = byCol.get(c + k); if (!list) byCol.set(c + k, (list = [])); list.push(r); }
     };
+    if (a(t, 'table', 'protected') === 'true') {
+      const key = a(t, 'table', 'protection-key'), opt = kids(t, 'table-protection')[0];
+      const allow = ODF_PERMS.filter(([, n]) => opt && Array.from(opt.attributes).some((x) => x.localName === n && x.value === 'true')).map(([k]) => k);
+      sheet.protect = { allow, ...(key ? { odf: key } : {}) };
+    }
+    for (const piece of (a(t, 'table', 'print-ranges') ?? '').match(/(?:'(?:[^']|'')*'|[^\s'])+/g) ?? []) { const p = parseOdfAddress(piece); if (p) sheet.printArea.push(p.g); }
+    const depth = (el: Element, tag: string) => { let n = 0, folded = false; for (let p = el.parentElement; p && p !== t; p = p.parentElement) if (p.localName === tag) { n++; if (a(p, 'table', 'display') === 'false') folded = true; } return { n, folded }; };
+    // Cellules remplies par une formule matricielle : clé → clé de la formule.
+    const spilled = new Map<number, number>();
     const colStyles: (string | null)[] = [];
     let c0 = 0;
     for (const col of all(t, 'table-column')) {
       const n = Math.min(+(a(col, 'table', 'number-columns-repeated') ?? 1), 16384 - c0);
       const w = colWidths.get(a(col, 'table', 'style-name') ?? '');
-      const hidden = a(col, 'table', 'visibility') === 'collapse';
+      const plan = depth(col, 'table-column-group');
+      const hidden = a(col, 'table', 'visibility') === 'collapse' && !plan.folded;
       for (let k = 0; k < n && c0 + k < 1024; k++) {
+        if (plan.n) { sheet.colLevel.set(c0 + k, plan.n); if (plan.folded) sheet.foldedCols.add(c0 + k); }
         if (hidden) sheet.colW.set(c0 + k, 0);
         else if (w !== undefined && Math.abs(w - DEFAULT_COL_W) > 1 && n < 200) sheet.colW.set(c0 + k, w);
         colStyles[c0 + k] = a(col, 'table', 'default-cell-style-name');
@@ -174,13 +188,17 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       const repeat = +(a(row, 'table', 'number-rows-repeated') ?? 1);
       const h = rowHeights.get(a(row, 'table', 'style-name') ?? '');
       const cells = kids(row, 'table-cell').concat(kids(row, 'covered-table-cell')).length ? Array.from(row.children).filter((e) => e.localName === 'table-cell' || e.localName === 'covered-table-cell') : [];
-      const hasContent = cells.some((e) => e.children.length || a(e, 'office', 'value-type') || a(e, 'table', 'formula') || a(e, 'table', 'content-validation-name'));
+      const hasContent = cells.some((e) => e.children.length || a(e, 'office', 'value-type') || a(e, 'table', 'formula') || a(e, 'table', 'content-validation-name')
+        || a(e, 'table', 'number-columns-spanned') || a(e, 'table', 'number-rows-spanned') || (repeat <= 200 && resolve(a(e, 'table', 'style-name'))));
       // Les longues suites de lignes vides (jusqu'en bas de la feuille) ne sont pas recopiées.
       const times = hasContent ? Math.min(repeat, 1000) : 1;
+      const plan = depth(row, 'table-row-group');
+      if (plan.n) for (let k = 0; k < Math.min(repeat, 5000); k++) { sheet.rowLevel.set(r + k, plan.n); if (plan.folded) sheet.foldedRows.add(r + k); }
+      if (row.parentElement?.localName === 'table-header-rows') sheet.page.titleRows = { r1: sheet.page.titleRows?.r1 ?? r, r2: r + repeat - 1 };
       for (let k = 0; k < times; k++) {
-        if (a(row, 'table', 'visibility') === 'collapse') sheet.rowH.set(r + k, 0);
+        if (a(row, 'table', 'visibility') === 'collapse' && !plan.folded) sheet.rowH.set(r + k, 0);
         else if (h !== undefined && Math.abs(h - DEFAULT_ROW_H) > 1 && (hasContent || repeat < 100)) sheet.rowH.set(r + k, h);
-        if (hasContent) readRow(cells, sheet, r + k, colStyles, resolve, mark, k === 0 ? frames : null);
+        if (hasContent) readRow(cells, sheet, r + k, colStyles, resolve, mark, k === 0 ? frames : null, spilled);
       }
       r += repeat;
       if (r > 1_048_576) break;
@@ -203,6 +221,15 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
       for (const g of runs) sheet.validations.push({ ...structuredClone(v), range: g });
     }
     // Mise en forme conditionnelle (extension de LibreOffice).
+    for (const g of all(t, 'sparkline-group')) {
+      const val = (el: Element, n: string) => Array.from(el.attributes).find((x) => x.localName === n)?.value;
+      const type = val(g, 'type');
+      for (const sp of all(g, 'sparkline')) {
+        const at = parseOdfAddress(val(sp, 'cell-address') ?? ''), d = parseOdfAddress(val(sp, 'data-range') ?? '');
+        if (at && d) sheet.sparklines.push({ r: at.g.r1, c: at.g.c1, kind: type === 'column' ? 'column' : type === 'stacked' ? 'winLoss' : 'line', data: `${quoteSheet(d.sheet)}!${colName(d.g.c1)}${d.g.r1 + 1}:${colName(d.g.c2)}${d.g.r2 + 1}`,
+          ...(val(g, 'color-series') ? { color: val(g, 'color-series') } : {}), ...(val(g, 'markers') === 'true' ? { markers: true } : {}) });
+      }
+    }
     try { readCond(t, sheet, resolve); } catch { warnings.push($L('certaines règles de la feuille « {0} » n’ont pas pu être lues', sheet.name)); }
     for (const f of frames) {
       // Graphique : objet intégré (l'image qui l'accompagne n'est qu'un aperçu).
@@ -243,6 +270,34 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
     wb.sheets.push(sheet);
   }
   if (!wb.sheets.length) wb.sheets.push(new Sheet($L('Feuil1')));
+  // Volets figés, quadrillage et feuille active (settings.xml).
+  let active = 0;
+  const setXml = await zip.file('settings.xml')?.async('string');
+  if (setXml) {
+    const items = (el: Element) => new Map(kids(el, 'config-item').map((x) => [Array.from(x.attributes).find((y) => y.localName === 'name')?.value ?? '', x.textContent ?? '']));
+    const nameOf = (el: Element) => Array.from(el.attributes).find((y) => y.localName === 'name')?.value ?? '';
+    for (const map of all(parseXml(setXml), 'config-item-map-named')) {
+      if (nameOf(map) !== 'Tables') continue;
+      for (const e of kids(map, 'config-item-map-entry')) {
+        const sh = wb.sheet(nameOf(e)), it = items(e);
+        if (!sh) continue;
+        if (it.get('HorizontalSplitMode') === '2') sh.frozenCols = Number(it.get('HorizontalSplitPosition') ?? 0) || 0;
+        if (it.get('VerticalSplitMode') === '2') sh.frozenRows = Number(it.get('VerticalSplitPosition') ?? 0) || 0;
+        if (it.get('ShowGrid') === 'false') sh.gridlines = false;
+      }
+    }
+    const act = all(parseXml(setXml), 'config-item').find((x) => nameOf(x) === 'ActiveTable')?.textContent;
+    active = Math.max(0, wb.sheets.findIndex((s) => s.name === act));
+  }
+  // Noms définis.
+  for (const el of [...all(doc, 'named-range'), ...all(doc, 'named-expression')]) {
+    const name = a(el, 'table', 'name') ?? '', host = el.parentElement?.parentElement;
+    const addr = a(el, 'table', 'cell-range-address'), expr = a(el, 'table', 'expression');
+    const p = addr ? parseOdfAddress(addr) : null;
+    const ref = p ? `${quoteSheet(p.sheet)}!$${colName(p.g.c1)}$${p.g.r1 + 1}${p.g.r1 === p.g.r2 && p.g.c1 === p.g.c2 ? '' : `:$${colName(p.g.c2)}$${p.g.r2 + 1}`}` : expr ? odfFormulaToEn(expr) : '';
+    if (!name || !ref || nameProblem(name)) continue;
+    wb.names.push({ name, ref, ...(host?.localName === 'table' ? { sheet: a(host, 'table', 'name') ?? undefined } : {}) });
+  }
   const metaXml = await zip.file('meta.xml')?.async('string');
   const tcdMeta = metaXml ? all(parseXml(metaXml), 'user-defined').find((e) => e.getAttributeNS('urn:oasis:names:tc:opendocument:xmlns:meta:1.0', 'name') === 'TableurTCD') : undefined;
   if (tcdMeta?.textContent) pivotsFromJson(wb.sheets, tcdMeta.textContent);
@@ -274,11 +329,11 @@ export async function readOds(data: ArrayBuffer): Promise<ReadResult> {
     applyFilter(sh);
   }
   if (unsupported) warnings.push($L('{0} objet{1} (forme, image d’un format non pris en charge…) ne {2} pas affiché{3}', unsupported, many(unsupported) ? 's' : '', unsupported > 1 ? 'sont' : 'est', many(unsupported) ? 's' : ''));
-  return { wb, warnings, active: 0 };
+  return { wb, warnings, active };
 }
 
 function readRow(cells: Element[], sheet: Sheet, r: number, colStyles: (string | null)[], resolve: (n: string | null) => Style | undefined,
-  mark: (name: string, r: number, c: number, n: number) => void, frames: { el: Element; r: number; c: number }[] | null): void {
+  mark: (name: string, r: number, c: number, n: number) => void, frames: { el: Element; r: number; c: number }[] | null, spilled: Map<number, number>): void {
   let c = 0;
   for (const e of cells) {
     if (frames) for (const fr of kids(e, 'frame')) frames.push({ el: fr, r, c });
@@ -305,13 +360,18 @@ function readRow(cells: Element[], sheet: Sheet, r: number, colStyles: (string |
       }
       if (typeof v === 'string' && formula && /^(Err:|#)/.test(v)) v = new CellError('#VALUE!');
     }
+    const matrix = !!a(e, 'table', 'number-matrix-rows-spanned') && !!formula;
+    if (matrix) for (let i = 0; i < Number(a(e, 'table', 'number-matrix-rows-spanned')); i++) for (let j = 0; j < Number(a(e, 'table', 'number-matrix-columns-spanned') ?? 1); j++) if (i || j) spilled.set(Sheet.key(r + i, c + j), Sheet.key(r, c));
     const f = formula && !covered ? odfFormulaToEn(formula) : undefined;
     const content = v !== null || f !== undefined || note || (style && repeat < 50);
     if (content) for (let k = 0; k < (v !== null || f !== undefined || note ? Math.min(repeat, 1000) : repeat); k++) {
       const cell: Cell = { v };
       if (f !== undefined) cell.f = f;
+      if (matrix && !k) { if (!canSpill(safeParse(f!))) cell.a = true; }
       if (style) cell.s = { ...style };
       if (note) cell.n = note;
+      const from = spilled.get(Sheet.key(r, c + k));
+      if (from !== undefined && f === undefined) cell.sp = from;
       sheet.cells.set(Sheet.key(r, c + k), cell);
     }
     const cs = +(a(e, 'table', 'number-columns-spanned') ?? 1), rs = +(a(e, 'table', 'number-rows-spanned') ?? 1);
@@ -377,6 +437,12 @@ function dataStyleToCode(el: Element, kind: string): string {
   return out.trim() || 'General';
 }
 
+/** Fonctions récentes : nommées « COM.MICROSOFT.… » dans les fichiers OpenDocument. */
+const MS_FUNCS = new Set(['IFS', 'SWITCH', 'CONCAT', 'TEXTJOIN', 'MAXIFS', 'MINIFS', 'XLOOKUP', 'UNIQUE', 'SORT', 'SORTBY', 'FILTER', 'SEQUENCE', 'LET', 'STDEV.S', 'STDEV.P', 'RANK.EQ', 'PERCENTILE.INC', 'QUARTILE.INC']);
+const ODF_PERMS: [Permission, string][] = [['insertColumns', 'insert-columns'], ['insertRows', 'insert-rows'], ['deleteColumns', 'delete-columns'], ['deleteRows', 'delete-rows'], ['autoFilter', 'use-autofilter'],
+  ['formatCells', 'format-cells'], ['formatColumns', 'format-columns'], ['formatRows', 'format-rows'], ['sort', 'sort'], ['objects', 'edit-objects']];
+const safeParse = (f: string): Node => { try { return parse(f, 'en'); } catch { return { k: 'missing' }; } };
+
 /** « of:=SUM([.A1:.B3];[Feuille2.C4]) » → « SUM(A1:B3,Feuille2!C4) ». */
 export function odfFormulaToEn(f: string): string {
   let s = f.replace(/^(of|oooc|msoxl):/, '').replace(/^=/, '');
@@ -426,6 +492,8 @@ export function enFormulaToOdf(f: string): string {
         continue;
       }
     }
+    const fn = /^([A-Z][A-Z0-9.]*)\(/.exec(f.slice(i));
+    if (fn && !/[\w.$]/.test(prev)) { out += (MS_FUNCS.has(fn[1]) ? 'COM.MICROSOFT.' : '') + fn[1]; i += fn[1].length - 1; continue; }
     out += ch === ',' ? ';' : ch;
   }
   return 'of:=' + out;
@@ -505,7 +573,7 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
     const ds = st.fmt && st.fmt !== 'General' ? ` style:data-style-name="${dataStyle(st.fmt)}"` : '';
     auto.push(`<style:style style:name="${n}" style:family="table-cell" style:parent-style-name="Default"${ds}>` +
       `<style:table-cell-properties${st.fill ? ` fo:background-color="${st.fill}"` : ''}${st.wrap ? ' fo:wrap-option="wrap"' : ''}` +
-      `${st.v ? ` style:vertical-align="${st.v}"` : ''} fo:border-top="${border(st.bt)}" fo:border-bottom="${border(st.bb)}" fo:border-left="${border(st.bl)}" fo:border-right="${border(st.br)}"/>` +
+      `${st.v ? ` style:vertical-align="${st.v}"` : ''}${st.unlocked ? ' style:cell-protect="none"' : ''} fo:border-top="${border(st.bt)}" fo:border-bottom="${border(st.bb)}" fo:border-left="${border(st.bl)}" fo:border-right="${border(st.br)}"/>` +
       (st.h ? `<style:paragraph-properties fo:text-align="${st.h === 'left' ? 'start' : st.h === 'right' ? 'end' : 'center'}"/>` : '') +
       `<style:text-properties${st.bold ? ' fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"' : ''}${st.italic ? ' fo:font-style="italic"' : ''}` +
       `${st.underline ? ' style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"' : ''}${st.strike ? ' style:text-line-through-style="solid"' : ''}` +
@@ -590,6 +658,11 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
     }).join('');
     return frames ? `<table:shapes>${frames}</table:shapes>` : '';
   };
+  const namesXml = (list: DefinedName[]) => (list.length ? '<table:named-expressions>' + list.map((n) => {
+    const plain = /^(?:'(?:[^']|'')+'|[^!']+)!\$?[A-Z]+\$?\d+(?::\$?[A-Z]+\$?\d+)?$/.test(n.ref);
+    const base = ` table:base-cell-address="${esc(`$${/^\w+$/.test(wb.sheets[0].name) ? wb.sheets[0].name : `'${wb.sheets[0].name.replace(/'/g, "''")}'`}.$A$1`)}"`;
+    return plain ? `<table:named-range table:name="${esc(n.name)}"${base} table:cell-range-address="${esc(odfAddress(n.ref, wb.sheets[0].name))}"/>` : `<table:named-expression table:name="${esc(n.name)}"${base} table:expression="${esc(enFormulaToOdf(n.ref))}"/>`;
+  }).join('') + '</table:named-expressions>' : '');
   const tables = wb.sheets.map((s) => {
     const u = s.used();
     // Les plages validées et filtrées sont écrites même vides (elles portent l'attribut de validation).
@@ -597,11 +670,26 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
     if (s.autoFilter) { u.rows = Math.max(u.rows, s.autoFilter.range.r2); u.cols = Math.max(u.cols, s.autoFilter.range.c2); }
     const ncols = Math.max(1, u.cols + 1);
     const colsXml: string[] = [];
+    // Plan : groupes emboîtés de colonnes et de lignes.
+    const nest = (list: string[], levels: Map<number, number>, folded: Set<number>, tag: string) => {
+      if (!levels.size) return list.join('');
+      let out = '', cur = 0;
+      list.forEach((x, i) => {
+        const l = levels.get(i) ?? 0;
+        while (cur > l) { out += `</table:${tag}>`; cur--; }
+        while (cur < l) { out += `<table:${tag}${folded.has(i) ? ' table:display="false"' : ''}>`; cur++; }
+        out += x;
+      });
+      return out + `</table:${tag}>`.repeat(cur);
+    };
+    const extents = new Map<number, { r2: number; c2: number }>();
+    for (const [k, cell] of s.cells) if (cell.sp !== undefined) { const r = Math.floor(k / 16384), c = k % 16384, e = extents.get(cell.sp); if (!e) extents.set(cell.sp, { r2: r, c2: c }); else { e.r2 = Math.max(e.r2, r); e.c2 = Math.max(e.c2, c); } }
+    for (const r of s.rowLevel.keys()) u.rows = Math.max(u.rows, r);
     for (let c = 0; c < ncols; c++) {
       const w = s.colW.get(c) ?? DEFAULT_COL_W;
       let n = colNames.get(w);
       if (!n) { n = `co${colNames.size + 1}`; colNames.set(w, n); auto.push(`<style:style style:name="${n}" style:family="table-column"><style:table-column-properties fo:break-before="auto" style:column-width="${pxToCm(w)}"/></style:style>`); }
-      colsXml.push(`<table:table-column table:style-name="${n}"${w === 0 ? ' table:visibility="collapse"' : ''} table:default-cell-style-name="Default"/>`);
+      colsXml.push(`<table:table-column table:style-name="${n}"${w === 0 || s.foldedCols.has(c) ? ' table:visibility="collapse"' : ''} table:default-cell-style-name="Default"/>`);
     }
     const covered = new Set<number>();
     for (const m of s.merges) for (let r = m.r1; r <= m.r2; r++) for (let c = m.c1; c <= m.c2; c++) if (r !== m.r1 || c !== m.c1) covered.add(Sheet.key(r, c));
@@ -616,7 +704,9 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
         const cell = s.cells.get(k);
         if (covered.has(k)) { cells.push('<table:covered-table-cell/>'); continue; }
         const m = s.merges.find((mm) => mm.r1 === r && mm.c1 === c);
-        const span = m ? ` table:number-columns-spanned="${m.c2 - m.c1 + 1}" table:number-rows-spanned="${m.r2 - m.r1 + 1}"` : '';
+        const ext = extents.get(k);
+        const span = (m ? ` table:number-columns-spanned="${m.c2 - m.c1 + 1}" table:number-rows-spanned="${m.r2 - m.r1 + 1}"` : '') +
+          (cell?.f !== undefined && (ext || cell.a) ? ` table:number-matrix-columns-spanned="${ext ? ext.c2 - c + 1 : 1}" table:number-matrix-rows-spanned="${ext ? ext.r2 - r + 1 : 1}"` : '');
         const v = s.validationAt(r, c);
         const dv = v && dvName.get(v) ? ` table:content-validation-name="${dvName.get(v)}"` : '';
         let x = cellXml(cell, cellStyle(cell?.s), span + dv);
@@ -626,16 +716,24 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
         }
         cells.push(x);
       }
-      const vis = s.filtered.has(r) ? ' table:visibility="filter"' : h === 0 ? ' table:visibility="collapse"' : '';
+      const vis = s.filtered.has(r) ? ' table:visibility="filter"' : h === 0 || s.foldedRows.has(r) ? ' table:visibility="collapse"' : '';
       rowsXml.push(`<table:table-row table:style-name="${rn}"${vis}>${cells.join('')}</table:table-row>`);
     }
     if (!rowsXml.length) rowsXml.push('<table:table-row><table:table-cell/></table:table-row>');
-    return `<table:table table:name="${esc(s.name)}">${shapesOf(s)}${colsXml.join('')}${rowsXml.join('')}${condXml(s, cfStyle)}</table:table>`;
+    const titles = s.page.titleRows;
+    if (titles && !s.rowLevel.size && titles.r2 < rowsXml.length) { rowsXml[titles.r1] = '<table:table-header-rows>' + rowsXml[titles.r1]; rowsXml[titles.r2] += '</table:table-header-rows>'; }
+    const p = s.protect;
+    const prot = p ? ` table:protected="true"${p.odf ? ` table:protection-key="${esc(p.odf)}" table:protection-key-digest-algorithm="http://www.w3.org/2000/09/xmldsig#sha256"` : ''}` : '';
+    const area = s.printArea.length ? ` table:print-ranges="${esc(s.printArea.map((g) => odfAddr(s.name, g)).join(' '))}"` : '';
+    const spark = s.sparklines.length ? '<calcext:sparkline-groups>' + s.sparklines.map((x) => `<calcext:sparkline-group calcext:type="${x.kind === 'winLoss' ? 'stacked' : x.kind}" calcext:color-series="${x.color ?? '#376092'}" calcext:display-empty-cells-as="gap"${x.markers ? ' calcext:markers="true"' : ''}><calcext:sparklines>` +
+      `<calcext:sparkline calcext:cell-address="${esc(odfAddr(s.name, { r1: x.r, c1: x.c, r2: x.r, c2: x.c }).split(':')[0])}" calcext:data-range="${esc(odfAddress(x.data, s.name))}"/></calcext:sparklines></calcext:sparkline-group>`).join('') + '</calcext:sparkline-groups>' : '';
+    return `<table:table table:name="${esc(s.name)}"${prot}${area}>${p ? `<loext:table-protection loext:select-protected-cells="true" loext:select-unprotected-cells="true"${ODF_PERMS.map(([k, n]) => (p.allow.includes(k) ? ` loext:${n}="true"` : '')).join('')}/>` : ''}${shapesOf(s)}` +
+      `${nest(colsXml, s.colLevel, s.foldedCols, 'table-column-group')}${nest(rowsXml, s.rowLevel, s.foldedRows, 'table-row-group')}${namesXml(wb.names.filter((n) => n.sheet !== undefined && wb.sheet(n.sheet) === s))}${condXml(s, cfStyle)}${spark}</table:table>`;
   });
   const ns = 'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ' +
     'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
     'xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:number="urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0" ' +
-    'xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" ' +
+    'xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" ' +
     'xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2" office:version="1.3"';
   // Configuration : volets figés et quadrillage (lus par LibreOffice).
   const settings = '<?xml version="1.0" encoding="UTF-8"?>\n<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" ' +
@@ -648,7 +746,7 @@ export async function writeOds(wb: Workbook): Promise<Blob> {
       `<config:config-item config:name="ShowGrid" config:type="boolean">${s.gridlines}</config:config-item></config:config-item-map-entry>`).join('') +
     '</config:config-item-map-named></config:config-item-map-entry></config:config-item-map-indexed></config:config-item-set></office:settings></office:document-settings>';
   zip.file('content.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content ${ns}><office:font-face-decls/>` +
-    `<office:automatic-styles>${auto.join('')}</office:automatic-styles><office:body><office:spreadsheet>${dvXml.length ? `<table:content-validations>${dvXml.join('')}</table:content-validations>` : ''}${tables.join('')}${dbXml.length ? `<table:database-ranges>${dbXml.join('')}</table:database-ranges>` : ''}</office:spreadsheet></office:body></office:document-content>`);
+    `<office:automatic-styles>${auto.join('')}</office:automatic-styles><office:body><office:spreadsheet>${dvXml.length ? `<table:content-validations>${dvXml.join('')}</table:content-validations>` : ''}${tables.join('')}${namesXml(wb.names.filter((n) => n.sheet === undefined))}${dbXml.length ? `<table:database-ranges>${dbXml.join('')}</table:database-ranges>` : ''}</office:spreadsheet></office:body></office:document-content>`);
   zip.file('styles.xml', `<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ${ns}><office:styles>` +
     '<style:default-style style:family="table-cell"><style:text-properties style:font-name="Calibri" fo:font-family="Calibri" fo:font-size="11pt"/></style:default-style>' +
     '<style:style style:name="Default" style:family="table-cell"/>' + cfXml.join('') + '</office:styles></office:document-styles>');
